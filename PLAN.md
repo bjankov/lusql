@@ -114,6 +114,7 @@ fix budget: 3
 models: default
 
 ## Step 4: SQL type names
+status: done
 depends: 2
 decisions: D-04
 mode: single
