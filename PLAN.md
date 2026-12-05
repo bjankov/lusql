@@ -29,7 +29,6 @@ a BindError.
 status: done
 
 ## Step 1: Typed error kinds
-status: blocked
 depends: none
 decisions: D-46
 mode: single
