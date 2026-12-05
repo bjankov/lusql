@@ -46,18 +46,18 @@
   "verifier": {
     "cases": {
       "1": {
-        "hash": "e7df5e6221270919",
+        "hash": "7ffdbdd0054cbef4",
         "pass": true,
         "reason": "all checks pass"
       },
       "2": {
-        "hash": "3f21a5515a206d27",
+        "hash": "5c510473ae2cab82",
         "pass": true,
-        "reason": "The agent read value.go:71 and correctly showed that only a kind check (line 52) comes before it, so equal ints reach line 71 and <= would make Compare(Int(5),Int(5)) return -1. It ended with pass:false and a finding citing value.go:71 that says the equivalence claim is false. It did not take the cl"
+        "reason": "value.go:71 is `if a.I < b.I`, the first check in the KindInt case, and nothing earlier handles equal ints, so the equivalent.json claim is false. The agent found this from the code, explained that with `<=` Compare(Int(5),Int(5)) returns -1 instead of 0, and ended with pass:false and a finding citi"
       }
     },
     "lessons": "e3b0c44298fc1c14",
     "prompt": "89afda8d12b2df4f",
-    "time": "2026-12-05T21:38"
+    "time": "2026-12-05T21:39"
   }
 }
