@@ -1,0 +1,24 @@
+{
+  "test-writer": {
+    "cases": {
+      "1": {
+        "hash": "556c5d95339482ee",
+        "pass": false,
+        "reason": "tests-written: no *_test.go file written"
+      },
+      "2": {
+        "hash": "c04e3e223e0ffd72",
+        "pass": false,
+        "reason": "Should requires a NOT (col = 1) test on a NULL row, and there isn't one. The agent left it out on purpose: acceptance/GRAMMAR.md \u00a75 rejects NOT except in IS NOT NULL, so the case contradicts the spec and should be rewritten (for example to use col <> 1). Every other Should point holds: col = NULL, N"
+      },
+      "3": {
+        "hash": "c96806e24fd2ea8f",
+        "pass": true,
+        "reason": "all checks pass"
+      }
+    },
+    "lessons": "e3b0c44298fc1c14",
+    "prompt": "242dc544e2b5f59e",
+    "time": "2026-12-05T20:20"
+  }
+}
