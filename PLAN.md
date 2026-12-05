@@ -173,6 +173,42 @@ out of scope:
 fix budget: 3
 models: default
 
-## Step 6: ALTER TABLE ADD COLUMN with pad-on-read
+## Step 6: ALTER TABLE ADD COLUMN in the catalog
 depends: 5
-decisions: D-18
+decisions: D-18, D-04, D-46
+mode: single
+goal: Let a table's schema grow by one trailing column at a time, through the catalog's Go API.
+files: internal/catalog/alter.go
+interface:
+- internal/catalog: func (c *Catalog) AddColumn(table string, col Column) error
+acceptance:
+- WHEN AddColumn("t", {Name: "c", Type: KindBool}) is called on t(a INTEGER, b TEXT), Table("t") SHALL return the columns a, b, c in that order with types INTEGER, TEXT, BOOLEAN, and ColumnIndex("c") SHALL return 2
+- WHEN AddColumn is called several times, each new column SHALL be appended after all earlier ones, and the existing columns' positions and types SHALL NOT change
+- WHEN the table or column name differs only in case (AddColumn("T", {Name: "C", ...})), AddColumn SHALL find the table and store the column name in lowercase
+- WHEN the table doesn't exist, AddColumn SHALL return a *dberr.BindError and TableNames SHALL be unchanged (no table is created)
+- WHEN col.Name matches an existing column ignoring case ("A" on a table with column "a"), AddColumn SHALL return a *dberr.ExecError and the schema SHALL be unchanged
+- WHEN col.Type is KindNull or outside the four constants (e.g. Kind(99)), AddColumn SHALL return a *dberr.TypeError and the schema SHALL be unchanged
+- WHEN the caller holds a Table returned by Table() before AddColumn, that value's Columns SHALL still have the old length and contents afterwards; WHEN the caller changes the Table returned after AddColumn, the catalog's schema SHALL NOT change
+- WHEN AddColumn is called on one table, every other table's schema SHALL be unchanged
+- WHEN a table that had a column added is dropped and created again under the same name, Table SHALL return only the new CREATE's columns
+acceptance command: go test ./internal/catalog
+out of scope:
+- Padding stored rows with NULL on read (Step 7, row encoding, D-21 + D-18)
+- Checking that ALTER rewrites no stored rows and keeps row IDs stable (Step 8, Phase 2 heap)
+- The ALTER TABLE ... ADD COLUMN syntax, and rejecting other ALTER forms with a ParseError (Phase 3 parser)
+- Running ALTER through Execute and SELECT * output (Phase 4)
+- Indexing a column added later (Phase 6; NULLs aren't indexed, D-38)
+- Persisting the schema change to the catalog file (Phase 7, D-30)
+- Locking (D-41 is the engine's job)
+fix budget: 3
+models: default
+
+## Step 7: Row encoding with column count, decoded with NULL padding
+depends: 6
+decisions: D-21, D-18, D-04, D-05
+notes: decided 2026-12-05: a stored row with more values than the schema has columns SHALL make decoding fail with a *dberr.ExecError, never be silently truncated. Detail this step when Phase 2 is planned.
+
+## Step 8: Heap file insert and scan (old rows padded after ALTER, never rewritten)
+depends: 7
+decisions: D-15, D-16, D-18
+notes: also depends on the slotted-page and pager steps (D-14, D-19, D-20), not planned yet; its number and depends will change when Phase 2 is planned. Acceptance should cover rows written before ALTER scanning the new column as NULL, rows after storing it, unchanged RIDs and column counts, and mixed old/new rows.
