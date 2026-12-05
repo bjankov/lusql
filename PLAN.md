@@ -374,6 +374,7 @@ fix budget: 3
 models: default
 
 ## Step 11: Heap delete with tombstones and slot reuse
+status: done
 depends: 10
 decisions: D-17, D-16, D-15, D-46
 mode: single

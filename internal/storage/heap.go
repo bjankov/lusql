@@ -35,8 +35,10 @@ func (h *Heap) File() FileID {
 	return h.file
 }
 
-// Insert encodes row and stores it on the last page, or on a new page if the
-// last one has no room. Nothing changes if the row is invalid or too large.
+// Insert encodes row and stores it on the lowest page that has a deleted slot
+// (D-17) and room for it; failing that on the last page, so rows otherwise go
+// in write order (D-15); failing that on a new page. Nothing changes if the
+// row is invalid or too large.
 func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	cell, err := EncodeRow(cols, row)
 	if err != nil {
@@ -49,15 +51,17 @@ func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	if err != nil {
 		return RID{}, err
 	}
-	if n > 0 {
+	for i := 0; i < n; i++ {
+		id := PageID(i)
 		var rid RID
 		ok := false
-		err := h.withPage(PageID(n-1), func(pg SlottedPage) error {
-			if !pg.CanInsert(len(cell)) {
+		err := h.withPage(id, func(pg SlottedPage) error {
+			_, freed := pg.freeSlot()
+			if !(freed || i == n-1) || !pg.CanInsert(len(cell)) {
 				return nil
 			}
 			s, err := pg.Insert(cell)
-			rid, ok = RID{Page: PageID(n - 1), Slot: s}, true
+			rid, ok = RID{Page: id, Slot: s}, true
 			return err
 		})
 		if err != nil || ok {
@@ -134,22 +138,26 @@ func (c *HeapCursor) Next() (RID, []value.Value, bool, error) {
 		}
 		rid := c.next
 		var cell []byte
+		end := false
 		err = c.heap.withPage(rid.Page, func(pg SlottedPage) error {
-			if int(rid.Slot) >= pg.SlotCount() {
-				return nil
+			for ; int(rid.Slot) < pg.SlotCount(); rid.Slot++ {
+				if off, _ := pg.entry(rid.Slot); off != 0 {
+					var err error
+					cell, err = pg.Get(rid.Slot)
+					return err
+				}
 			}
-			var err error
-			cell, err = pg.Get(rid.Slot)
-			return err
+			end = true
+			return nil
 		})
 		if err != nil {
 			return RID{}, nil, false, err
 		}
-		if cell == nil {
+		if end {
 			c.next = RID{Page: rid.Page + 1}
 			continue
 		}
-		c.next.Slot++
+		c.next = RID{Page: rid.Page, Slot: rid.Slot + 1}
 		row, err := DecodeRow(c.cols, cell)
 		if err != nil {
 			return RID{}, nil, false, err
