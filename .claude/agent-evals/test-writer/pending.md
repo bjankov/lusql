@@ -70,3 +70,68 @@ LIVED means a test ran that line but no assertion caught the change. NOT COVERED
 - If catching it needs behaviour the spec doesn't define, write .work/step-7/questions.md and stop.
 Update .work/step-7/tests.md with the new tests.
 ````
+
+## Case auto-s8-test-writer-mutants-r2: step 8, agent asked for help in questions.md: # Step 8 — mutation round 2: 4 survivors o
+**Source:** step 8, test-writer-mutants-r2, blocked: agent asked for help in questions.md: # Step 8 — mutation round 2: 4 survivors on a `const` line that no test can make "covered" ## What survived All four are on `internal/storage/page.go:36`, `const MaxCellSize = PageSize - headerSize - slotSize`: - 36:30 INVERT_NEGATIVES, 36:30 ARITHMETIC_BASE - 3
+**Base:** 95bf4dd86c7bb572b0f38166e549b11b42db3657
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** agent asked for help in questions.md: # Step 8 — mutation round 2: 4 survivors on a `const` line that no test can make "covered" ## What survived All four are on `internal/storage/page.go:36`, `const MaxCellSize = PageSize - headerSize - slotSize`: - 36:30 INVERT_NEGATIVES, 36:30 ARITHMETIC_BASE - 3
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 8: Slotted page with stable slot ids
+depends: 1
+decisions: D-19, D-20, D-16, D-17, D-46
+mode: single
+goal: Store variable-length cells in a 4 KiB slotted page whose slot ids never change.
+files: internal/storage/page.go
+interface:
+- internal/storage: const PageSize = 4096
+- internal/storage: const MaxCellSize = <untyped int constant chosen by the implementer: the largest cell an empty page accepts>
+- internal/storage: type SlotID uint16
+- internal/storage: type SlottedPage struct { /* unexported fields */ }
+- internal/storage: func InitSlottedPage(buf []byte) (SlottedPage, error)
+- internal/storage: func LoadSlottedPage(buf []byte) (SlottedPage, error)
+- internal/storage: func (p SlottedPage) Insert(cell []byte) (SlotID, error)
+- internal/storage: func (p SlottedPage) Get(s SlotID) ([]byte, error)
+- internal/storage: func (p SlottedPage) Update(s SlotID, cell []byte) error
+- internal/storage: func (p SlottedPage) Delete(s SlotID) error
+- internal/storage: func (p SlottedPage) CanInsert(n int) bool
+- internal/storage: func (p SlottedPage) SlotCount() int
+acceptance:
+- WHEN buf's length is 0, 4095 or 4097, InitSlottedPage and LoadSlottedPage SHALL return a *dberr.ExecError; WHEN buf is an all-zero 4096-byte slice, LoadSlottedPage SHALL return a *dberr.ExecError; WHEN buf was initialised, LoadSlottedPage SHALL succeed with SlotCount() == 0
+- WHEN cells are inserted into an empty page, Insert SHALL return slots 0, 1, 2… in order and Get SHALL return bytes equal to each cell; WHEN the caller changes the cell slice after Insert, or the slice Get returned, the stored cell SHALL NOT change
+- WHEN MaxCellSize is checked, PageSize-128 <= MaxCellSize < PageSize SHALL hold (header space for the D-24 magic/version/CRC and D-28 pageLSN is reserved now, decided 2026-12-05)
+- WHEN the page is empty, CanInsert(MaxCellSize) SHALL be true and CanInsert(MaxCellSize+1) false, and Insert of MaxCellSize+1 bytes SHALL return a *dberr.ExecError with SlotCount() still 0; WHEN a MaxCellSize cell has been inserted, CanInsert(1) SHALL be false and Insert of 1 byte SHALL return a *dberr.ExecError
+- WHEN the page is partly filled, for every n from 1 up to one past the largest accepted size, Insert of n bytes SHALL succeed exactly when CanInsert(n) was true just before; a failed Insert SHALL leave SlotCount and every cell unchanged
+- WHEN the cell is empty (len 0), Insert and Update SHALL return a *dberr.ExecError, and CanInsert(0) and CanInsert(-1) SHALL be false
+- WHEN a slot is deleted, Get and Update on it SHALL return a *dberr.ExecError, a second Delete SHALL return a *dberr.ExecError, SlotCount SHALL be unchanged, and every other slot SHALL keep its bytes
+- WHEN slots 0, 1, 2 exist and slot 1 is deleted, the next Insert SHALL return slot 1 and SlotCount SHALL stay 3; WHEN slots 1 and 3 of 0..4 are deleted, the next two Inserts SHALL return 1 then 3 (lowest free slot first, decided 2026-12-05) and the third SHALL return 5
+- WHEN a page has been filled with 100-byte cells until CanInsert(100) is false and every other cell is then deleted, Insert of a 150-byte cell (larger than any single hole) SHALL succeed, and every live cell SHALL keep its slot id and bytes (compaction keeps slot ids)
+- WHEN Update gives a live slot a cell of the same size, a smaller size, or a larger size that fits in the page's free space, the slot id SHALL be unchanged and Get SHALL return the new bytes; WHEN the larger cell can't fit even after compaction, Update SHALL return a *dberr.ExecError and Get SHALL still return the old bytes
+- WHEN Update shrinks a cell by k bytes, CanInsert SHALL then accept a cell k bytes larger than it accepted before
+- WHEN Get, Update or Delete names a slot >= SlotCount(), it SHALL return a *dberr.ExecError
+- WHEN the buffer of a page modified through one SlottedPage (inserts, deletes, an update, slot reuse) is copied and loaded with LoadSlottedPage, the copy SHALL show the same cells, the same deleted slots, and the same next reused slot id (all state lives in the bytes)
+acceptance command: go test ./internal/storage
+out of scope:
+- Fetching pages through a pool (Step 9)
+- Row-level forwarding stubs (Step 12; the page stores opaque cells)
+- pageLSN semantics and CRC checks (Phase 7, D-24/D-28; only header space is reserved here)
+- Detecting corrupt (non-zero garbage) pages (Phase 7, D-24)
+fix budget: 4
+models: default
+
+The code for this step now exists and passes your tests. Mutation testing changed it in small ways, and your tests did not notice these changes:
+
+- internal/storage/page.go:36:43  INVERT_NEGATIVES  [NOT COVERED]  `const MaxCellSize = PageSize - headerSize - slotSize`
+- internal/storage/page.go:36:43  ARITHMETIC_BASE  [NOT COVERED]  `const MaxCellSize = PageSize - headerSize - slotSize`
+- internal/storage/page.go:36:30  INVERT_NEGATIVES  [NOT COVERED]  `const MaxCellSize = PageSize - headerSize - slotSize`
+- internal/storage/page.go:36:30  ARITHMETIC_BASE  [NOT COVERED]  `const MaxCellSize = PageSize - headerSize - slotSize`
+
+LIVED means a test ran that line but no assertion caught the change. NOT COVERED means no test runs that line at all. For each one:
+- Add or strengthen a black-box test that fails with the mutation and passes now. Base it on the step's spec and SQL semantics, not on quirks of this implementation. New tests must pass against the current code.
+- Only if the mutation cannot change any observable behaviour, add it to .work/step-8/equivalent.json, a JSON list of {"file": ..., "line": ..., "type": ..., "reason": ...} using the exact file, line and type above. Every claim is checked by the verifier, and more than 3 blocks the step.
+- If catching it needs behaviour the spec doesn't define, write .work/step-8/questions.md and stop.
+Update .work/step-8/tests.md with the new tests.
+````

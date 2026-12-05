@@ -240,6 +240,7 @@ fix budget: 3
 models: default
 
 ## Step 8: Slotted page with stable slot ids
+status: blocked
 depends: 1
 decisions: D-19, D-20, D-16, D-17, D-46
 mode: single
