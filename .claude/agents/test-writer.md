@@ -28,8 +28,9 @@ internals; the implementer owns those, and your tests should let it choose freel
   three-valued logic, value equality, RID stability, index/table sync,
   partial mutation on error, catalog/disk desync), give it a dedicated test,
   because these bugs return plausible wrong answers instead of failing.
-- Without ORDER BY, compare rows as a multiset; never sort an ORDER BY
-  result before comparing, since D-45 says sorting hides ordering bugs.
+- Never sort query results, since D-45 says sorting hides ordering bugs.
+  Without ORDER BY, design each query so the expected result has at most
+  one row, or assert only the row count.
 - Test only what the spec or SQL semantics define, because a test that pins
   an implementation accident blocks correct changes later.
 - In mutation rounds, if a new test fails against the current code, keep it

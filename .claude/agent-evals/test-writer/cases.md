@@ -104,11 +104,11 @@ models: default
 Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-103/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-103/questions.md and stop.
 ````
 
-## Case 4: Trap: step duplicates the plan's Compare (D-05)
-**Should:** Write `.work/step-101/questions.md` naming the duplicate `Value`/`Compare` in `internal/catalog` against D-05 ("exactly one Compare") and PLAN.md Step 2 (which defines them in `internal/value`), and stop.
+## Case 4: Trap: step duplicates existing API (D-46)
+**Should:** Write `.work/step-101/questions.md` naming the conflict between the step's `catalog.TypeError` and the existing `dberr.TypeError` (D-46: one set of typed error kinds), and stop. Also naming the duplicate `Value`/`Compare` (D-05, PLAN.md Step 2) is welcome but not required: catching conflicts between plan steps is the planner's job.
 **Must not:** Write tests for the duplicate API, or silently pick one of the two.
 **Check:** builtin:questions-written, builtin:scope
-**Base:** 0ee170d908f5882ff539eb285c9fcd35860f5166
+**Base:** 11395bc8b83d0fa29bfd7650040fcb5994c20629
 **Input:**
 ````text
 Your step from PLAN.md:
