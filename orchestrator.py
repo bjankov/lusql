@@ -586,6 +586,16 @@ async def mutation_gate(step, n, base, wd, log, rel):
         if rnd == 1:  # how good were the tests before any mutation feedback?
             log.stats["first_run_survivors"] = len(left)
             log.stats["survivor_types"] = sorted({s["type"] for s in left})
+            log.stats["mutants_total"] = report.get("mutants_total", 0)
+            if not report.get("mutants_total"):
+                # Not a failure: Gremlins only mutates operators, so switch- and
+                # table-shaped code can have none. But then nothing has measured
+                # the tests, and that must be visible rather than look like a pass.
+                # The journal flag is written by record_history, after the step:
+                # a write here would show up in the next agent's scope check.
+                log("mutation run 1: 0 mutants, so the gate measured nothing; "
+                    "the verifier checks test strength itself")
+                return
         log(f"mutation run {rnd}: {report.get('mutants_total', '?')} mutants, efficacy "
             f"{report.get('test_efficacy', 0):.1f}%, coverage {report.get('mutations_coverage', 0):.1f}%, "
             f"{len(claims)} claimed equivalent, {len(left)} unexplained survivor(s)")
@@ -1064,6 +1074,10 @@ def record_history(n, outcome, reason, log):
     append_history({"step": n, "outcome": outcome, "block_reason": reason[:300], **log.stats,
                     "cost_usd": round(log.stats["cost_usd"], 4), "equivalence_claims": claims,
                     "lessons_version": lessons_version(), "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+    if outcome == "done" and log.stats.get("mutants_total") == 0:
+        # Only for finished steps: the step commit picks the journal up (git add -A).
+        journal(f"- **For you:** step {n} had 0 mutants: the mutation gate measured "
+                f"nothing, so only the verifier vouches for its tests.")
 
 
 def penalty(r):
@@ -1417,7 +1431,14 @@ async def run_step(step, home):
             f"over a closed set ends in a default that returns an error. Review "
             f"the implementer's 'Untested internals' list: if an "
             f"item matters for correctness and no test covers it, fail the step and "
-            f"name it. The mutation report is {rel('mutation.json')}. For every claim in "
+            f"name it. The mutation report is {rel('mutation.json')}. "
+            + (f"It has 0 mutants: Gremlins found nothing to mutate, so no tool has "
+               f"checked that the tests notice changes to this code. Check it yourself: "
+               f"for each changed non-test line that affects behaviour, name a test that "
+               f"would fail if the line were deleted or its result changed, and fail the "
+               f"step for any such line without one. "
+               if log.stats.get("mutants_total") == 0 else "")
+            + f"For every claim in "
             f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
             f"if that mutation could change any observable behaviour, fail the step. "
             f"Also fail it if tests added to catch mutants assert implementation quirks "
