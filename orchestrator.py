@@ -283,8 +283,16 @@ def set_status(n, status):
 
 
 # ── git, tests, logging ──────────────────────────────────────────────────────
+# The orchestrator commits often and unattended (after every agent, every step,
+# every learning update, inside every eval copy), so its own commits aren't
+# signed: a signing key asking for a PIN or a touch would stall the run.
+# Your own commits keep your normal signing settings.
+SIGN_COMMITS = False
+
+
 def git(*args, check=True, cwd=None):
-    p = subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True)
+    sign = [] if SIGN_COMMITS else ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
+    p = subprocess.run(["git", *sign, *args], cwd=cwd or ROOT, capture_output=True, text=True)
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed:\n{p.stderr.strip()}")
     return p.stdout.strip()
