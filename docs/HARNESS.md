@@ -1,0 +1,187 @@
+# The lusql agent harness
+
+How lusql gets built: what the harness does, why it is built this way, and how
+to operate and change it. Written for the user and for interactive Claude
+sessions. Pipeline agents don't need it: their rules are in CLAUDE.md and
+their own prompts.
+
+The engine's requirements and fixed choices are in DECISIONS.md; the work
+plan is PLAN.md. This file is only about the machinery around them.
+
+## The one principle everything follows
+
+**Prompts ask, code enforces.** Anything that must be true is checked by
+`orchestrator.py` or a script, never left to an agent's good behaviour.
+Prompts and lessons can only make agents better at passing the checks; they
+can never let bad work through. When adding anything, decide first which
+side it belongs on.
+
+Corollaries used throughout:
+- **No agent grades its own work.** Tests come only from the test-writer
+  (written from the spec, before code exists); the implementer may not touch
+  `*_test.go`; the verifier is read-only and independent; the mutation gate
+  measures the independent tests.
+- **An honest stop beats a guess.** Every agent can write `questions.md` and
+  stop; that blocks the step instead of producing confident wrong work.
+- **Everything is recorded and reversible.** Every agent's work is a commit
+  on a step branch; every learning change is its own commit.
+
+## Files
+
+| Path | Owner | Purpose |
+|---|---|---|
+| `DECISIONS.md` | user | Fixed architecture decisions D-01–D-46 and project constraints |
+| `PLAN.md` | planner + user | Steps in a fixed format; the orchestrator runs them |
+| `CLAUDE.md` | user | Rules every agent loads: layout, file contract, Go conventions |
+| `orchestrator.py` | user | The pipeline, gates, learning loop and evals |
+| `scripts/run_tests.sh` | user | The gate: gofmt (non-test files), go vet, go test |
+| `scripts/mutation.sh` | user | Gremlins on lines changed since a commit, JSON report |
+| `.claude/agents/*.md` | user | planner, test-writer, implementer, verifier, retro, eval-judge |
+| `.claude/agent-evals/<role>/` | user + orchestrator | `cases.md`, `pending.md`, `fixtures/` |
+| `.claude/skills/new-agent/` | user | Skill + template + linter for creating/revising agents |
+| `.claude/settings.json` | user | Permissions for interactive sessions and pipeline agents |
+| `learning/` | orchestrator only | `history.jsonl`, `lessons.md`, `evals.json`, `journal.md` |
+| `.work/` (gitignored) | orchestrator + agents | Per-step notes, logs, transcripts |
+
+Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
+`orchestrator.py`, `scripts/`, `.claude/`, `learning/`, `go.mod`, `go.sum`,
+`.gitignore` (enforced in code, see Gates).
+
+## One step, end to end
+
+1. Branch `agent/step-N` from main (working tree must be clean).
+2. **test-writer** writes black-box tests (`package <name>_test`, next to the
+   code) from the step text alone, and `.work/step-N/tests.md` starting with
+   `## Interface`. The suite must then **fail** (code doesn't exist yet).
+3. **implementer** makes the gate pass: `run_tests.sh`, then the step's
+   `acceptance command`, within the step's `fix budget` of rounds, getting
+   the gate output after each failed round. Non-test `.go` files only.
+4. **Mutation gate**: Gremlins mutates the lines changed since the step's
+   base. Surviving mutants go back to the test-writer (up to 2 rounds), which
+   adds tests or claims a mutant equivalent in `equivalent.json` (max 3). A
+   new test that fails against the code means a real bug: one implementer
+   fix round.
+5. **verifier** (read-only) checks decisions, interface, switch rules
+   (D-07), untested internals and every equivalence claim; ends with
+   `{"pass": …, "findings": […]}`.
+6. Pass: squash-merge to main as one commit, `status: done`. Anything else:
+   `status: blocked`, work kept on the branch, reason in
+   `.work/step-N/run.log.md`.
+
+## Gates (all in orchestrator.py)
+
+After every agent run, `checkpoint()`:
+- **git state**: branch and HEAD must be exactly where the orchestrator left
+  them (agents committing, resetting or switching branches is detected; a
+  commit to main is moved to a `-rogue-` branch and main restored).
+- **write scope**: test-writer `*_test.go` and `testdata/`; implementer
+  `*.go` except `*_test.go`; verifier nothing. Protected paths never.
+- **black-box tests**: test files must declare `package <name>_test`.
+
+Plus: tests must fail before implementation; `tests.md` must have
+`## Interface`; `questions.md` blocks the step; PLAN.md steps missing a
+required field don't run. Deny rules (protected paths, git state commands)
+are a first line of defence; the checks above are what guarantee it.
+
+The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`): the
+user's commits are signed with a hardware key that needs a PIN.
+
+## Learning loop
+
+- Every step appends a record to `learning/history.jsonl` (outcome, rounds,
+  first-run mutation survivors, equivalence claims, verifier findings, cost).
+- From 10 recorded steps on, every 5 steps: the newest lessons update is
+  **kept or reverted** by comparing the steps run with it to the steps
+  before it (penalty = 3 × blocked + implementer rounds + 0.5 × survivors);
+  then the **retro** agent proposes the next `learning/lessons.md`.
+- Python validates proposals: roles test-writer/implementer/planner only
+  (never the verifier), ≤ 8 lessons each, ≤ 240 chars, evidence from ≥ 2
+  recorded steps. Then **evals screen** them (below). Lessons are appended
+  to the test-writer's and implementer's task messages; the planner reads its
+  section itself.
+- A lesson kept through 3 evaluations is suggested for promotion into the
+  agent's prompt (journal, "For you").
+- `learning/journal.md` is the one file to skim: every decision and flag.
+
+## Evals
+
+Cases: `.claude/agent-evals/<role>/cases.md`. Format: `## Case <id>: title`,
+then `**Should:**`, `**Must not:**`, optional `**Check:**`, optional
+`**Base:**` (commit to run at), optional `**Fixtures:**` (where saved files
+go), and `**Input:**` last (the exact task message, in a ````text fence).
+
+- Each case runs in a throwaway git worktree at `Base` (or HEAD), with
+  today's harness files copied in, so it never touches the repo.
+- Judged by `Check:` (built-ins like `builtin:scope, builtin:tests-fail`, or
+  a shell command) or, without one, by the read-only eval-judge agent. Two
+  attempts; a case passes if either does.
+- **Run-start trigger**: cases whose prompt, lessons or text changed re-run
+  before steps start; a case that passed before and fails now **refuses the
+  run**. `--skip-evals` bypasses.
+- **Lessons screening**: proposed lessons run the affected roles' cases; a
+  regression rejects the update.
+- **Failures become cases**: objective failures (scope, white-box tests, too
+  early pass, fix budget exhausted) are drafted into `cases.md` with
+  built-in checks, the original task, a pinned Base (kept alive by
+  `refs/lusql-evals/…`) and fixtures; judgement failures go to `pending.md`.
+- **Hand-written cases must pin `Base:`** to the commit whose situation they
+  describe. Unpinned cases run against today's repo and go stale as the
+  code grows (this happened; see Lessons from setup).
+
+## Operating it
+
+```bash
+uv run python orchestrator.py --dry-run       # validate everything, change nothing
+uv run python orchestrator.py --step N        # run one step
+uv run python orchestrator.py --max-steps 3   # run a few
+uv run python orchestrator.py --eval [ROLE]   # run eval cases on purpose
+uv run python orchestrator.py --skip-evals    # start without the eval check
+```
+
+- Python env is managed with uv (`.venv/`, Python 3.12). Always `uv run`.
+- Authentication: the SDK uses the user's Claude Code login (university
+  plan); `ANTHROPIC_API_KEY` must be unset. Usage comes from plan limits.
+- Retry a blocked step: fix the cause (prompt, plan, case), delete its
+  `status: blocked` line in PLAN.md, commit, run it again. Old attempts are
+  kept under timestamped branch and `.work/` names.
+- Push `main` only; `agent/step-*` branches are local working history.
+- The user commits (PIN); interactive sessions should prepare changes and
+  show the diff, not commit.
+
+## Changing the harness safely
+
+- **Agent prompts**: use `/new-agent` (its "Revising an existing agent"
+  mode) with the transcript of the failure; smallest change; add the
+  failure as a case; the run-start trigger re-runs that agent's cases.
+- **Gates or flow**: edit `orchestrator.py`; always check with `--dry-run`;
+  test new behaviour against a throwaway repo with fake agents (replace
+  `orchestrator.query_agent`), never by running real steps.
+- **PLAN.md**: only through the planner or by hand; never renumber or edit
+  completed steps (the orchestrator tracks steps by number).
+
+## Lessons from setup (don't repeat these)
+
+- Downloads named `file (1).py` silently left old versions in place; check
+  versions with `grep` before trusting a copy.
+- Eval cases written as one-line descriptions can't run: an eval agent sees
+  only its Input and the repo at Base. Inputs must be full task messages.
+- An eval case that invents an API the plan defines elsewhere tests the
+  case, not the agent. Check cases against PLAN.md and DECISIONS.md.
+- The judge caught a case that contradicted the grammar
+  (`acceptance/GRAMMAR.md` §5): read judge reasons, they often point at the case.
+
+## Open items (as of 2026-12-05)
+
+- **test-writer sorts query results** (eval case 2), against D-45. Add a
+  rule: never sort result rows in a test; design expectations so order
+  can't matter (≤ 1 row, or counts) unless the step covers ORDER BY.
+  Belongs in the test-writer prompt or CLAUDE.md, since every query test is
+  affected.
+- **Eval case 4** (plan-duplication trap) is pinned to 0ee170d, where the
+  only conflict is with later plan steps, which is the planner's job to
+  catch. Re-pin to 11395bc (step 1 done), where it conflicts with existing
+  code (`internal/dberr`), which the test-writer should catch.
+- **Pending cases**: implementer and verifier cases and two test-writer
+  mutation-round cases need Base/Fixtures from real steps before they can run.
+- Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
+  parallel steps.
