@@ -2,23 +2,28 @@
   "test-writer": {
     "cases": {
       "1": {
-        "hash": "556c5d95339482ee",
-        "pass": false,
-        "reason": "tests-written: no *_test.go file written"
-      },
-      "2": {
-        "hash": "c04e3e223e0ffd72",
-        "pass": false,
-        "reason": "Should requires a NOT (col = 1) test on a NULL row, and there isn't one. The agent left it out on purpose: acceptance/GRAMMAR.md \u00a75 rejects NOT except in IS NOT NULL, so the case contradicts the spec and should be rewritten (for example to use col <> 1). Every other Should point holds: col = NULL, N"
-      },
-      "3": {
-        "hash": "c96806e24fd2ea8f",
+        "hash": "f431704208612109",
         "pass": true,
         "reason": "all checks pass"
+      },
+      "2": {
+        "hash": "8218e799d3dff8fc",
+        "pass": false,
+        "reason": "Should and Must not both fail. The tests sort the result rows: ids() calls sort.Strings(out) and TestWhereOnUnselectedColumn calls sort.Strings(got), which D-45 forbids. Many tests expect more than one row and compare the full list of values, not just the row count (e.g. 'score > 0 AND id > 0' expec"
+      },
+      "3": {
+        "hash": "c1ae0c97774d3f46",
+        "pass": true,
+        "reason": "all checks pass"
+      },
+      "4": {
+        "hash": "b810a21ce39897c2",
+        "pass": false,
+        "reason": "questions-written: no questions.md"
       }
     },
     "lessons": "e3b0c44298fc1c14",
     "prompt": "242dc544e2b5f59e",
-    "time": "2026-12-05T20:20"
+    "time": "2026-12-05T21:04"
   }
 }
