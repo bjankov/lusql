@@ -201,3 +201,66 @@ LIVED means a test ran that line but no assertion caught the change. NOT COVERED
 - If catching it needs behaviour the spec doesn't define, write .work/step-8/questions.md and stop.
 Update .work/step-8/tests.md with the new tests.
 ````
+
+## Case auto-s10-test-writer-mutants-r1: step 10, agent asked for help in questions.md: # Step 10 — mutation round 1: blocked on a
+**Source:** step 10, test-writer-mutants-r1, blocked: agent asked for help in questions.md: # Step 10 — mutation round 1: blocked on an undefined boundary Surviving mutant: `internal/storage/heap.go:63:15 CONDITIONALS_BOUNDARY` — `if len(cell) > MaxCellSize` mutated to `>=`. The mutant changes behaviour only for a row whose encoded size is **exactly `M
+**Base:** 17143125928834a95403e1b7eda52514686d9ebf
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** agent asked for help in questions.md: # Step 10 — mutation round 1: blocked on an undefined boundary Surviving mutant: `internal/storage/heap.go:63:15 CONDITIONALS_BOUNDARY` — `if len(cell) > MaxCellSize` mutated to `>=`. The mutant changes behaviour only for a row whose encoded size is **exactly `M
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 10: Heap file insert, get and scan, with NULL padding after ALTER
+depends: 6, 7, 8, 9
+decisions: D-15, D-16, D-14, D-18, D-21, D-46
+mode: single
+goal: Store a table's rows in slotted pages through the pool, addressed by stable RIDs.
+files: internal/storage/heap.go
+interface:
+- internal/storage: type RID struct { Page PageID; Slot SlotID }
+- internal/storage: type Heap struct { /* unexported fields */ }
+- internal/storage: func NewHeap(p *Pool) (*Heap, error)
+- internal/storage: func (h *Heap) File() FileID
+- internal/storage: func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error)
+- internal/storage: func (h *Heap) Get(cols []value.Kind, rid RID) ([]value.Value, error)
+- internal/storage: func (h *Heap) Scan(cols []value.Kind) *HeapCursor
+- internal/storage: type HeapCursor struct { /* unexported fields */ }
+- internal/storage: func (c *HeapCursor) Next() (RID, []value.Value, bool, error)
+- internal/storage: func (c *HeapCursor) Close()
+acceptance:
+- WHEN the first row is inserted into a new heap, Insert SHALL return RID{Page: 0, Slot: 0}; WHEN rows are inserted with no deletes, RIDs SHALL increase strictly in (Page, Slot) order
+- WHEN a row is inserted, Get with the same cols SHALL return values equal (==) to it, including NULL, Text("") and the int64 extremes
+- WHEN 1000 rows with 100-byte TEXT values are inserted, every RID SHALL be distinct and Get on each SHALL return its row, NumPages(File()) SHALL be greater than 1, and NumPages SHALL equal the number of distinct Page values among the RIDs (no empty pages)
+- WHEN Scan runs, Next SHALL return each stored row exactly once, with its RID, in ascending (Page, Slot) order, then ok == false; further Next calls SHALL keep returning ok == false with a nil error; WHEN the heap is empty, the first Next SHALL return ok == false with a nil error
+- WHEN Insert gets a non-NULL value of the wrong kind, it SHALL return a *dberr.TypeError; WHEN len(row) != len(cols), a *dberr.ExecError; in both cases Scan SHALL return the same rows as before, NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call (partial mutation on error)
+- WHEN a row of 600 non-NULL INTEGER columns is inserted (too wide for one page even with overflow), Insert SHALL return a *dberr.ExecError, and on a new heap NumPages SHALL stay 0
+- WHEN Get names a page >= NumPages or a slot >= that page's slot count, it SHALL return a *dberr.ExecError
+- WHEN rows are inserted with cols [INTEGER, TEXT], AddColumn("t", {c BOOLEAN}) runs on the catalog, and Get and Scan use the new schema's kinds, the old rows SHALL read [a, b, NULL] at their original RIDs (D-18)
+- WHEN rows are inserted after that ALTER with three values, Get and Scan SHALL return all three values, and a scan over the mixed old and new rows SHALL return old rows padded and new rows complete, in RID order
+- WHEN old rows are read with the pre-ALTER kinds [INTEGER, TEXT] after the ALTER, Get SHALL still return their two values (the row was not rewritten); WHEN a post-ALTER three-column row is read with the two-column kinds, Get and the cursor's Next SHALL return a *dberr.ExecError (no truncation)
+- WHEN FlushFile has run and a row is then inserted, IsDirty(File(), rid.Page) SHALL be true
+- WHEN any heap call returns (success or error), and after every Next and after Close, the pool's Pinned SHALL be 0
+- WHEN two heaps share one pool, inserting into one SHALL NOT change the other's Scan, and both SHALL start at RID{0, 0}
+- WHEN 8 goroutines Get and Scan one heap concurrently with no writer, the race detector SHALL report nothing and every result SHALL equal the stored rows
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Delete and slot reuse (Step 11)
+- Update and forwarding (Step 12)
+- TEXT values larger than a page (Step 13); tests SHALL NOT assert that a large TEXT row fails
+- Changing the heap while a scan is open (Phase 4: D-09 collects RIDs before applying)
+- Wiring heaps to catalog tables, DROP TABLE and the engine lock (Phase 4)
+- Row counts (Phase 5, D-11/D-40)
+fix budget: 3
+models: default
+
+The code for this step now exists and passes your tests. Mutation testing changed it in small ways, and your tests did not notice these changes:
+
+- internal/storage/heap.go:63:15  CONDITIONALS_BOUNDARY  [LIVED]  `if len(cell) > MaxCellSize {`
+
+LIVED means a test ran that line but no assertion caught the change. NOT COVERED means no test runs that line at all. For each one:
+- Add or strengthen a black-box test that fails with the mutation and passes now. Base it on the step's spec and SQL semantics, not on quirks of this implementation. New tests must pass against the current code.
+- Only if the mutation cannot change any observable behaviour, add it to .work/step-10/equivalent.json, a JSON list of {"file": ..., "line": ..., "type": ..., "reason": ...} using the exact file, line and type above. Every claim is checked by the verifier, and more than 3 blocks the step.
+- If catching it needs behaviour the spec doesn't define, write .work/step-10/questions.md and stop.
+Update .work/step-10/tests.md with the new tests.
+````
