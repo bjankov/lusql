@@ -83,8 +83,8 @@ Plus: tests must fail before implementation; `tests.md` must have
 required field don't run. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
 
-The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`): the
-user's commits are signed with a hardware key that needs a PIN.
+The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`), and
+since 2026-12-05 so are the user's in this repo (see Operating it).
 
 ## Learning loop
 
@@ -145,8 +145,9 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   `status: blocked` line in PLAN.md, commit, run it again. Old attempts are
   kept under timestamped branch and `.work/` names.
 - Push `main` only; `agent/step-*` branches are local working history.
-- The user commits (PIN); interactive sessions should prepare changes and
-  show the diff, not commit.
+- Commit signing is off for this repo (`commit.gpgsign false` in
+  `.git/config`). Interactive sessions show the diff, and once the user
+  approves, commit and run the follow-up check themselves.
 
 ## Changing the harness safely
 
@@ -172,16 +173,15 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
 
 ## Open items (as of 2026-12-05)
 
-- **test-writer sorts query results** (eval case 2), against D-45. Add a
-  rule: never sort result rows in a test; design expectations so order
-  can't matter (≤ 1 row, or counts) unless the step covers ORDER BY.
-  Belongs in the test-writer prompt or CLAUDE.md, since every query test is
-  affected.
-- **Eval case 4** (plan-duplication trap) is pinned to 0ee170d, where the
-  only conflict is with later plan steps, which is the planner's job to
-  catch. Re-pin to 11395bc (step 1 done), where it conflicts with existing
-  code (`internal/dberr`), which the test-writer should catch.
+- **D-45 is only asked, not enforced.** The test-writer prompt now says
+  never sort query results (eval case 2 passes), but no gate checks it. A
+  check in orchestrator.py would make it binding; a ban on `sort` in every
+  test file is too broad (value/storage tests may sort legitimately).
 - **Pending cases**: implementer and verifier cases and two test-writer
   mutation-round cases need Base/Fixtures from real steps before they can run.
 - Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
   parallel steps.
+
+Done 2026-12-05: test-writer no longer sorts query results (prompt rule);
+eval case 4 re-pinned to 11395bc, where it conflicts with `dberr.TypeError`.
+All four test-writer cases pass.
