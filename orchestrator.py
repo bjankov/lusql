@@ -1,0 +1,1127 @@
+#!/usr/bin/env python3
+"""Run PLAN.md steps through test-writer -> implementer -> verifier.
+
+Usage:
+    python3 orchestrator.py --dry-run      # validate PLAN.md, show what would run
+    python3 orchestrator.py --step 3       # run one step
+    python3 orchestrator.py                # run every runnable step, in order
+    python3 orchestrator.py --max-steps 2  # stop after two steps
+
+Per step:
+  1. Branch agent/step-N off your current branch (must be clean).
+  2. test-writer writes black-box tests (*_test.go files declaring
+     `package <name>_test`) from the spec alone, and records the package
+     paths and signatures they call in tests.md under "## Interface".
+     The suite must FAIL afterwards (the code doesn't exist yet).
+  3. implementer makes the gate pass (scripts/run_tests.sh, then the step's
+     acceptance command), matching that interface, within the step's fix
+     budget of rounds, getting the gate output after each failure.
+     It may only touch non-test .go files: every test comes from the
+     test-writer, so the tests stay independent of the code they check.
+  4. Mutation gate: scripts/mutation.sh runs Gremlins on the lines this step
+     changed. Every mutant the tests don't catch (LIVED or NOT COVERED) goes
+     back to the test-writer, which adds tests to catch it or, rarely, argues
+     it can't change behaviour (equivalent.json). If a new test exposes a
+     real bug, the implementer fixes the code. Up to MAX_MUTATION_ROUNDS.
+  5. verifier (read-only) checks the work, including every equivalence
+     claim, and returns a JSON verdict.
+  6. Pass: squash-merge into your branch as one commit, mark `status: done`.
+     Anything else: mark `status: blocked`, keep the branch for inspection.
+
+After every agent, git checks which files changed. Edits outside the agent's
+write scope, edits to protected files, or white-box tests from the
+test-writer block the step. If .work/step-N/questions.md appears, the step
+is blocked: an agent asked for help.
+
+Learning loop: every step is recorded in learning/history.jsonl. Once
+RETRO_MIN_HISTORY steps exist, every RETRO_EVERY steps the orchestrator
+(a) compares the steps run with the newest lessons update against the steps
+before it, and reverts the update if they went clearly worse, then
+(b) runs the read-only retro agent, which proposes the next learning/lessons.md.
+Python validates the proposal and commits it. Lessons are added to the
+test-writer's and implementer's task messages, never the verifier's. Gates
+don't change, so lessons can't let bad work through. Decisions and anything
+that needs you go to learning/journal.md.
+
+Limits (on purpose): steps run one at a time; mode: council runs the normal flow.
+"""
+import argparse
+import asyncio
+import dataclasses
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+# ── Configuration ────────────────────────────────────────────────────────────
+ROOT = Path(__file__).resolve().parent
+PLAN = ROOT / "PLAN.md"
+WORK = ROOT / ".work"
+AGENTS_DIR = ROOT / ".claude" / "agents"
+TEST_CMD = ["./scripts/run_tests.sh"]
+
+DEFAULT_FIX_BUDGET = 3   # implementer rounds when a step doesn't say (shouldn't happen)
+MAX_FIX_BUDGET = 5       # highest fix budget a step may ask for
+
+# Fields every runnable step must have (see .claude/agents/planner.md).
+REQUIRED_FIELDS = ["decisions", "files", "interface", "acceptance command",
+                   "out of scope", "fix budget", "models"]
+MAX_TURNS = 80        # per agent run; stops a runaway agent
+TEST_TIMEOUT = 600    # seconds
+OUTPUT_LIMIT = 4000   # characters of gate output passed to the implementer
+                      # (start + end: the first compile error is usually the real one)
+
+ROLES = ["test-writer", "implementer", "verifier"]
+
+# Mutation gate. Set MUTATION_CMD = None to switch it off.
+MUTATION_CMD = ["./scripts/mutation.sh"]   # called as: <cmd> <base-commit> <report.json>
+MUTATION_TOOL = "gremlins"                 # must be on PATH (preflight checks)
+MUTATION_TIMEOUT = 3600                    # seconds per run
+MAX_MUTATION_ROUNDS = 2                    # test-writer rounds to catch survivors
+MAX_EQUIVALENT = 3                         # more "can't change behaviour" claims: ask you
+SURVIVORS = {"LIVED", "NOT COVERED"}       # statuses the tests must eliminate
+
+# Learning loop. Every step is recorded in learning/history.jsonl. Once
+# RETRO_MIN_HISTORY steps exist, every RETRO_EVERY steps: the last lessons
+# update is kept or reverted based on the numbers, then the retro agent
+# proposes the next version of learning/lessons.md. Set RETRO_EVERY = None
+# to keep recording history without the rest.
+LEARNING = ROOT / "learning"
+HISTORY = LEARNING / "history.jsonl"
+LESSONS = LEARNING / "lessons.md"
+JOURNAL = LEARNING / "journal.md"
+RETRO_EVERY = 5               # steps per lessons version (the evaluation window)
+RETRO_MIN_HISTORY = 10        # recorded steps before the first retrospective
+LESSON_ROLES = ["test-writer", "implementer", "planner"]   # never the verifier
+MAX_LESSONS = 8               # per role
+MAX_LESSON_CHARS = 240
+MIN_EVIDENCE = 2              # a lesson must cite at least this many distinct steps
+REVERT_MARGIN = 0.25          # revert if the new window scores >25% worse (min +0.5)
+
+# Where each role may change files: glob patterns on repo-relative paths.
+# "*" also matches "/", so "*_test.go" covers every directory. A leading "!"
+# excludes. .work/ is gitignored, so notes there never count as changes.
+WRITE_SCOPE = {
+    "test-writer": ["*_test.go", "*testdata/*"],
+    "implementer": ["*.go", "!*_test.go"],   # Go code, never tests
+    "verifier": [],                          # read-only: any change blocks the step
+}
+
+# Nobody in the pipeline may touch these. go.mod/go.sum: dependencies are your call.
+PROTECTED = ["PLAN.md", "DECISIONS.md", "CLAUDE.md", "orchestrator.py", "scripts/", ".claude/", "learning/",
+             ".gitignore", "go.mod", "go.sum"]
+
+# Test files from the test-writer must be black-box: `package <name>_test`.
+PACKAGE_CLAUSE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
+
+
+class StepBlocked(Exception):
+    """Raised anywhere in a step to stop it and mark it blocked."""
+
+
+# ── PLAN.md ──────────────────────────────────────────────────────────────────
+STEP_RE = re.compile(r"^## Step (\d+):[ \t]*(.*)$", re.MULTILINE)
+
+
+@dataclasses.dataclass
+class Step:
+    n: int
+    title: str
+    text: str
+    depends: list
+    mode: str
+    status: str
+    detailed: bool  # has acceptance criteria, so it can run
+    fix_budget: int = DEFAULT_FIX_BUDGET
+    accept_cmd: str = ""
+    models: dict = dataclasses.field(default_factory=dict)  # role -> model
+
+
+def _has_field(block, name):
+    """True if the field has an inline value or a bullet list under it."""
+    m = re.search(rf"^{name}:[ \t]*(.*)$\n?((?:[ \t]*-[ \t]+\S.*\n?)*)", block,
+                  re.MULTILINE | re.IGNORECASE)
+    return bool(m and (m.group(1).strip() or m.group(2).strip()))
+
+
+def _models(value):
+    """'default' or 'implementer=opus, verifier=sonnet' -> {role: model}."""
+    if not value or value.strip().lower() == "default":
+        return {}
+    pairs = [p.strip() for p in value.split(",") if p.strip()]
+    return dict(p.split("=", 1) if "=" in p else (p, "") for p in pairs)
+
+
+def _field(block, name):
+    m = re.search(rf"^{name}:[ \t]*(.*)$", block, re.MULTILINE | re.IGNORECASE)
+    return m.group(1).strip() if m else ""
+
+
+def _step_blocks(text):
+    """Yield (match, start, end) for each step block in PLAN.md."""
+    matches = list(STEP_RE.finditer(text))
+    for i, m in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        # A non-step "## " heading (e.g. Open questions) also ends a block.
+        other = re.search(r"^## (?!Step \d+:)", text[m.end():end], re.MULTILINE)
+        if other:
+            end = m.end() + other.start()
+        yield m, m.start(), end
+
+
+def parse_plan(text):
+    steps = {}
+    for m, start, end in _step_blocks(text):
+        block = text[start:end].rstrip()
+        dep = _field(block, "depends")
+        steps.setdefault(int(m.group(1)), []).append(Step(
+            n=int(m.group(1)),
+            title=m.group(2).strip(),
+            text=block,
+            depends=[int(x) for x in re.findall(r"\d+", dep)],
+            mode=_field(block, "mode").lower() or "single",
+            status=_field(block, "status").lower() or "todo",
+            detailed=bool(re.search(r"^acceptance:[ \t]*\n\s*-\s+\S", block,
+                                    re.MULTILINE | re.IGNORECASE)),
+            fix_budget=int(b) if (b := _field(block, "fix budget")).isdigit() else 0,
+            accept_cmd=_field(block, "acceptance command").strip("`").strip(),
+            models={k.strip().lower(): v.strip() for k, v in _models(_field(block, "models")).items()},
+        ))
+    errors = [f"Step {n} appears {len(v)} times" for n, v in steps.items() if len(v) > 1]
+    steps = {n: v[0] for n, v in steps.items()}
+    for s in steps.values():
+        for d in s.depends:
+            if d not in steps:
+                errors.append(f"Step {s.n} depends on missing step {d}")
+        if s.mode not in ("single", "council"):
+            errors.append(f"Step {s.n} has unknown mode '{s.mode}'")
+        if s.status not in ("todo", "done", "blocked"):
+            errors.append(f"Step {s.n} has unknown status '{s.status}'")
+        if s.detailed and s.status != "done":
+            missing = [f for f in REQUIRED_FIELDS if not _has_field(s.text, f)]
+            if missing:
+                errors.append(f"Step {s.n} is missing: {', '.join(missing)}")
+            elif not 1 <= s.fix_budget <= MAX_FIX_BUDGET:
+                errors.append(f"Step {s.n}: fix budget must be a number from 1 to {MAX_FIX_BUDGET}")
+            for role, model in s.models.items():
+                if role not in ROLES or not model:
+                    errors.append(f"Step {s.n}: models must be 'default' or role=model pairs "
+                                  f"for {', '.join(ROLES)} (got '{role}={model}')")
+    errors += _cycles(steps)
+    return steps, errors
+
+
+def _cycles(steps):
+    state, errors = {}, []
+
+    def visit(n, path):
+        if state.get(n) == "done" or n not in steps:
+            return
+        if state.get(n) == "visiting":
+            errors.append("Dependency cycle: " + " -> ".join(map(str, path + [n])))
+            return
+        state[n] = "visiting"
+        for d in steps[n].depends:
+            visit(d, path + [n])
+        state[n] = "done"
+
+    for n in steps:
+        visit(n, [])
+    return errors
+
+
+def runnable(steps):
+    """Detailed, unfinished steps whose dependencies are all done, in order."""
+    return [s for _, s in sorted(steps.items())
+            if s.status == "todo" and s.detailed
+            and all(steps[d].status == "done" for d in s.depends)]
+
+
+def set_status(n, status):
+    text = PLAN.read_text(encoding="utf-8")
+    for m, start, end in _step_blocks(text):
+        if int(m.group(1)) != n:
+            continue
+        block = text[start:end]
+        if re.search(r"^status:.*$", block, re.MULTILINE):
+            block = re.sub(r"^status:.*$", f"status: {status}", block, count=1, flags=re.MULTILINE)
+        else:
+            head_end = block.index("\n") + 1 if "\n" in block else len(block)
+            block = block[:head_end] + f"status: {status}\n" + block[head_end:]
+        PLAN.write_text(text[:start] + block + text[end:], encoding="utf-8")
+        return
+    raise ValueError(f"Step {n} not found in PLAN.md")
+
+
+# ── git, tests, logging ──────────────────────────────────────────────────────
+def git(*args, check=True):
+    p = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed:\n{p.stderr.strip()}")
+    return p.stdout.strip()
+
+
+def changed_files():
+    """Paths changed or untracked since the last commit (gitignored excluded)."""
+    files = []
+    # Not via git(): its .strip() would eat the leading space of " M path".
+    out = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=ROOT,
+                         capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        path = line[3:]
+        if " -> " in path:  # rename: count both sides
+            files += path.split(" -> ")
+        else:
+            files.append(path)
+    return [f.strip('"') for f in files]
+
+
+def run_tests():
+    try:
+        p = subprocess.run(TEST_CMD, cwd=ROOT, capture_output=True, text=True, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, f"Tests timed out after {TEST_TIMEOUT}s"
+    out = (p.stdout + "\n" + p.stderr).strip()
+    if len(out) > OUTPUT_LIMIT:
+        half = OUTPUT_LIMIT // 2
+        out = out[:half] + "\n[... output trimmed ...]\n" + out[-half:]
+    return p.returncode == 0, out
+
+
+def run_gate(step):
+    """The implementer's finish line: the test gate, then the step's acceptance command."""
+    ok, out = run_tests()
+    if not ok or not step.accept_cmd:
+        return ok, out
+    try:
+        p = subprocess.run(step.accept_cmd, shell=True, cwd=ROOT, capture_output=True,
+                           text=True, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, f"Acceptance command timed out after {TEST_TIMEOUT}s: {step.accept_cmd}"
+    acc = (p.stdout + "\n" + p.stderr).strip()
+    if len(acc) > OUTPUT_LIMIT:
+        acc = acc[:OUTPUT_LIMIT // 2] + "\n[... output trimmed ...]\n" + acc[-OUTPUT_LIMIT // 2:]
+    if p.returncode != 0:
+        return False, f"The test gate passes, but the step's acceptance command fails:\n$ {step.accept_cmd}\n{acc}"
+    return True, out
+
+
+class StepLog:
+    """Logs to .work/<name>/run.log.md and collects numbers for the history."""
+
+    def __init__(self, name):
+        self.dir = WORK / name
+        (self.dir / "transcripts").mkdir(parents=True, exist_ok=True)
+        self.file = self.dir / "run.log.md"
+        self.stats = {"impl_rounds": 0, "first_run_survivors": 0, "survivor_types": [],
+                      "mutation_rounds": 0, "verifier_findings": [], "cost_usd": 0.0, "turns": 0}
+
+    def __call__(self, line):
+        with open(self.file, "a", encoding="utf-8") as f:
+            f.write(f"- {datetime.now():%H:%M:%S} {line}\n")
+        print(f"  {line}")
+
+
+# ── Agents ───────────────────────────────────────────────────────────────────
+def load_agent(role):
+    path = AGENTS_DIR / f"{role}.md"
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", path.read_text(encoding="utf-8"), re.DOTALL)
+    if not m:
+        raise SystemExit(f"{path}: missing frontmatter")
+    fm = dict(line.split(":", 1) for line in m.group(1).splitlines() if ":" in line)
+    fm = {k.strip(): v.strip() for k, v in fm.items()}
+    tools = [t.strip() for t in fm.get("tools", "").split(",") if t.strip()]
+    if not tools:
+        raise SystemExit(f"{path}: list the agent's tools in frontmatter")
+    return {"prompt": m.group(2), "tools": tools, "model": fm.get("model") or None}
+
+
+# Git commands that change history or branches. Only the orchestrator runs these:
+# its scope checks look at uncommitted changes on the step branch.
+GIT_STATE_COMMANDS = ["commit", "reset", "checkout", "switch", "restore", "stash", "rebase",
+                      "merge", "branch", "clean", "push", "pull", "revert", "cherry-pick",
+                      "tag", "worktree", "update-ref", "am", "apply"]
+
+
+def _deny_rules():
+    # A leading "/" anchors the rule at the project root (the cwd below).
+    rules = [f"Edit(/{p}**)" if p.endswith("/") else f"Edit(/{p})" for p in PROTECTED]
+    for c in GIT_STATE_COMMANDS:  # a first line of defence; checkpoint() verifies
+        rules += [f"Bash(git {c})", f"Bash(git {c} *)"]
+    return rules
+
+
+async def run_agent(role, task, log, label, model=None):
+    """Run one agent to completion. Returns its final message text."""
+    from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
+
+    spec = load_agent(role)
+    options = ClaudeAgentOptions(
+        system_prompt={"type": "preset", "preset": "claude_code", "append": spec["prompt"]},
+        tools=spec["tools"],             # the only tools it has
+        allowed_tools=spec["tools"],     # ...and they run without asking
+        disallowed_tools=_deny_rules(),  # except edits to protected paths
+        permission_mode="dontAsk",       # nobody is there to approve anything else
+        setting_sources=["project"],     # load CLAUDE.md
+        cwd=str(ROOT),
+        max_turns=MAX_TURNS,
+        model=model or spec["model"],   # the step's `models:` field overrides
+    )
+    transcript = log.dir / "transcripts" / f"{label}.jsonl"
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    log(f"**{role}** started ({label})")
+    result = None
+    with open(transcript, "w", encoding="utf-8") as t:
+        async for msg in query(prompt=task, options=options):
+            try:
+                row = dataclasses.asdict(msg)
+            except TypeError:
+                row = {"repr": repr(msg)}
+            t.write(json.dumps({"type": type(msg).__name__, **row}, default=str) + "\n")
+            if isinstance(msg, ResultMessage):
+                result = msg
+    if result is None or result.is_error:
+        raise StepBlocked(f"{role} ended with an error ({getattr(result, 'subtype', 'no result')}); "
+                          f"see transcripts/{label}.jsonl")
+    log.stats["cost_usd"] += result.total_cost_usd or 0.0
+    log.stats["turns"] += result.num_turns or 0
+    cost = f"${result.total_cost_usd:.2f}" if result.total_cost_usd is not None else "?"
+    log(f"**{role}** done: {result.num_turns} turns, {result.duration_ms / 1000:.0f}s, {cost}")
+    return result.result or ""
+
+
+def in_scope(path, patterns):
+    """True if path matches an include pattern and no "!" exclude pattern."""
+    include = [p for p in patterns if not p.startswith("!")]
+    exclude = [p[1:] for p in patterns if p.startswith("!")]
+    return (any(fnmatch.fnmatchcase(path, p) for p in include)
+            and not any(fnmatch.fnmatchcase(path, p) for p in exclude))
+
+
+def white_box_tests(files):
+    """Test files that don't declare `package <name>_test`."""
+    bad = []
+    for f in files:
+        p = ROOT / f
+        if f.endswith("_test.go") and p.exists():
+            m = PACKAGE_CLAUSE.search(p.read_text(encoding="utf-8", errors="replace"))
+            if not m or not m.group(1).endswith("_test"):
+                bad.append(f"{f} (package {m.group(1) if m else '?'})")
+    return bad
+
+
+def checkpoint(role, n, label, log):
+    """Enforce the role's boundaries, then commit its work on the step branch."""
+    # Git state must be exactly where the orchestrator left it: an agent that
+    # commits, resets or switches branches could hide changes from the checks below.
+    head, cur = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
+    if cur != log.branch or head != log.head:
+        raise StepBlocked(f"{role} changed git state itself (now on {cur} at {head[:8]}, "
+                          f"expected {log.branch} at {log.head[:8]}); only the orchestrator "
+                          f"may commit, reset or switch branches")
+    files = changed_files()
+    bad = [f for f in files
+           if any(f == p or f.startswith(p) for p in PROTECTED)
+           or not in_scope(f, WRITE_SCOPE[role])]
+    problems = [f"changed files outside its scope: {', '.join(bad[:5])}"] if bad else []
+    if role == "test-writer":
+        white = white_box_tests(files)
+        if white:
+            problems.append(f"wrote white-box tests, not `package <name>_test`: "
+                            f"{', '.join(white[:3])}")
+    if files:
+        git("add", "-A")
+        git("commit", "-q", "-m", f"wip step {n}: {label}" + (" (VIOLATION)" if problems else ""))
+        log.head = git("rev-parse", "HEAD")
+    if problems:
+        raise StepBlocked(f"{role} " + "; ".join(problems))
+    log(f"{role} changed {len(files)} file(s)")
+    return files
+
+
+def check_questions(wd):
+    q = wd / "questions.md"
+    if q.exists():
+        raise StepBlocked("agent asked for help in questions.md: "
+                          + q.read_text(encoding="utf-8").strip()[:300])
+
+
+def last_json(text):
+    """The last JSON object in text, e.g. the verifier's verdict."""
+    end = text.rfind("}")
+    for i in range(end, -1, -1):
+        if text[i] == "{":
+            try:
+                return json.loads(text[i:end + 1])
+            except json.JSONDecodeError:
+                continue
+    return None
+
+
+# ── Mutation gate ────────────────────────────────────────────────────────────
+def run_mutation(base, wd, rnd):
+    """Run the mutation script on everything changed since base. Returns the report."""
+    report_file = wd / f"mutation-r{rnd}.json"
+    try:
+        p = subprocess.run(MUTATION_CMD + [base, str(report_file)], cwd=ROOT,
+                           capture_output=True, text=True, timeout=MUTATION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise StepBlocked(f"mutation run timed out after {MUTATION_TIMEOUT}s")
+    if p.returncode != 0 or not report_file.exists():
+        out = (p.stdout + "\n" + p.stderr).strip()
+        raise StepBlocked(f"mutation run failed (exit {p.returncode}): {out[-400:]}")
+    if changed_files():
+        raise StepBlocked("mutation run left files in the repo: " + ", ".join(changed_files()[:5]))
+    try:
+        report = json.loads(report_file.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise StepBlocked(f"mutation report is not valid JSON: {e}")
+    shutil.copy(report_file, wd / "mutation.json")  # latest, for the verifier
+    return report
+
+
+def load_equivalents(wd):
+    """The test-writer's claims that some mutants can't change behaviour."""
+    f = wd / "equivalent.json"
+    if not f.exists():
+        return []
+    try:
+        claims = json.loads(f.read_text(encoding="utf-8"))
+        assert isinstance(claims, list)
+        for c in claims:
+            assert all(k in c for k in ("file", "line", "type", "reason")) and c["reason"].strip()
+    except (json.JSONDecodeError, AssertionError, AttributeError, TypeError):
+        raise StepBlocked("equivalent.json is malformed: expected a list of "
+                          '{"file", "line", "type", "reason"} objects, each with a reason')
+    return claims
+
+
+def source_line(path, line):
+    try:
+        return (ROOT / path).read_text(encoding="utf-8").splitlines()[line - 1].strip()
+    except (OSError, IndexError):
+        return "?"
+
+
+def unexplained_survivors(report, claims):
+    """Mutants the tests didn't catch and nobody has argued are equivalent."""
+    claimed = {(c["file"], int(c["line"]), c["type"]) for c in claims}
+    left = []
+    for f in report.get("files") or []:
+        for m in f.get("mutations") or []:
+            key = (f.get("file_name"), int(m.get("line", 0)), m.get("type"))
+            if m.get("status") in SURVIVORS and key not in claimed:
+                left.append({"file": key[0], "line": key[1], "column": m.get("column"),
+                             "type": key[2], "status": m["status"],
+                             "code": source_line(key[0], key[1])})
+    return left
+
+
+def format_survivors(left, limit=25):
+    lines = [f"- {s['file']}:{s['line']}:{s['column']}  {s['type']}  [{s['status']}]  `{s['code']}`"
+             for s in left[:limit]]
+    if len(left) > limit:
+        lines.append(f"- ... and {len(left) - limit} more")
+    return "\n".join(lines)
+
+
+async def mutation_gate(step, n, base, wd, log, rel):
+    """Make the independent tests catch every mutant in the step's changes."""
+    for rnd in range(1, MAX_MUTATION_ROUNDS + 2):
+        report = run_mutation(base, wd, rnd)
+        claims = load_equivalents(wd)
+        if len(claims) > MAX_EQUIVALENT:
+            raise StepBlocked(f"{len(claims)} mutants claimed equivalent (limit {MAX_EQUIVALENT}); "
+                              f"review equivalent.json yourself")
+        left = unexplained_survivors(report, claims)
+        if rnd == 1:  # how good were the tests before any mutation feedback?
+            log.stats["first_run_survivors"] = len(left)
+            log.stats["survivor_types"] = sorted({s["type"] for s in left})
+        log(f"mutation run {rnd}: {report.get('mutants_total', '?')} mutants, efficacy "
+            f"{report.get('test_efficacy', 0):.1f}%, coverage {report.get('mutations_coverage', 0):.1f}%, "
+            f"{len(claims)} claimed equivalent, {len(left)} unexplained survivor(s)")
+        if not left:
+            return
+        if rnd > MAX_MUTATION_ROUNDS:
+            raise StepBlocked(f"{len(left)} mutant(s) still survive after {MAX_MUTATION_ROUNDS} "
+                              f"test-writer rounds:\n" + format_survivors(left, 5))
+
+        log.stats["mutation_rounds"] = rnd
+        await run_agent("test-writer", (
+            f"Your step from PLAN.md:\n\n{step.text}\n\n"
+            f"The code for this step now exists and passes your tests. Mutation testing "
+            f"changed it in small ways, and your tests did not notice these changes:\n\n"
+            f"{format_survivors(left)}\n\n"
+            f"LIVED means a test ran that line but no assertion caught the change. "
+            f"NOT COVERED means no test runs that line at all. For each one:\n"
+            f"- Add or strengthen a black-box test that fails with the mutation and passes "
+            f"now. Base it on the step's spec and SQL semantics, not on quirks of this "
+            f"implementation. New tests must pass against the current code.\n"
+            f"- Only if the mutation cannot change any observable behaviour, add it to "
+            f"{rel('equivalent.json')}, a JSON list of "
+            f'{{"file": ..., "line": ..., "type": ..., "reason": ...}} using the exact file, '
+            f"line and type above. Every claim is checked by the verifier, and more than "
+            f"{MAX_EQUIVALENT} blocks the step.\n"
+            f"- If catching it needs behaviour the spec doesn't define, write "
+            f"{rel('questions.md')} and stop.\n"
+            f"Update {rel('tests.md')} with the new tests."
+            + lessons_block("test-writer")
+        ), log, f"test-writer-mutants-r{rnd}", model=step.models.get("test-writer"))
+        checkpoint("test-writer", n, f"test-writer mutation round {rnd}", log)
+        check_questions(wd)
+
+        ok, out = run_gate(step)
+        if not ok:
+            # A new test fails against the existing code: it found a real bug.
+            log(f"new tests from mutation round {rnd} fail: they found a bug; implementer fixes it")
+            await run_agent("implementer", (
+                f"Your step from PLAN.md:\n\n{step.text}\n\n"
+                f"The test-writer added tests to catch weaknesses found by mutation testing, "
+                f"and some fail against your code: they found a bug. Fix the code. You may "
+                f"not create or edit any *_test.go file. If a new test contradicts the step, "
+                f"write {rel('questions.md')} and stop. Append what you changed to "
+                f"{rel('impl.md')}.\n\nThe gate currently fails. Output:\n```\n{out}\n```"
+                + lessons_block("implementer")
+            ), log, f"implementer-mutation-fix-r{rnd}", model=step.models.get("implementer"))
+            checkpoint("implementer", n, f"implementer mutation fix {rnd}", log)
+            check_questions(wd)
+            ok, out = run_gate(step)
+            if not ok:
+                raise StepBlocked(f"gate still fails after the implementer's fix in mutation round {rnd}")
+
+
+# ── Learning loop ────────────────────────────────────────────────────────────
+LESSON_LINE = re.compile(r"^- \[(L\d+)\] (.*?) _\(evidence: steps ([\d, ]+)\)_\s*$")
+
+
+def lessons_version():
+    """The commit that last changed lessons.md: which lessons a step ran with."""
+    return git("log", "-1", "--format=%H", "--", str(LESSONS.relative_to(ROOT)), check=False) or "none"
+
+
+def parse_lessons():
+    lessons, role = {r: [] for r in LESSON_ROLES}, None
+    if not LESSONS.exists():
+        return lessons
+    for line in LESSONS.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            role = line[3:].strip()
+        elif role in lessons and (m := LESSON_LINE.match(line)):
+            lessons[role].append({"id": m.group(1), "text": m.group(2),
+                                  "evidence": [int(x) for x in re.findall(r"\d+", m.group(3))]})
+    return lessons
+
+
+def render_lessons(lessons):
+    out = ["# Lessons", "",
+           "<!-- Maintained by orchestrator.py from retrospectives; see learning/journal.md.",
+           "     Advice for agents on top of CLAUDE.md, never rules. Each update is its own",
+           "     git commit, so `git revert <commit>` undoes it. Deleting a lesson by hand is fine. -->"]
+    for role in LESSON_ROLES:
+        out += ["", f"## {role}"]
+        out += [f"- [{l['id']}] {l['text']} _(evidence: steps {', '.join(map(str, l['evidence']))})_"
+                for l in lessons.get(role, [])] or ["(none yet)"]
+    return "\n".join(out) + "\n"
+
+
+def lessons_block(role):
+    """Lessons appended to an agent's task message. Never used for the verifier."""
+    items = parse_lessons().get(role) or []
+    if not items:
+        return ""
+    return ("\n\nLessons from earlier steps (advice; CLAUDE.md and your own instructions "
+            "take precedence):\n" + "\n".join(f"- [{l['id']}] {l['text']}" for l in items))
+
+
+def load_history():
+    if not HISTORY.exists():
+        return []
+    return [json.loads(l) for l in HISTORY.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def append_history(record):
+    LEARNING.mkdir(exist_ok=True)
+    with open(HISTORY, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record) + "\n")
+
+
+def journal(text):
+    LEARNING.mkdir(exist_ok=True)
+    new = not JOURNAL.exists()
+    with open(JOURNAL, "a", encoding="utf-8") as f:
+        if new:
+            f.write("# Learning journal\n\nWhat the learning loop decided, and anything it "
+                    "thinks needs you. Newest at the bottom.\n")
+        f.write(f"\n## {datetime.now():%Y-%m-%d %H:%M}\n{text}\n")
+
+
+def commit_learning(message):
+    git("add", str(HISTORY.relative_to(ROOT)), str(JOURNAL.relative_to(ROOT)))
+    git("commit", "-q", "-m", message)
+
+
+def record_history(n, outcome, reason, log):
+    claims = 0
+    eq = WORK / f"step-{n}" / "equivalent.json"
+    try:
+        claims = len(json.loads(eq.read_text(encoding="utf-8"))) if eq.exists() else 0
+    except (json.JSONDecodeError, TypeError):
+        pass
+    append_history({"step": n, "outcome": outcome, "block_reason": reason[:300], **log.stats,
+                    "cost_usd": round(log.stats["cost_usd"], 4), "equivalence_claims": claims,
+                    "lessons_version": lessons_version(), "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+
+
+def penalty(r):
+    """Lower is better. Blocked steps dominate; rounds and survivors show friction."""
+    return 3 * (r["outcome"] != "done") + r.get("impl_rounds", 0) + 0.5 * r.get("first_run_survivors", 0)
+
+
+def window_score(records):
+    return sum(map(penalty, records)) / len(records)
+
+
+def evaluate_latest(records):
+    """Keep or revert the newest retro-made lessons update. Returns a summary, or None."""
+    v = lessons_version()
+    if v == "none" or not git("log", "-1", "--format=%s", v).startswith("lessons:"):
+        return None  # nothing the loop made (your own edits are never reverted)
+    if any(r.get("event") == "evaluation" and r.get("version") == v for r in records):
+        return None
+    steps = [r for r in records if "event" not in r]
+    first = next((i for i, r in enumerate(steps) if r["lessons_version"] == v), None)
+    if first is None or first == 0:
+        return None
+    prev = steps[first - 1]["lessons_version"]
+    new = [r for r in steps if r["lessons_version"] == v][-RETRO_EVERY:]
+    old = [r for r in steps[:first] if r["lessons_version"] == prev][-RETRO_EVERY:]
+    if len(new) < 3 or len(old) < 3:
+        return None
+    o, nw = window_score(old), window_score(new)
+    worse = nw > o + max(REVERT_MARGIN * o, 0.5)
+    if worse:
+        git("revert", "--no-edit", v)  # the update commit touches lessons.md only
+    append_history({"event": "evaluation", "version": v, "kept": not worse,
+                    "old_score": round(o, 2), "new_score": round(nw, 2),
+                    "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+    summary = (f"Lessons update {v[:8]} was {'REVERTED' if worse else 'kept'}: penalty "
+               f"{nw:.2f} per step over steps {new[0]['step']}–{new[-1]['step']} with it, "
+               f"vs {o:.2f} over steps {old[0]['step']}–{old[-1]['step']} before (lower is better).")
+    journal(summary)
+    commit_learning(f"learning: lessons {v[:8]} {'reverted' if worse else 'kept'}")
+    return summary
+
+
+def validate_retro(obj, step_numbers, current, next_id):
+    """Check the retro's proposal against the hard limits. Raises ValueError."""
+    if not isinstance(obj, dict) or not isinstance(obj.get("lessons"), dict):
+        raise ValueError("reply has no JSON object with a 'lessons' object")
+    extra = set(obj["lessons"]) - set(LESSON_ROLES)
+    if extra:
+        raise ValueError(f"lessons for roles that may not have them: {sorted(extra)}")
+    existing = {l["id"] for ls in current.values() for l in ls}
+    seen, out = set(), {}
+    for role in LESSON_ROLES:
+        items = obj["lessons"].get(role) or []
+        if not isinstance(items, list) or len(items) > MAX_LESSONS:
+            raise ValueError(f"{role}: must be a list of at most {MAX_LESSONS} lessons")
+        out[role] = []
+        for item in items:
+            text = " ".join(str(item.get("text", "")).split()) if isinstance(item, dict) else ""
+            if not text or len(text) > MAX_LESSON_CHARS:
+                raise ValueError(f"{role}: every lesson needs text of at most {MAX_LESSON_CHARS} characters")
+            evidence = sorted({e for e in item.get("evidence") or [] if isinstance(e, int)} & step_numbers)
+            if len(evidence) < MIN_EVIDENCE:
+                raise ValueError(f"{role}: '{text[:50]}...' cites fewer than {MIN_EVIDENCE} recorded steps")
+            lid = item.get("id")
+            if lid in seen:
+                raise ValueError(f"{role}: lesson id {lid} used twice")
+            if lid not in existing:  # new, or an id from a reverted update: treat as new
+                lid, next_id = f"L{next_id}", next_id + 1
+            seen.add(lid)
+            out[role].append({"id": lid, "text": text, "evidence": evidence})
+    flags = obj.get("flags_for_human") or []
+    if not isinstance(flags, list):
+        raise ValueError("flags_for_human must be a list")
+    return out, [" ".join(str(f).split())[:300] for f in flags[:5]], next_id
+
+
+def retro_task(records, evaluation):
+    steps = [r for r in records if "event" not in r]
+    recent = steps[-2 * RETRO_EVERY:]
+    table = ["| step | outcome | impl rounds | 1st-run survivors | survivor types | "
+             "equiv claims | verifier findings | lessons | block reason |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for r in recent:
+        table.append(f"| {r['step']} | {r['outcome']} | {r.get('impl_rounds', 0)} | "
+                     f"{r.get('first_run_survivors', 0)} | {', '.join(r.get('survivor_types', []))} | "
+                     f"{r.get('equivalence_claims', 0)} | {len(r.get('verifier_findings', []))} | "
+                     f"{r['lessons_version'][:8]} | {r.get('block_reason', '')[:80]} |")
+    worst = [r for r in sorted(steps[-RETRO_EVERY:], key=penalty, reverse=True)[:3]
+             if penalty(r) > 1 and (WORK / f"step-{r['step']}").exists()]
+    look = ", ".join(f".work/step-{r['step']}/" for r in worst) or "none: no recent step had trouble"
+    return (
+        f"Review the pipeline's recent steps and write the next version of the lessons.\n\n"
+        f"Current lessons: learning/lessons.md (version {lessons_version()[:8]}). Full history: "
+        f"learning/history.jsonl. Earlier decisions and flags: learning/journal.md.\n"
+        f"{evaluation or 'There is no earlier lessons update to evaluate this time.'}\n\n"
+        f"Recent steps (penalty per step = 3 x blocked + implementer rounds + 0.5 x first-run "
+        f"survivors; lower is better):\n\n" + "\n".join(table) + "\n\n"
+        f"Look closely at: {look}\n\n"
+        f"The orchestrator discards output that breaks these limits: roles {LESSON_ROLES} only; "
+        f"at most {MAX_LESSONS} lessons per role; at most {MAX_LESSON_CHARS} characters each; "
+        f"each cites at least {MIN_EVIDENCE} distinct step numbers from the history. Keep the "
+        f"'id' of lessons you keep or revise; omit it for new ones.\n\n"
+        f"End your reply with one JSON object: "
+        f'{{"lessons": {{"test-writer": [{{"id": "L1", "text": "...", "evidence": [3, 5]}}], '
+        f'"implementer": [], "planner": []}}, "flags_for_human": []}}')
+
+
+async def maybe_learn(after_step):
+    """Every RETRO_EVERY steps (once there's enough history): evaluate, then retro."""
+    if not RETRO_EVERY:
+        return
+    records = load_history()
+    steps = [r for r in records if "event" not in r]
+    since = 0
+    for r in reversed(records):
+        if r.get("event") == "retro":
+            break
+        since += "event" not in r
+    if len(steps) < RETRO_MIN_HISTORY or since < RETRO_EVERY:
+        return
+
+    print(f"\n=== Learning: retrospective after step {after_step} ===")
+    evaluation = evaluate_latest(records)
+    if evaluation:
+        print(f"  {evaluation}")
+    records = load_history()
+    log = StepLog(f"retro-after-{after_step}")
+    current = parse_lessons()
+    prior_max = max([int(l["id"][1:]) for ls in current.values() for l in ls]
+                    + [r.get("max_id", 0) for r in records if r.get("event") == "retro"] + [0])
+    try:
+        reply = await run_agent("retro", retro_task(records, evaluation), log, "retro")
+        if changed_files():
+            raise SystemExit("The retro agent changed files, but it should be read-only. "
+                             "Check `git status`, then its tools in .claude/agents/retro.md.")
+        new, flags, next_id = validate_retro(last_json(reply), {r["step"] for r in steps},
+                                             current, prior_max + 1)
+    except Exception as e:  # bad output or a crash: never stops the pipeline
+        log(f"retro output rejected: {e}")
+        append_history({"event": "retro", "after_step": after_step, "result": "rejected",
+                        "max_id": prior_max, "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+        journal(f"Retrospective after step {after_step}: output rejected, lessons unchanged. "
+                f"Reason: {e}")
+        commit_learning(f"learning: retro after step {after_step} rejected")
+        print(f"  rejected: {e}")
+        return
+
+    old_ids = {l["id"]: l["text"] for ls in current.values() for l in ls}
+    new_ids = {l["id"]: l["text"] for ls in new.values() for l in ls}
+    added = sorted(set(new_ids) - set(old_ids))
+    removed = sorted(set(old_ids) - set(new_ids))
+    changed = sorted(i for i in set(new_ids) & set(old_ids) if new_ids[i] != old_ids[i])
+    if new == current:
+        result, note = "unchanged", "lessons unchanged"
+    else:
+        result = "updated"
+        LESSONS.write_text(render_lessons(new), encoding="utf-8")
+        git("add", str(LESSONS.relative_to(ROOT)))
+        evidence = "\n".join(f"{i}: {new_ids[i]}" for i in added + changed)
+        git("commit", "-q", "-m",
+            f"lessons: update after step {after_step} (+{len(added)} -{len(removed)} ~{len(changed)})\n\n"
+            f"{evidence}\nRemoved: {', '.join(removed) or 'none'}")
+        note = (f"lessons updated to {lessons_version()[:8]}: added {added or 'none'}, "
+                f"removed {removed or 'none'}, revised {changed or 'none'}")
+    append_history({"event": "retro", "after_step": after_step, "result": result,
+                    "max_id": next_id - 1, "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+    journal(f"Retrospective after step {after_step}: {note}."
+            + "".join(f"\n- **For you:** {f}" for f in flags))
+    commit_learning(f"learning: retro after step {after_step} ({result})")
+    print(f"  {note}")
+    for f in flags:
+        print(f"  for you: {f}")
+
+
+# ── One step ─────────────────────────────────────────────────────────────────
+def prepare_workdir(n):
+    wd = WORK / f"step-{n}"
+    if wd.exists():  # keep earlier attempts for comparison
+        wd.rename(WORK / f"step-{n}.{datetime.now():%Y%m%d-%H%M%S}")
+    (wd / "transcripts").mkdir(parents=True)
+    return wd
+
+
+def start_branch(n):
+    branch = f"agent/step-{n}"
+    if git("branch", "--list", branch):
+        git("branch", "-m", branch, f"{branch}-{datetime.now():%Y%m%d-%H%M%S}")
+    git("checkout", "-q", "-b", branch)
+    return branch
+
+
+def block_step(n, branch, home, reason, log, base):
+    log(f"BLOCKED: {reason}")
+    on = git("rev-parse", "--abbrev-ref", "HEAD")
+    if changed_files():
+        if on == branch:  # uncommitted agent work: keep it on the step branch
+            git("add", "-A")
+            git("commit", "-q", "-m", f"wip step {n}: interrupted")
+        else:             # an agent switched branches: park its work in the stash
+            git("stash", "push", "-q", "-u", "-m", f"step {n}: work left on {on}")
+            log(f"uncommitted work found on {on}; saved with `git stash` (see `git stash list`)")
+    git("checkout", "-q", home)
+    if git("rev-parse", "HEAD") != base:
+        # An agent committed to your branch. Keep its commits on a side branch,
+        # and put your branch back exactly where the step started.
+        rogue = f"{branch}-rogue-{datetime.now():%Y%m%d-%H%M%S}"
+        git("branch", rogue, "HEAD")
+        git("reset", "-q", "--hard", base)
+        log(f"an agent committed to {home}; those commits moved to {rogue}, {home} restored")
+    set_status(n, "blocked")
+    record_history(n, "blocked", reason, log)
+    git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)))
+    git("commit", "-q", "-m", f"Step {n} blocked: {reason[:60]}")
+    print(f"  Work kept on branch {branch}; details in .work/step-{n}/run.log.md")
+
+
+async def run_step(step, home):
+    n = step.n
+    wd = prepare_workdir(n)
+    log = StepLog(f"step-{n}")
+    base = git("rev-parse", "HEAD")
+    branch = start_branch(n)
+    log.branch, log.head = branch, base   # what checkpoint() expects to find
+    rel = lambda name: f".work/step-{n}/{name}"
+    log(f"Step {n}: {step.title} (branch {branch}, base {base[:8]})")
+    if step.mode == "council":
+        log("mode: council is not in v1 yet; running the single flow")
+
+    try:
+        # 1. Tests first, written from the spec alone.
+        await run_agent("test-writer", (
+            f"Your step from PLAN.md:\n\n{step.text}\n\n"
+            f"Write failing black-box tests for it: *_test.go files next to the "
+            f"package they test, declaring `package <name>_test` (white-box tests "
+            f"are rejected). In {rel('tests.md')}, start with a `## Interface` "
+            f"section listing each package path and the exact exported signatures "
+            f"your tests use, e.g. `internal/sql: func Execute(db *DB, query string) "
+            f"(*Result, error)`. Copy the step's `interface:` field verbatim if it "
+            f"has one, otherwise choose them yourself; write 'none new' if the step "
+            f"adds none. The implementer must match it. Then map each test to its "
+            f"acceptance line. If blocked, write {rel('questions.md')} and stop."
+            + lessons_block("test-writer")
+        ), log, "test-writer", model=step.models.get("test-writer"))
+        files = checkpoint("test-writer", n, "test-writer", log)
+        check_questions(wd)
+        notes = wd / "tests.md"
+        if not files or not notes.exists():
+            raise StepBlocked("test-writer produced no tests or no tests.md")
+        if not re.search(r"^## Interface", notes.read_text(encoding="utf-8"), re.MULTILINE):
+            raise StepBlocked("tests.md has no '## Interface' section")
+        ok, out = run_tests()
+        if ok:
+            # Tests for code that doesn't exist must fail. Passing means they
+            # weren't collected, or don't test the new behaviour.
+            raise StepBlocked("new tests pass before any implementation: they weren't "
+                              "collected, or they don't test the new behaviour")
+
+        # 2. Implement until the tests pass.
+        budget = step.fix_budget or DEFAULT_FIX_BUDGET
+        log.stats["fix_budget"] = budget
+        for r in range(1, budget + 1):
+            await run_agent("implementer", (
+                f"Your step from PLAN.md:\n\n{step.text}\n\n"
+                f"Tests for it are listed in {rel('tests.md')}. Match the package paths "
+                f"and signatures in its Interface section exactly, and make the whole "
+                f"gate pass (vet, gofmt, tests, then the step's acceptance command) without "
+                f"changing tests. This step's DECISIONS.md entries are fixed. You may not "
+                f"create or edit any *_test.go file; the orchestrator rejects it. Record what you "
+                f"did in {rel('impl.md')} (append if it exists), including an "
+                f"'Untested internals' list: internal logic with edge cases the tests "
+                f"don't cover. If a signature or test contradicts the step, or you are "
+                f"blocked, write {rel('questions.md')} and stop.\n\n"
+                f"The gate currently fails. Output:\n```\n{out}\n```"
+                + lessons_block("implementer")
+            ), log, f"implementer-r{r}", model=step.models.get("implementer"))
+            log.stats["impl_rounds"] = r
+            checkpoint("implementer", n, f"implementer round {r}", log)
+            check_questions(wd)
+            ok, out = run_gate(step)
+            log(f"gate after round {r}/{budget}: {'PASS' if ok else 'FAIL'}")
+            if ok:
+                break
+        else:
+            raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
+
+        # 3. Mutation gate. The implementer writes no tests, so every mutant
+        #    has to be caught by the independent tests.
+        if MUTATION_CMD:
+            await mutation_gate(step, n, base, wd, log, rel)
+
+        # 4. Independent check.
+        reply = await run_agent("verifier", (
+            f"Verify this step from PLAN.md:\n\n{step.text}\n\n"
+            f"All changes for it: `git diff {base}`. Notes: {rel('tests.md')}, "
+            f"{rel('impl.md')}. Trust nothing in the notes; check the code and run "
+            f"the tests and the step's acceptance command yourself. Check that the code "
+            f"follows the DECISIONS.md entries the step lists, and matches the Interface "
+            f"section of tests.md. Check that every type switch over AST nodes ends in a "
+            f"default that panics with the unhandled node (D-07), and every other switch "
+            f"over a closed set ends in a default that returns an error. Review "
+            f"the implementer's 'Untested internals' list: if an "
+            f"item matters for correctness and no test covers it, fail the step and "
+            f"name it. The mutation report is {rel('mutation.json')}. For every claim in "
+            f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
+            f"if that mutation could change any observable behaviour, fail the step. "
+            f"Also fail it if tests added to catch mutants assert implementation quirks "
+            f"rather than behaviour the step specifies. End your reply with one JSON object: "
+            f'{{"pass": true|false, "findings": ["..."]}}'
+        ), log, "verifier", model=step.models.get("verifier"))
+        checkpoint("verifier", n, "verifier", log)
+        verdict = last_json(reply)
+        if not isinstance(verdict, dict) or "pass" not in verdict:
+            raise StepBlocked("verifier gave no JSON verdict")
+        (wd / "verify.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+        log.stats["verifier_findings"] = [str(f)[:200] for f in verdict.get("findings") or []]
+        if verdict["pass"] is not True:
+            raise StepBlocked("verifier rejected: " + "; ".join(map(str, verdict.get("findings", [])))[:500])
+
+    except StepBlocked as e:
+        block_step(n, branch, home, str(e), log, base)
+        return False
+    except BaseException as e:
+        # Crash, network error, Ctrl-C: save the agent's partial work on its
+        # branch, get back to your branch, mark the step, then stop the run.
+        block_step(n, branch, home, f"orchestrator stopped: {e!r}", log, base)
+        raise
+
+    git("checkout", "-q", home)
+    git("merge", "-q", "--squash", branch)
+    set_status(n, "done")
+    record_history(n, "done", "", log)
+    git("add", "-A")
+    git("commit", "-q", "-m", f"Step {n}: {step.title}")
+    log(f"DONE: merged into {home}")
+    return True
+
+
+# ── Main ─────────────────────────────────────────────────────────────────────
+def preflight(run_baseline):
+    problems = []
+    home = git("rev-parse", "--abbrev-ref", "HEAD")
+    if home.startswith("agent/"):
+        problems.append(f"you are on {home}; switch to your main branch first")
+    if changed_files():
+        problems.append("working tree not clean; commit or stash first")
+    if not (ROOT / TEST_CMD[0]).exists():
+        problems.append(f"{TEST_CMD[0]} is missing (Step 0 sets it up)")
+    elif not os.access(ROOT / TEST_CMD[0], os.X_OK):
+        problems.append(f"{TEST_CMD[0]} is not executable (chmod +x)")
+    for role in ROLES:
+        if not (AGENTS_DIR / f"{role}.md").exists():
+            problems.append(f".claude/agents/{role}.md is missing")
+    if MUTATION_CMD:
+        script = ROOT / MUTATION_CMD[0]
+        if not script.exists() or not os.access(script, os.X_OK):
+            problems.append(f"{MUTATION_CMD[0]} is missing or not executable "
+                            f"(or set MUTATION_CMD = None to run without the mutation gate)")
+        if not shutil.which(MUTATION_TOOL):
+            problems.append(f"'{MUTATION_TOOL}' is not on PATH: go install "
+                            f"github.com/go-gremlins/gremlins/cmd/gremlins@latest")
+    if subprocess.run(["git", "check-ignore", "-q", ".work/x"], cwd=ROOT).returncode != 0:
+        problems.append("add .work/ to .gitignore (agent notes must not count as changes)")
+    if subprocess.run(["git", "check-ignore", "-q", "learning/history.jsonl"], cwd=ROOT).returncode == 0:
+        problems.append("learning/ is gitignored, but the learning loop commits its history there")
+    if RETRO_EVERY and not (AGENTS_DIR / "retro.md").exists():
+        problems.append(".claude/agents/retro.md is missing (or set RETRO_EVERY = None)")
+    if not problems and run_baseline:
+        ok, out = run_tests()
+        if not ok:
+            problems.append("tests fail before any agent ran; fix the baseline first:\n" + out[-800:])
+        elif changed_files():
+            # Otherwise every agent that runs the tests looks like it changed files.
+            problems.append("running the tests creates files git sees; add them to .gitignore: "
+                            + ", ".join(changed_files()[:5]))
+    return home, problems
+
+
+def summary(steps):
+    groups = {"done": [], "blocked": [], "runnable": [], "waiting": [], "needs planning": []}
+    ready = {s.n for s in runnable(steps)}
+    for n, s in sorted(steps.items()):
+        key = (s.status if s.status in ("done", "blocked") else
+               "needs planning" if not s.detailed else
+               "runnable" if n in ready else "waiting")
+        groups[key].append(n)
+    return "  ".join(f"{k}: {v}" for k, v in groups.items() if v)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--step", type=int, help="run only this step")
+    ap.add_argument("--dry-run", action="store_true", help="validate the plan and show what would run")
+    ap.add_argument("--max-steps", type=int, default=None)
+    args = ap.parse_args()
+
+    if not PLAN.exists():
+        msg = "No PLAN.md yet: create it with the planner (`claude --agent planner`)."
+        if not args.dry_run:
+            sys.exit(msg)
+        print(msg)
+        for p in preflight(run_baseline=False)[1]:
+            print("Would refuse to run:", p)
+        return
+
+    steps, errors = parse_plan(PLAN.read_text(encoding="utf-8"))
+    if errors:
+        sys.exit("PLAN.md problems:\n  " + "\n  ".join(errors))
+    if not steps:
+        sys.exit("PLAN.md has no '## Step N: title' sections")
+
+    home, problems = preflight(run_baseline=not args.dry_run)
+    if args.dry_run:
+        print(summary(steps))
+        nxt = runnable(steps)
+        print("Next:", f"Step {nxt[0].n}: {nxt[0].title}" if nxt else "nothing runnable")
+        recorded = sum("event" not in r for r in load_history())
+        print(f"Learning: {recorded} step(s) recorded; " + (
+            "retrospectives off (RETRO_EVERY = None)" if not RETRO_EVERY else
+            f"retrospectives every {RETRO_EVERY} steps once {RETRO_MIN_HISTORY} are recorded"))
+        for p in problems:
+            print("Would refuse to run:", p)
+        return
+    if problems:
+        sys.exit("Not starting:\n  " + "\n  ".join(problems))
+
+    WORK.mkdir(exist_ok=True)
+    count = 0
+    while args.max_steps is None or count < args.max_steps:
+        steps, _ = parse_plan(PLAN.read_text(encoding="utf-8"))
+        queue = runnable(steps)
+        if args.step is not None:
+            queue = [s for s in queue if s.n == args.step]
+            if not queue and count == 0:
+                sys.exit(f"Step {args.step} is not runnable ({summary(steps)})")
+        if not queue:
+            break
+        step = queue[0]
+        print(f"\n=== Step {step.n}: {step.title} ===")
+        asyncio.run(run_step(step, home))
+        asyncio.run(maybe_learn(step.n))
+        count += 1
+        if args.step is not None:
+            break
+
+    steps, _ = parse_plan(PLAN.read_text(encoding="utf-8"))
+    print("\n" + summary(steps))
+
+
+if __name__ == "__main__":
+    main()

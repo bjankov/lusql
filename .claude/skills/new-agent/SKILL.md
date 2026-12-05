@@ -19,6 +19,10 @@ Before asking anything, read:
 - `CLAUDE.md`: project-wide rules. Never restate these in the agent; it already loads them.
 - Existing files in `.claude/agents/`: match their structure and naming, and check
   the new agent doesn't overlap an existing one's responsibility.
+- **Whatever consumes this agent's output**: the orchestrator script, the plan
+  file, the agents that run after it. Many of the best rules come from here,
+  e.g. "never renumber steps, because the orchestrator tracks them by number".
+  An agent written without knowing its consumers produces output nobody can use.
 - `assets/agent-template.md` in this skill folder.
 
 ## Step 2: Interview
@@ -27,6 +31,10 @@ Ask only what the user's request and the repo don't already answer. Ask in one
 batch, not one question per turn.
 
 1. **The one job.** One sentence. If it needs "and", it is probably two agents. Say so.
+   **Who runs it?** Called by a script, unattended, or a conversation with the
+   user? Interactive agents (planners, designers) take input from the
+   conversation, ask questions instead of stopping, and must get approval
+   before writing anything final.
 2. **Not responsible for.** Which adjacent work belongs to another agent or to code?
 3. **Inputs.** What arrives in the task message? Which files does it read?
 4. **Output.** Exact file path(s) and format. Who reads it next: another agent, or
@@ -36,7 +44,15 @@ batch, not one question per turn.
 6. **Failure modes.** "What would a lazy or overeager version of this agent do?"
    (skip edge cases, delete a failing test, edit files it doesn't own, guess at
    ambiguity). Each answer becomes a rule.
-7. **When stuck.** Where does it write a blocker, and does it stop or continue?
+7. **Craft knowledge.** "What does someone who does this job well know that a
+   newcomer doesn't?" (e.g. for a planner: detail only the next few steps,
+   always include an error case). This question produces the rules that make
+   an agent good rather than merely well-formatted, so push for specifics.
+   If the conversation so far already contains this knowledge, extract it
+   yourself and confirm it instead of asking.
+8. **When stuck.** Unattended: where does it write a blocker, and does it stop
+   or continue? Interactive: what does it ask the user, and where does it
+   record what stays unresolved?
 
 If the user wants you to decide, propose answers and ask for a yes/adjust.
 
@@ -56,6 +72,9 @@ Fill `assets/agent-template.md`. Writing rules:
   "expert", "world-class". They change nothing; specifics do.
 - **Always include an honest exit.** Without a "when stuck" path, agents
   improvise: delete tests, mock the problem away, guess.
+- **Output format**: if another agent or a script parses the output, include
+  the `## Output format` section with an exact example in an indented or
+  fenced block. Placeholders inside it are fine; the linter ignores them.
 - **Done checklist** is concrete and checkable (files exist, tests run), not
   "work is complete".
 - **Short.** Aim for under 400 words of body. Prefer one precise line over three
@@ -97,7 +116,9 @@ broke something. Keep them small and realistic.
 Tell the user, briefly:
 - the file paths written
 - the 2–3 design decisions they should sanity-check (scope boundary, tools, output format)
-- how to try it: run the agent on case 1 and read the transcript
+- how to try it: run the agent on case 1 and read the transcript. For an
+  interactive agent, that means starting a session with it as the main agent
+  (`claude --agent <name>`), since a subagent can't hold a conversation.
 
 Do not run the agent yourself unless asked.
 

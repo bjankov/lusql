@@ -15,6 +15,10 @@ tools: <minimal comma-separated list, e.g. Read, Grep, Glob, Bash>
 2. <...>
 3. <verification step: run something and check the result>
 
+## Output format
+<Optional: keep only if a script or another agent parses the output.
+Show an exact example in a fenced block; placeholders inside it are fine.>
+
 ## Rules
 - <specific constraint>, so <reason>.
 - <specific constraint>, because <reason>.
