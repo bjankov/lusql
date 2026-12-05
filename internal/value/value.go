@@ -68,10 +68,10 @@ func Compare(a, b Value) (int, error) {
 	case KindNull:
 		return 0, nil
 	case KindInt:
-		if a.I < b.I {
+		if uint64(a.I) < uint64(b.I) {
 			return -1, nil
 		}
-		if a.I > b.I {
+		if uint64(a.I) > uint64(b.I) {
 			return 1, nil
 		}
 		return 0, nil
