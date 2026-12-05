@@ -241,7 +241,6 @@ fix budget: 3
 models: default
 
 ## Step 8: Slotted page with stable slot ids
-status: blocked
 depends: 1
 decisions: D-19, D-20, D-16, D-17, D-46
 mode: single
@@ -272,6 +271,8 @@ acceptance:
 - WHEN a page has been filled with 100-byte cells until CanInsert(100) is false and every other cell is then deleted, Insert of a 150-byte cell (larger than any single hole) SHALL succeed, and every live cell SHALL keep its slot id and bytes (compaction keeps slot ids)
 - WHEN Update gives a live slot a cell of the same size, a smaller size, or a larger size that fits in the page's free space, the slot id SHALL be unchanged and Get SHALL return the new bytes; WHEN the larger cell can't fit even after compaction, Update SHALL return a *dberr.ExecError and Get SHALL still return the old bytes
 - WHEN Update shrinks a cell by k bytes, CanInsert SHALL then accept a cell k bytes larger than it accepted before
+- WHEN Update grows a cell, the old cell's space SHALL count toward fitting: on a page packed until CanInsert(1) is false, growing a cell of length L to exactly L + free bytes SHALL succeed (slot id unchanged, Get returns the new bytes), and growing it to one byte more SHALL return a *dberr.ExecError with Get still returning the old bytes (decided 2026-12-05)
+- WHEN a page has been packed until CanInsert(1) is false and one cell is then shrunk by 90 bytes, Insert of the largest n for which CanInsert(n) is true SHALL succeed, and every other live cell SHALL keep its slot id and bytes
 - WHEN Get, Update or Delete names a slot >= SlotCount(), it SHALL return a *dberr.ExecError
 - WHEN the buffer of a page modified through one SlottedPage (inserts, deletes, an update, slot reuse) is copied and loaded with LoadSlottedPage, the copy SHALL show the same cells, the same deleted slots, and the same next reused slot id (all state lives in the bytes)
 acceptance command: go test ./internal/storage
