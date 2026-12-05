@@ -32,6 +32,8 @@ point of the project.
   They are final: if your step seems to need something different, write
   `questions.md` and stop.
 - `PLAN.md`: the plan; `orchestrator.py` runs it step by step
+- `docs/HARNESS.md`: how the agent harness works and why (for the user and
+  interactive sessions; pipeline agents don't need it)
 - `.work/`: working notes per step (gitignored)
 - `learning/`: the learning loop, written only by `orchestrator.py`.
   `history.jsonl` (one record per step), `lessons.md` (advice per role,
