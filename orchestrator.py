@@ -788,13 +788,13 @@ async def _run_case_once(role, case, extra_lessons, log, label):
                 shutil.copytree(src, dst)
             elif src.exists():
                 shutil.copy2(src, dst)
-        git("add", "-A", cwd=wt)
-        git("-c", "user.name=lusql-eval", "-c", "user.email=eval@localhost",
-            "commit", "-q", "--allow-empty", "-m", "eval setup", cwd=wt)
-        if case.fixtures:
+        if case.fixtures:  # before the setup commit, so they count as the starting state
             src = cases_file(role).parent / "fixtures" / case.id
             if src.is_dir():
                 shutil.copytree(src, wt / case.fixtures, dirs_exist_ok=True)
+        git("add", "-A", cwd=wt)
+        git("-c", "user.name=lusql-eval", "-c", "user.email=eval@localhost",
+            "commit", "-q", "--allow-empty", "-m", "eval setup", cwd=wt)
         setup_head = git("rev-parse", "HEAD", cwd=wt)
         try:
             reply = await run_agent(role, case.input + extra_lessons, log, label, cwd=wt)
