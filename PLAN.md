@@ -58,6 +58,7 @@ fix budget: 3
 models: default
 
 ## Step 2: Value type and Compare
+status: done
 depends: 1
 decisions: D-05, D-04
 mode: single
