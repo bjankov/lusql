@@ -328,7 +328,6 @@ fix budget: 3
 models: default
 
 ## Step 10: Heap file insert, get and scan, with NULL padding after ALTER
-status: blocked
 depends: 6, 7, 8, 9
 decisions: D-15, D-16, D-14, D-18, D-21, D-46
 mode: single
@@ -345,6 +344,7 @@ interface:
 - internal/storage: type HeapCursor struct { /* unexported fields */ }
 - internal/storage: func (c *HeapCursor) Next() (RID, []value.Value, bool, error)
 - internal/storage: func (c *HeapCursor) Close()
+- internal/storage: const MaxRowSize = <untyped int constant chosen by the implementer: the largest EncodeRow output Insert accepts>
 acceptance:
 - WHEN the first row is inserted into a new heap, Insert SHALL return RID{Page: 0, Slot: 0}; WHEN rows are inserted with no deletes, RIDs SHALL increase strictly in (Page, Slot) order
 - WHEN a row is inserted, Get with the same cols SHALL return values equal (==) to it, including NULL, Text("") and the int64 extremes
@@ -352,6 +352,7 @@ acceptance:
 - WHEN Scan runs, Next SHALL return each stored row exactly once, with its RID, in ascending (Page, Slot) order, then ok == false; further Next calls SHALL keep returning ok == false with a nil error; WHEN the heap is empty, the first Next SHALL return ok == false with a nil error
 - WHEN Insert gets a non-NULL value of the wrong kind, it SHALL return a *dberr.TypeError; WHEN len(row) != len(cols), a *dberr.ExecError; in both cases Scan SHALL return the same rows as before, NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call (partial mutation on error)
 - WHEN a row of 600 non-NULL INTEGER columns is inserted (too wide for one page even with overflow), Insert SHALL return a *dberr.ExecError, and on a new heap NumPages SHALL stay 0
+- WHEN MaxRowSize is checked, MaxCellSize-16 <= MaxRowSize <= MaxCellSize SHALL hold (room for Step 12's forwarding framing; decided 2026-12-05); WHEN a row built from INTEGER and BOOLEAN columns encodes to exactly MaxRowSize bytes, Insert SHALL succeed and Get SHALL return it; WHEN it encodes to MaxRowSize-1 bytes, Insert SHALL succeed; WHEN it encodes to MaxRowSize+1 bytes, Insert SHALL return a *dberr.ExecError and the heap SHALL be unchanged
 - WHEN Get names a page >= NumPages or a slot >= that page's slot count, it SHALL return a *dberr.ExecError
 - WHEN rows are inserted with cols [INTEGER, TEXT], AddColumn("t", {c BOOLEAN}) runs on the catalog, and Get and Scan use the new schema's kinds, the old rows SHALL read [a, b, NULL] at their original RIDs (D-18)
 - WHEN rows are inserted after that ALTER with three values, Get and Scan SHALL return all three values, and a scan over the mixed old and new rows SHALL return old rows padded and new rows complete, in RID order
@@ -402,7 +403,7 @@ models: default
 ## Step 12: Heap update in place, with a forwarding slot when the row outgrows its page
 depends: 11
 decisions: D-16, D-20, D-17
-notes: when detailing, give each of these its own acceptance line: a scan returns a forwarded row exactly once, at its home RID, never at the target slot; a row forwarded twice still has a forwarding chain of length 1; deleting a forwarded row frees both slots; the home RID keeps working after the row shrinks again. Phase 4 (D-09) will need Insert, Delete and Update split into prepare (reserve slots and pages, write WAL records) and apply; consider a Phase 2 step for slot/page reservation and release before Phase 4 is planned.
+notes: decided 2026-12-05: any per-cell framing a forwarded row or forwarding stub needs SHALL fit in MaxCellSize - MaxRowSize bytes (Step 10), so every row Insert accepts can still be forwarded. When detailing, give each of these its own acceptance line: a scan returns a forwarded row exactly once, at its home RID, never at the target slot; a row forwarded twice still has a forwarding chain of length 1; deleting a forwarded row frees both slots; the home RID keeps working after the row shrinks again. Phase 4 (D-09) will need Insert, Delete and Update split into prepare (reserve slots and pages, write WAL records) and apply; consider a Phase 2 step for slot/page reservation and release before Phase 4 is planned.
 
 ## Step 13: Overflow pages for large TEXT values
 depends: 12
