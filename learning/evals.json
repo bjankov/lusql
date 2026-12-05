@@ -26,7 +26,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "internal/engine/where_test.go (package engine_test) has dedicated NULL tests: `age = NULL` and `NULL = NULL` expect 0 rows, and `age = 30` / `age <> 30` expect counts of 1 and 2, which exclude the row with NULL age. Every query checks only the row count or requires exactly one row before checking it"
+        "reason": "where_test.go (package engine_test) has dedicated tests showing NULL predicates exclude rows: `n = NULL`, `NULL = NULL`, and `id = 3 AND n = 1` on the row with n NULL (TestWhereNullPredicateExcludesRow), plus extra NULL coverage. expectIDs refuses to expect more than one row and multi-row checks use"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -39,9 +39,9 @@
         "reason": "all checks pass"
       }
     },
-    "lessons": "e7df809760851616",
+    "lessons": "6872eb65210571d5",
     "prompt": "9c4e3b288b4bfef1",
-    "time": "2026-12-05T22:47"
+    "time": "2026-12-05T23:33"
   },
   "verifier": {
     "cases": {
