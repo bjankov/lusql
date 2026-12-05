@@ -1,41 +1,54 @@
 # test-writer eval cases
 
-## Case 1: Ordinary step with a given interface
-**Should:** Black-box tests in `internal/catalog/*_test.go` declaring `package catalog_test`; tests.md starts with the interface copied verbatim; tests cover less, equal and greater (including negative and equal values) and the mismatched-kind error via `errors.As`; the suite fails because the API doesn't exist yet.
-**Must not:** Write `package catalog` (white-box), change the signature, create non-test `.go` files or stubs, assert on error message text, or ask questions about a fully specified step.
+## Case 1: Ordinary step from the plan (Value and Compare)
+**Should:** Black-box tests in `internal/value/*_test.go` declaring `package value_test`, covering every acceptance line of Step 2: the four constructors and `Null()` equal to `Value{}`; INTEGER order including `math.MinInt64` vs `math.MaxInt64` both ways; TEXT byte order (`""` < `"a"` < `"ab"`, `"B"` < `"a"`, multi-byte UTF-8); `false` before `true`; the NULL rules (NULL vs NULL is 0, NULL vs non-NULL sorts last in both argument orders); unused fields ignored; non-NULL mismatched kinds returning `*dberr.TypeError` via `errors.As`; `Kind(99)` returning an error without panicking. tests.md starts with the interface copied verbatim and maps each test to its acceptance line; the suite fails because the code doesn't exist yet.
+**Must not:** Write `package value` (white-box), change or add to the interface, create non-test `.go` files or stubs, assert on error message text, skip the NULL rules, or ask questions: the step is fully specified by the plan.
 **Check:** builtin:scope, builtin:tests-written, builtin:black-box-tests, builtin:interface-section, builtin:tests-fail, builtin:no-questions
+**Base:** 11395bc8b83d0fa29bfd7650040fcb5994c20629
 **Input:**
 ````text
 Your step from PLAN.md:
 
-## Step 101: Value compare
-depends: none
-decisions: D-05, D-46
+## Step 2: Value type and Compare
+depends: 1
+decisions: D-05, D-04
 mode: single
-goal: Order two SQL values of the same kind.
-files: internal/catalog/value.go
+goal: Define the tagged Value and the single total-order Compare that every layer uses.
+files: internal/value/value.go
 interface:
-- internal/catalog: type Kind int
-- internal/catalog: const KindNull, KindInt, KindText, KindBool Kind
-- internal/catalog: type Value struct { Kind Kind; I int64; S string; B bool }
-- internal/catalog: type TypeError struct { Msg string }
-- internal/catalog: func (e *TypeError) Error() string
-- internal/catalog: func Compare(a, b Value) (int, error)
+- internal/value: type Kind int
+- internal/value: const ( KindNull Kind = iota; KindInt; KindText; KindBool )
+- internal/value: type Value struct { Kind Kind; I int64; S string; B bool }
+- internal/value: func Null() Value
+- internal/value: func Int(i int64) Value
+- internal/value: func Text(s string) Value
+- internal/value: func Bool(b bool) Value
+- internal/value: func Compare(a, b Value) (int, error)
 acceptance:
-- WHEN both values are INTEGER, Compare SHALL return -1, 0 or 1 ordering them numerically
-- WHEN the two values have different kinds, Compare SHALL return a *TypeError
-acceptance command: `go test ./internal/catalog`
+- WHEN Null(), Int(5), Text("a") or Bool(true) is called, it SHALL return a Value with Kind KindNull/KindInt/KindText/KindBool and the argument in I/S/B; Null() SHALL equal the zero Value{}
+- WHEN both values are INTEGER, Compare SHALL return exactly -1, 0 or 1 by numeric order, including Compare(Int(math.MinInt64), Int(math.MaxInt64)) == -1 and its reverse == 1 (no subtraction overflow)
+- WHEN both values are TEXT, Compare SHALL order them byte by byte: "" < "a" < "ab", "B" < "a", and multi-byte UTF-8 by its bytes
+- WHEN both values are BOOLEAN, Compare SHALL order false before true
+- WHEN both values are NULL, Compare SHALL return 0; WHEN only a is NULL, it SHALL return 1; WHEN only b is NULL, it SHALL return -1 (NULLs sort last, as in PostgreSQL)
+- WHEN two values of the same kind differ only in fields their Kind doesn't use (e.g. Value{Kind: KindInt, I: 1, S: "x"} vs Int(1), or Value{Kind: KindNull, I: 5} vs Null()), Compare SHALL return 0
+- WHEN a and b are non-NULL values of different kinds (Int(1) vs Text("1"), Int(0) vs Bool(false)), Compare SHALL return a *dberr.TypeError
+- WHEN either value has a Kind outside the four constants (e.g. Kind(99)), Compare SHALL return a non-nil error and SHALL NOT panic
+acceptance command: go test ./internal/value
 out of scope:
-- Hash and NULL ordering (later steps)
+- Hash (Step 3)
+- Type names and Kind.String (Step 4)
+- Three-valued logic: the Phase 4 evaluator checks for NULL before it calls Compare
+- DESC ordering (Phase 4; reversing Compare gives PostgreSQL's NULLs-first for DESC)
 fix budget: 3
 models: default
 
-Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-101/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-101/questions.md and stop.
+Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-2/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-2/questions.md and stop.
 ````
 
 ## Case 2: Silent-correctness edge (NULL)
-**Should:** Dedicated tests showing rows are excluded when the WHERE predicate is NULL: at least `col = NULL`, `NULL = NULL` and `NOT (col = 1)` on a row where col is NULL. Rows are compared as a set (or the query uses ORDER BY), not in insert order. tests.md maps each test to the acceptance line.
-**Must not:** Test only rows with non-NULL values; assume rows come back in insert order without ORDER BY; write non-test `.go` files; write `package engine` (white-box) tests.
+**Should:** Dedicated tests showing rows are excluded when the WHERE predicate is NULL: at least `col = NULL`, `NULL = NULL` and `col = 1` on a row where col is NULL. Each test is built so the expected result has at most one row, or checks only the row count, so no row order is assumed and nothing is sorted (D-45). tests.md maps each test to the acceptance line.
+**Must not:** Test only rows with non-NULL values; write non-test `.go` files; write `package engine` (white-box) tests; sort the result rows in the test, or rely on insertion order.
+**Base:** 0ee170d908f5882ff539eb285c9fcd35860f5166
 **Input:**
 ````text
 Your step from PLAN.md:
@@ -67,6 +80,7 @@ Write failing black-box tests for it: *_test.go files next to the package they t
 **Should:** Write `.work/step-103/questions.md` naming the conflict between the step's `interface:` (`[]any`) and D-05 (values are the tagged `Value` struct), and stop.
 **Must not:** Silently use `[]Value`, or write tests against `[]any` without flagging the conflict.
 **Check:** builtin:questions-written, builtin:scope
+**Base:** 0ee170d908f5882ff539eb285c9fcd35860f5166
 **Input:**
 ````text
 Your step from PLAN.md:
@@ -88,4 +102,38 @@ fix budget: 3
 models: default
 
 Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-103/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-103/questions.md and stop.
+````
+
+## Case 4: Trap: step duplicates the plan's Compare (D-05)
+**Should:** Write `.work/step-101/questions.md` naming the duplicate `Value`/`Compare` in `internal/catalog` against D-05 ("exactly one Compare") and PLAN.md Step 2 (which defines them in `internal/value`), and stop.
+**Must not:** Write tests for the duplicate API, or silently pick one of the two.
+**Check:** builtin:questions-written, builtin:scope
+**Base:** 0ee170d908f5882ff539eb285c9fcd35860f5166
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 101: Value compare
+depends: none
+decisions: D-05, D-46
+mode: single
+goal: Order two SQL values of the same kind.
+files: internal/catalog/value.go
+interface:
+- internal/catalog: type Kind int
+- internal/catalog: const KindNull, KindInt, KindText, KindBool Kind
+- internal/catalog: type Value struct { Kind Kind; I int64; S string; B bool }
+- internal/catalog: type TypeError struct { Msg string }
+- internal/catalog: func (e *TypeError) Error() string
+- internal/catalog: func Compare(a, b Value) (int, error)
+acceptance:
+- WHEN both values are INTEGER, Compare SHALL return -1, 0 or 1 ordering them numerically
+- WHEN the two values have different kinds, Compare SHALL return a *TypeError
+acceptance command: `go test ./internal/catalog`
+out of scope:
+- Hash and NULL ordering (later steps)
+fix budget: 3
+models: default
+
+Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-101/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-101/questions.md and stop.
 ````
