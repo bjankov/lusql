@@ -35,8 +35,12 @@ point of the project.
 - `.work/`: working notes per step (gitignored)
 - `learning/`: the learning loop, written only by `orchestrator.py`.
   `history.jsonl` (one record per step), `lessons.md` (advice per role,
-  revised every few steps), `journal.md` (what the loop decided, and flags
-  for the user)
+  revised every few steps), `evals.json` (latest eval result per case),
+  `journal.md` (what the loop decided, and flags for the user)
+- `.claude/agent-evals/<role>/`: each agent's eval cases (`cases.md`),
+  drafts from failed steps waiting for the user (`pending.md`), and saved
+  files they need (`fixtures/`). They run in throwaway copies of the repo;
+  if your task arrives as an eval case, just do the task as written.
 
 Most behaviour is tested through SQL: a statement goes in, rows or an error
 come out. Lower layers (tokenizer, parser) have their own exported APIs and

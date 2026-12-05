@@ -97,19 +97,35 @@ Create `.claude/agent-evals/<name>/cases.md` with 3–5 cases. Each case has:
 
 ```markdown
 ## Case N: <short title>
-**Input:** <the task message the orchestrator would send>
 **Should:** <observable behaviour: files written, verdict, what it covers>
 **Must not:** <the failure mode this case guards against>
+**Check:** <optional: built-in checks or a shell command, see below>
+**Input:**
+<the task message the orchestrator would send; it may span several lines>
 ```
+
+Put `**Input:**` last, because it runs to the end of the case. Inputs that
+mention files should use `.work/step-<N>/` paths like real task messages.
+
+**Check** decides the case without a judge, so prefer it when the result is
+mechanical. Either a shell command run in the case's copy of the repo
+(exit 0 = pass), or a comma-separated list of built-ins:
+`builtin:scope`, `builtin:tests-written`, `builtin:black-box-tests`,
+`builtin:interface-section`, `builtin:tests-fail`, `builtin:gate-passes`,
+`builtin:questions-written`, `builtin:no-questions`, `builtin:verdict-pass`,
+`builtin:verdict-fail`. Without a Check line, the eval-judge agent decides
+from Should and Must not, so write those as concrete, checkable points.
 
 Include at least:
 - one ordinary, clear-cut case
 - one edge case from the failure modes in the interview
 - one **trap**: an ambiguous or impossible input where the right behaviour is
-  to use the "when stuck" path rather than guess
+  to use the "when stuck" path rather than guess (`builtin:questions-written`)
 
 These cases are how the user tells whether a later prompt change helped or
-broke something. Keep them small and realistic.
+broke something. Keep them small and realistic. `orchestrator.py --eval
+<name>` runs them; they also run automatically whenever the agent's prompt
+or its lessons change.
 
 ## Step 6: Hand back
 
