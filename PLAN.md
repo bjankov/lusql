@@ -328,6 +328,7 @@ fix budget: 3
 models: default
 
 ## Step 10: Heap file insert, get and scan, with NULL padding after ALTER
+status: done
 depends: 6, 7, 8, 9
 decisions: D-15, D-16, D-14, D-18, D-21, D-46
 mode: single
