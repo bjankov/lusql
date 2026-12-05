@@ -26,7 +26,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "The only change is internal/engine/where_test.go (package engine_test), with no non-test .go files. TestWhereNullExcludesRow and TestWhereNullLiteralExcludesRow are dedicated NULL tests covering `n = NULL`, `NULL = NULL` and `n = 10` on an all-NULL row, all expecting zero rows. Every assertion check"
+        "reason": "internal/engine/where_test.go (package engine_test) has dedicated NULL tests: `age = NULL` and `NULL = NULL` expect 0 rows, and `age = 30` / `age <> 30` expect counts of 1 and 2, which exclude the row with NULL age. Every query checks only the row count or requires exactly one row before checking it"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -39,9 +39,9 @@
         "reason": "all checks pass"
       }
     },
-    "lessons": "e3b0c44298fc1c14",
+    "lessons": "e7df809760851616",
     "prompt": "9c4e3b288b4bfef1",
-    "time": "2026-12-05T21:25"
+    "time": "2026-12-05T22:47"
   },
   "verifier": {
     "cases": {

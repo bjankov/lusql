@@ -16,3 +16,8 @@ Evals: implementer: 2/2 pass (requested); verifier: 2/2 pass (first run).
 
 ## 2026-12-05 21:39
 Evals: verifier: 2/2 pass (requested).
+
+## 2026-12-05 22:47
+Retrospective after step 8: lessons updated to cb7215b9: added ['L1', 'L2', 'L3', 'L4'], removed none, revised none.
+- **For you:** Step 8 is blocked on a spec question: does a growing Update count the old cell's space toward 'fits' (option a or b in .work/step-8/questions.md)? The test-writer also found a real bug (Insert bumps the slot count before writing the slot's directory entry), which needs an implementer round once you'
+- **For you:** Step 8's equivalence claim for page.go:184 holds only after the compaction/stale-slot bug is fixed. It should be checked again after the fix round.
