@@ -136,6 +136,7 @@ fix budget: 3
 models: default
 
 ## Step 5: Catalog of tables and columns
+status: done
 depends: 1, 4
 decisions: D-43, D-04, D-46
 mode: single
