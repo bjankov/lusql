@@ -1,4 +1,4 @@
 .DS_Store
 .work
 .wt/
-__pycache__/
+__pycache__/.venv/
