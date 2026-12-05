@@ -286,6 +286,7 @@ fix budget: 4
 models: default
 
 ## Step 9: In-memory buffer pool with pin guards
+status: done
 depends: 1, 8
 decisions: D-14, D-19, D-26, D-41, D-46
 mode: single
