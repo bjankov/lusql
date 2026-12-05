@@ -286,7 +286,6 @@ fix budget: 4
 models: default
 
 ## Step 9: In-memory buffer pool with pin guards
-status: blocked
 depends: 1, 8
 decisions: D-14, D-19, D-26, D-41, D-46
 mode: single
@@ -310,7 +309,7 @@ interface:
 - internal/storage: func (h *Handle) Data() []byte
 - internal/storage: func (h *Handle) Release()
 acceptance:
-- WHEN CreateFile is called repeatedly, it SHALL return distinct ids, and NumPages SHALL be 0 for each new file
+- WHEN CreateFile is called repeatedly on a new pool, it SHALL return 0, 1, 2… in order (ids count up from 0, like page ids; decided 2026-12-05), and NumPages SHALL be 0 for each new file
 - WHEN Allocate is called on a file, it SHALL return page ids 0, 1, 2… for that file regardless of other files, NumPages SHALL grow by exactly 1 each time, and Data() SHALL be PageSize zero bytes
 - WHEN bytes are written through a handle that is then released, a later Fetch of the same file and page SHALL see them; page 0 of another file SHALL be unaffected
 - WHEN Fetch names id >= NumPages (e.g. id == NumPages), or Fetch, Allocate, NumPages, IsDirty or FlushFile names an unknown or dropped file, it SHALL return a *dberr.ExecError and Pinned SHALL be unchanged
