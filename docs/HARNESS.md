@@ -60,7 +60,9 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
    base. Surviving mutants go back to the test-writer (up to 2 rounds), which
    adds tests or claims a mutant equivalent in `equivalent.json` (max 3). A
    new test that fails against the code means a real bug: one implementer
-   fix round.
+   fix round. Mutants Gremlins reports NOT COVERED (e.g. on `const` lines,
+   which Go coverage never instruments) are applied and tested by the
+   orchestrator itself; a step with 0 mutants is flagged in the journal.
 5. **verifier** (read-only) checks decisions, interface, switch rules
    (D-07), untested internals and every equivalence claim; ends with
    `{"pass": …, "findings": […]}`.

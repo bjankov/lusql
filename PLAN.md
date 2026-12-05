@@ -205,7 +205,6 @@ fix budget: 3
 models: default
 
 ## Step 7: Row encoding with column count, decoded with NULL padding
-status: blocked
 depends: 2, 6
 decisions: D-21, D-18, D-04, D-05, D-46
 mode: single
@@ -226,6 +225,7 @@ acceptance:
 - WHEN a non-NULL value's kind differs from its column's kind (Text("1") in an INTEGER column, Int(0) in a BOOLEAN column), EncodeRow SHALL return a *dberr.TypeError
 - WHEN a column kind is KindNull or Kind(99), or a value's Kind is Kind(99), EncodeRow (and DecodeRow, for the cols case) SHALL return a non-nil error and SHALL NOT panic
 - WHEN data is nil, or any proper prefix of a valid encoding (every length from 0 to len-1), DecodeRow SHALL return a *dberr.ExecError and SHALL NOT panic; WHEN a valid encoding has one extra trailing byte, DecodeRow SHALL return a *dberr.ExecError
+- WHEN data's stored column count is 0 (e.g. data = 00 00), DecodeRow SHALL return a *dberr.ExecError for any cols, never a row of NULLs: EncodeRow never writes a 0-column row, so it can only be corrupt (decided 2026-12-05)
 - WHEN the same cols and row are encoded twice, the bytes SHALL be identical; WHEN the caller changes the returned bytes or the input row afterwards, earlier decoded results SHALL NOT change
 - WHEN single INTEGER rows Int(0) and Int(math.MaxInt64) are encoded, the encodings SHALL have equal length (fixed-size field); WHEN single TEXT rows Text("a") and Text("ab") are encoded, the lengths SHALL differ by exactly 1
 - WHEN any row is encoded, the first two bytes SHALL be its column count as a little-endian uint16; WHEN len(cols) > 65535, EncodeRow SHALL return a *dberr.ExecError
@@ -240,7 +240,6 @@ fix budget: 3
 models: default
 
 ## Step 8: Slotted page with stable slot ids
-status: blocked
 depends: 1
 decisions: D-19, D-20, D-16, D-17, D-46
 mode: single

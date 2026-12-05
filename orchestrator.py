@@ -529,6 +529,78 @@ def run_mutation(base, wd, rnd):
     return report
 
 
+# Gremlins' default mutators as token swaps at the reported column. Used to
+# re-check NOT COVERED mutants; a token not found here leaves the mutant as is.
+MUTANT_SWAPS = {
+    "ARITHMETIC_BASE": {"+": "-", "-": "+", "*": "/", "/": "*", "%": "*"},
+    "CONDITIONALS_BOUNDARY": {"<=": "<", ">=": ">", "<": "<=", ">": ">="},
+    "CONDITIONALS_NEGATION": {"==": "!=", "!=": "==", "<=": ">", ">=": "<", "<": ">=", ">": "<="},
+    "INCREMENT_DECREMENT": {"++": "--", "--": "++"},
+    "INVERT_NEGATIVES": {"-": "+"},
+}
+
+
+def _try_mutant(path, line, column, mtype):
+    """Apply one mutant, run build and tests, restore the file. Returns the new
+    status (KILLED, LIVED, NOT VIABLE, TIMED OUT), or None if it can't be applied."""
+    swaps = MUTANT_SWAPS.get(mtype)
+    src = ROOT / path
+    if not swaps or not src.is_file():
+        return None
+    original = src.read_bytes()
+    lines = original.decode("utf-8").split("\n")
+    if not 1 <= line <= len(lines):
+        return None
+    text, i = lines[line - 1], column - 1
+    tok = next((t for t in sorted(swaps, key=len, reverse=True) if text[i:i + len(t)] == t), None)
+    if tok is None:
+        return None
+    lines[line - 1] = text[:i] + swaps[tok] + text[i + len(tok):]
+    try:
+        src.write_bytes("\n".join(lines).encode("utf-8"))
+        if subprocess.run(["go", "build", "./..."], cwd=ROOT, capture_output=True).returncode != 0:
+            return "NOT VIABLE"
+        try:
+            p = subprocess.run(["go", "test", "-count=1", "./..."], cwd=ROOT,
+                               capture_output=True, timeout=TEST_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return "TIMED OUT"
+        return "KILLED" if p.returncode != 0 else "LIVED"
+    finally:
+        src.write_bytes(original)
+
+
+def verify_not_covered(report, wd, rnd, log):
+    """Go's coverage never instruments some lines (package-level const
+    declarations), so Gremlins reports their mutants NOT COVERED without running
+    them, and no test can change that. Run each one here instead: the tests
+    decide, not an agent's claim. Rewrites the saved reports with the result."""
+    checked = []
+    for f in report.get("files") or []:
+        for m in f.get("mutations") or []:
+            if m.get("status") != "NOT COVERED":
+                continue
+            new = _try_mutant(f.get("file_name"), int(m.get("line", 0)), int(m.get("column", 0)), m.get("type"))
+            if new:
+                m["status"], m["checked_by"] = new, "orchestrator"
+                checked.append(new)
+    if changed_files():
+        raise StepBlocked("checking NOT COVERED mutants left files changed: " + ", ".join(changed_files()[:5]))
+    if checked:
+        killed = sum(s in ("KILLED", "TIMED OUT") for s in checked)
+        report["mutants_not_covered"] = sum(m.get("status") == "NOT COVERED" for f in report.get("files") or []
+                                            for m in f.get("mutations") or [])
+        report["mutants_killed"] = report.get("mutants_killed", 0) + killed
+        report["mutants_lived"] = report.get("mutants_lived", 0) + checked.count("LIVED")
+        report["mutants_not_viable"] = report.get("mutants_not_viable", 0) + checked.count("NOT VIABLE")
+        text = json.dumps(report, indent=2)
+        for name in (f"mutation-r{rnd}.json", "mutation.json"):
+            (wd / name).write_text(text, encoding="utf-8")
+        log(f"mutation run {rnd}: ran {len(checked)} NOT COVERED mutant(s) directly: "
+            f"{killed} killed, {checked.count('LIVED')} lived, {checked.count('NOT VIABLE')} not viable")
+    return report
+
+
 def load_equivalents(wd):
     """The test-writer's claims that some mutants can't change behaviour."""
     f = wd / "equivalent.json"
@@ -577,7 +649,7 @@ def format_survivors(left, limit=25):
 async def mutation_gate(step, n, base, wd, log, rel):
     """Make the independent tests catch every mutant in the step's changes."""
     for rnd in range(1, MAX_MUTATION_ROUNDS + 2):
-        report = run_mutation(base, wd, rnd)
+        report = verify_not_covered(run_mutation(base, wd, rnd), wd, rnd, log)
         claims = load_equivalents(wd)
         if len(claims) > MAX_EQUIVALENT:
             raise StepBlocked(f"{len(claims)} mutants claimed equivalent (limit {MAX_EQUIVALENT}); "
