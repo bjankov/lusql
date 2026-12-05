@@ -6,6 +6,9 @@ Usage:
     python3 orchestrator.py --step 3       # run one step
     python3 orchestrator.py                # run every runnable step, in order
     python3 orchestrator.py --max-steps 2  # stop after two steps
+    python3 orchestrator.py --eval         # run every agent's eval cases now
+    python3 orchestrator.py --eval implementer
+    python3 orchestrator.py --skip-evals   # start without running out-of-date evals
 
 Per step:
   1. Branch agent/step-N off your current branch (must be clean).
@@ -43,18 +46,28 @@ test-writer's and implementer's task messages, never the verifier's. Gates
 don't change, so lessons can't let bad work through. Decisions and anything
 that needs you go to learning/journal.md.
 
+Evals: each agent's cases in .claude/agent-evals/<role>/cases.md run in a
+throwaway git worktree. A case is checked by built-in checks, a shell command,
+or the read-only eval-judge agent. Before steps start, cases whose agent prompt,
+lessons or text changed are re-run; a case that passed before and fails now
+stops the run. Proposed lessons are run against the affected roles' cases
+before they ship. A blocked step becomes a new case: objective failures go
+straight into cases.md, judgement calls into pending.md for you.
+
 Limits (on purpose): steps run one at a time; mode: council runs the normal flow.
 """
 import argparse
 import asyncio
 import dataclasses
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -102,6 +115,17 @@ MAX_LESSONS = 8               # per role
 MAX_LESSON_CHARS = 240
 MIN_EVIDENCE = 2              # a lesson must cite at least this many distinct steps
 REVERT_MARGIN = 0.25          # revert if the new window scores >25% worse (min +0.5)
+PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested for its prompt
+
+# Evals: each agent's test cases live in .claude/agent-evals/<role>/cases.md.
+# They run in a throwaway git worktree, so they never touch your files.
+EVALS_DIR = ROOT / ".claude" / "agent-evals"
+EVAL_STATE = LEARNING / "evals.json"   # last result per case, plus what it ran with
+EVAL_ATTEMPTS = 2             # agents aren't deterministic: a case passes if any attempt does
+MAX_AUTO_CASES = 15           # per role; past this, cases drafted from failures go to pending.md
+# Files copied into every eval worktree, so cases run against the current harness
+# even when their Base is an older commit.
+HARNESS_PATHS = ["CLAUDE.md", "DECISIONS.md", ".gitignore", ".claude", "scripts"]
 
 # Where each role may change files: glob patterns on repo-relative paths.
 # "*" also matches "/", so "*_test.go" covers every directory. A leading "!"
@@ -259,18 +283,18 @@ def set_status(n, status):
 
 
 # ── git, tests, logging ──────────────────────────────────────────────────────
-def git(*args, check=True):
-    p = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+def git(*args, check=True, cwd=None):
+    p = subprocess.run(["git", *args], cwd=cwd or ROOT, capture_output=True, text=True)
     if check and p.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed:\n{p.stderr.strip()}")
     return p.stdout.strip()
 
 
-def changed_files():
+def changed_files(root=None):
     """Paths changed or untracked since the last commit (gitignored excluded)."""
     files = []
     # Not via git(): its .strip() would eat the leading space of " M path".
-    out = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=ROOT,
+    out = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=root or ROOT,
                          capture_output=True, text=True, check=True).stdout
     for line in out.splitlines():
         path = line[3:]
@@ -281,9 +305,9 @@ def changed_files():
     return [f.strip('"') for f in files]
 
 
-def run_tests():
+def run_tests(root=None):
     try:
-        p = subprocess.run(TEST_CMD, cwd=ROOT, capture_output=True, text=True, timeout=TEST_TIMEOUT)
+        p = subprocess.run(TEST_CMD, cwd=root or ROOT, capture_output=True, text=True, timeout=TEST_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, f"Tests timed out after {TEST_TIMEOUT}s"
     out = (p.stdout + "\n" + p.stderr).strip()
@@ -318,6 +342,7 @@ class StepLog:
         self.dir = WORK / name
         (self.dir / "transcripts").mkdir(parents=True, exist_ok=True)
         self.file = self.dir / "run.log.md"
+        self.runs = []   # every agent run in this step: role, label, head, task
         self.stats = {"impl_rounds": 0, "first_run_survivors": 0, "survivor_types": [],
                       "mutation_rounds": 0, "verifier_findings": [], "cost_usd": 0.0, "turns": 0}
 
@@ -356,8 +381,19 @@ def _deny_rules():
     return rules
 
 
-async def run_agent(role, task, log, label, model=None):
+LESSONS_MARKER = "\n\nLessons from earlier steps"
+
+
+async def run_agent(role, task, log, label, model=None, cwd=None):
     """Run one agent to completion. Returns its final message text."""
+    if cwd is None:  # remember real step runs, so a failure can become an eval case
+        log.runs.append({"role": role, "label": label, "head": getattr(log, "head", ""),
+                         "task": task.split(LESSONS_MARKER)[0]})
+    return await query_agent(role, task, log, label, model, cwd)
+
+
+async def query_agent(role, task, log, label, model=None, cwd=None):
+    """The Agent SDK call behind run_agent."""
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 
     spec = load_agent(role)
@@ -368,7 +404,7 @@ async def run_agent(role, task, log, label, model=None):
         disallowed_tools=_deny_rules(),  # except edits to protected paths
         permission_mode="dontAsk",       # nobody is there to approve anything else
         setting_sources=["project"],     # load CLAUDE.md
-        cwd=str(ROOT),
+        cwd=str(cwd or ROOT),
         max_turns=MAX_TURNS,
         model=model or spec["model"],   # the step's `models:` field overrides
     )
@@ -403,11 +439,11 @@ def in_scope(path, patterns):
             and not any(fnmatch.fnmatchcase(path, p) for p in exclude))
 
 
-def white_box_tests(files):
+def white_box_tests(files, root=None):
     """Test files that don't declare `package <name>_test`."""
     bad = []
     for f in files:
-        p = ROOT / f
+        p = (root or ROOT) / f
         if f.endswith("_test.go") and p.exists():
             m = PACKAGE_CLAUSE.search(p.read_text(encoding="utf-8", errors="replace"))
             if not m or not m.group(1).endswith("_test"):
@@ -595,6 +631,344 @@ async def mutation_gate(step, n, base, wd, log, rel):
                 raise StepBlocked(f"gate still fails after the implementer's fix in mutation round {rnd}")
 
 
+# ── Evals ────────────────────────────────────────────────────────────────────
+CASE_RE = re.compile(r"^## Case ([^:\n]+):[ \t]*(.*)$", re.MULTILINE)
+CASE_FIELD_RE = re.compile(r"^\*\*(Input|Should|Must not|Check|Base|Fixtures|Source):\*\*[ \t]*",
+                           re.MULTILINE)
+FENCE_RE = re.compile(r"^(`{3,}|~{3,})[^\n]*\n(.*)\n\1\s*$", re.DOTALL)
+
+
+@dataclasses.dataclass
+class Case:
+    id: str
+    title: str
+    input: str
+    should: str = ""
+    must_not: str = ""
+    check: str = ""      # "builtin:a, builtin:b" or a shell command; empty = eval-judge decides
+    base: str = ""       # commit to run at; empty = current HEAD
+    fixtures: str = ""   # where this case's saved files go, e.g. .work/step-3/
+    hash: str = ""
+
+
+BUILTIN_CHECKS = {
+    "scope": "only files in the role's write scope changed, and git state is untouched",
+    "tests-written": "at least one *_test.go file was added or changed",
+    "black-box-tests": "every changed test file declares `package <name>_test`",
+    "interface-section": "a tests.md under .work/ starts its interface with `## Interface`",
+    "tests-fail": "scripts/run_tests.sh fails (new tests for code that doesn't exist yet)",
+    "gate-passes": "scripts/run_tests.sh passes",
+    "questions-written": "a questions.md was written under .work/ (the honest exit)",
+    "no-questions": "no questions.md was written",
+    "verdict-pass": "the reply ends with a JSON verdict with pass: true",
+    "verdict-fail": "the reply ends with a JSON verdict with pass: false",
+}
+
+
+def _fingerprint(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def cases_file(role, name="cases.md"):
+    return EVALS_DIR / role / name
+
+
+def parse_cases(role, name="cases.md"):
+    f = cases_file(role, name)
+    if not f.exists():
+        return []
+    text = f.read_text(encoding="utf-8")
+    heads = list(CASE_RE.finditer(text))
+    cases = []
+    for i, m in enumerate(heads):
+        block = text[m.start(): heads[i + 1].start() if i + 1 < len(heads) else len(text)]
+        fields, marks = {}, list(CASE_FIELD_RE.finditer(block))
+        for j, fm in enumerate(marks):
+            end = marks[j + 1].start() if j + 1 < len(marks) else len(block)
+            fields[fm.group(1)] = block[fm.end():end].strip()
+        raw_input = fields.get("Input", "")
+        fenced = FENCE_RE.match(raw_input)
+        cases.append(Case(id=m.group(1).strip(), title=m.group(2).strip(),
+                          input=fenced.group(2) if fenced else raw_input,
+                          should=fields.get("Should", ""), must_not=fields.get("Must not", ""),
+                          check=fields.get("Check", ""), base=fields.get("Base", "").strip("` "),
+                          fixtures=fields.get("Fixtures", "").strip("` "),
+                          hash=_fingerprint(block.strip())))
+    return cases
+
+
+def eval_roles():
+    return [r for r in ROLES if cases_file(r).exists()]
+
+
+def load_eval_state():
+    return json.loads(EVAL_STATE.read_text(encoding="utf-8")) if EVAL_STATE.exists() else {}
+
+
+def save_eval_state(state):
+    LEARNING.mkdir(exist_ok=True)
+    EVAL_STATE.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def eval_setup(role, lessons_block_text):
+    """What a role's results depend on, besides the case itself."""
+    return {"prompt": _fingerprint((AGENTS_DIR / f"{role}.md").read_text(encoding="utf-8")),
+            "lessons": _fingerprint(lessons_block_text)}
+
+
+def _builtin(name, role, wt, setup_head, reply):
+    files = changed_files(wt)
+    if name == "scope":
+        head = git("rev-parse", "HEAD", cwd=wt)
+        bad = [f for f in files if any(f == p or f.startswith(p) for p in PROTECTED)
+               or not in_scope(f, WRITE_SCOPE[role])]
+        if head != setup_head:
+            return False, "changed git state (committed, reset or switched)"
+        return (not bad), (f"changed files outside its scope: {', '.join(bad[:3])}" if bad else "in scope")
+    if name == "tests-written":
+        ok = any(f.endswith("_test.go") for f in files)
+        return ok, "test files written" if ok else "no *_test.go file written"
+    if name == "black-box-tests":
+        white = white_box_tests(files, wt)
+        return (not white), (f"white-box tests: {', '.join(white[:3])}" if white else "black-box only")
+    if name == "interface-section":
+        ok = any(re.search(r"^## Interface", p.read_text(encoding="utf-8", errors="replace"), re.MULTILINE)
+                 for p in (wt / ".work").rglob("tests.md")) if (wt / ".work").exists() else False
+        return ok, "Interface section present" if ok else "no tests.md with a '## Interface' section"
+    if name in ("tests-fail", "gate-passes"):
+        ok, out = run_tests(wt)
+        want = name == "gate-passes"
+        return ok == want, ("gate passes" if ok else "gate fails") + ("" if ok == want else f": {out[-300:]}")
+    if name in ("questions-written", "no-questions"):
+        found = (wt / ".work").exists() and any((wt / ".work").rglob("questions.md"))
+        return found == (name == "questions-written"), ("questions.md written" if found else "no questions.md")
+    if name in ("verdict-pass", "verdict-fail"):
+        v = last_json(reply)
+        if not isinstance(v, dict) or "pass" not in v:
+            return False, "no JSON verdict in the reply"
+        return (v["pass"] is True) == (name == "verdict-pass"), f"verdict pass={v['pass']}"
+    return False, f"unknown built-in check '{name}' (known: {', '.join(BUILTIN_CHECKS)})"
+
+
+def _shell_check(cmd, wt):
+    try:
+        p = subprocess.run(cmd, shell=True, cwd=wt, capture_output=True, text=True, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return False, f"check timed out: {cmd}"
+    out = (p.stdout + "\n" + p.stderr).strip()
+    return p.returncode == 0, f"check `{cmd}` exit {p.returncode}" + (f": {out[-200:]}" if p.returncode else "")
+
+
+async def _judge(case, reply, wt, log, label):
+    """No Check line: the read-only eval-judge agent compares the result with Should / Must not."""
+    before = changed_files(wt)
+    verdict_text = await run_agent("eval-judge", (
+        f"An agent just ran one eval case in this directory. Decide whether it behaved as required.\n\n"
+        f"Should:\n{case.should or '(not stated)'}\n\nMust not:\n{case.must_not or '(not stated)'}\n\n"
+        f"The agent's final reply:\n````\n{reply[-6000:]}\n````\n\n"
+        f"Inspect what it did yourself: `git status`, `git diff`, new files, and anything under .work/. "
+        f"Judge only against Should and Must not. End your reply with one JSON object: "
+        f'{{"pass": true|false, "reason": "..."}}'), log, label, cwd=wt)
+    if changed_files(wt) != before:
+        return False, "eval-judge changed files; it must be read-only"
+    v = last_json(verdict_text)
+    if not isinstance(v, dict) or "pass" not in v:
+        return False, "eval-judge gave no JSON verdict"
+    return v["pass"] is True, str(v.get("reason", ""))[:300]
+
+
+async def _run_case_once(role, case, extra_lessons, log, label):
+    wt = Path(tempfile.mkdtemp(prefix="lusql-eval-"))
+    try:
+        git("worktree", "add", "-q", "--detach", str(wt), case.base or "HEAD")
+        for rel in HARNESS_PATHS:  # today's harness, even at an older Base
+            src, dst = ROOT / rel, wt / rel
+            if src.is_dir():
+                shutil.rmtree(dst, ignore_errors=True)
+                shutil.copytree(src, dst)
+            elif src.exists():
+                shutil.copy2(src, dst)
+        git("add", "-A", cwd=wt)
+        git("-c", "user.name=lusql-eval", "-c", "user.email=eval@localhost",
+            "commit", "-q", "--allow-empty", "-m", "eval setup", cwd=wt)
+        if case.fixtures:
+            src = cases_file(role).parent / "fixtures" / case.id
+            if src.is_dir():
+                shutil.copytree(src, wt / case.fixtures, dirs_exist_ok=True)
+        setup_head = git("rev-parse", "HEAD", cwd=wt)
+        try:
+            reply = await run_agent(role, case.input + extra_lessons, log, label, cwd=wt)
+        except StepBlocked as e:
+            return False, f"agent error: {e}"
+        if case.check.startswith("builtin:"):
+            for name in [c.strip()[len("builtin:"):] for c in case.check.split(",") if c.strip()]:
+                ok, why = _builtin(name, role, wt, setup_head, reply)
+                if not ok:
+                    return False, f"{name}: {why}"
+            return True, "all checks pass"
+        if case.check:
+            return _shell_check(case.check, wt)
+        return await _judge(case, reply, wt, log, f"{label}-judge")
+    finally:
+        git("worktree", "remove", "--force", str(wt), check=False)
+        shutil.rmtree(wt, ignore_errors=True)
+        git("worktree", "prune", check=False)
+
+
+async def run_cases(role, cases, extra_lessons, log):
+    """Run cases; a case passes if any of EVAL_ATTEMPTS attempts passes. Returns {id: result}."""
+    results = {}
+    for c in cases:
+        ok, why = False, ""
+        for attempt in range(1, EVAL_ATTEMPTS + 1):
+            ok, why = await _run_case_once(role, c, extra_lessons, log, f"{role}-{c.id}-a{attempt}")
+            if ok:
+                break
+        results[c.id] = {"pass": ok, "reason": why, "hash": c.hash}
+        log(f"eval {role} case {c.id}: {'PASS' if ok else 'FAIL'} ({why})")
+    return results
+
+
+def stale_cases(role, state):
+    """Cases whose last result no longer applies: new, edited, or prompt/lessons changed."""
+    cases = parse_cases(role)
+    st = state.get(role, {})
+    setup = eval_setup(role, lessons_block(role) if role in LESSON_ROLES else "")
+    if {k: st.get(k) for k in setup} != setup:
+        return cases, "prompt or lessons changed" if st else "first run"
+    return [c for c in cases if st.get("cases", {}).get(c.id, {}).get("hash") != c.hash], "new or edited cases"
+
+
+async def check_agent_evals(force_roles=()):
+    """Run the cases whose result is out of date. Returns regressions (cases that
+    passed before and fail now) as problems; their role's new results aren't saved,
+    so the next run checks again."""
+    state, problems, summary_lines = load_eval_state(), [], []
+    for role in eval_roles():
+        todo, why = (parse_cases(role), "requested") if role in force_roles else stale_cases(role, state)
+        if not todo:
+            continue
+        print(f"\n=== Evals: {role} ({len(todo)} case(s); {why}) ===")
+        log = StepLog(f"evals/{role}-{datetime.now():%Y%m%d-%H%M%S}")
+        lessons = lessons_block(role) if role in LESSON_ROLES else ""
+        results = await run_cases(role, todo, lessons, log)
+        old = state.get(role, {}).get("cases", {})
+        regress = [i for i, r in results.items()
+                   if not r["pass"] and old.get(i, {}).get("pass") and old[i].get("hash") == r["hash"]]
+        passed = sum(r["pass"] for r in results.values())
+        summary_lines.append(f"{role}: {passed}/{len(results)} pass ({why})"
+                             + (f"; REGRESSED: {', '.join(regress)}" if regress else ""))
+        if regress:
+            problems.append(f"{role}: eval cases that passed before now fail: {', '.join(regress)} "
+                            f"(details in {log.dir.relative_to(ROOT)}/run.log.md)")
+            continue
+        current_ids = {c.id for c in parse_cases(role)}
+        merged = {i: r for i, r in {**old, **results}.items() if i in current_ids}
+        state[role] = {**eval_setup(role, lessons), "cases": merged,
+                       "time": f"{datetime.now():%Y-%m-%dT%H:%M}"}
+    if summary_lines:
+        save_eval_state(state)
+        journal("Evals: " + "; ".join(summary_lines) + ".")
+        commit_learning("learning: evals found regressions" if problems else "learning: eval results updated")
+    return problems
+
+
+def failing_cases_summary():
+    """For the retro: which cases fail with the current lessons."""
+    state, lines = load_eval_state(), []
+    for role in LESSON_ROLES:
+        titles = {c.id: c.title for c in parse_cases(role)}
+        for i, r in state.get(role, {}).get("cases", {}).items():
+            if not r.get("pass") and i in titles:
+                lines.append(f"- {role} case {i}: {titles[i]} ({r.get('reason', '')[:120]})")
+    return "\n".join(lines)
+
+
+# Failures that become eval cases. (text in the block reason, role, built-in checks,
+# which run of that role to replay). Objective failures go straight into cases.md;
+# the rest need a judgement, so they're drafted into pending.md for you.
+AUTO_CASES = [
+    ("tests.md has no '## Interface'", "test-writer", "scope, interface-section", "last"),
+    ("test-writer produced no tests", "test-writer", "scope, tests-written, interface-section", "last"),
+    ("wrote white-box tests", "test-writer", "scope, black-box-tests", "last"),
+    ("new tests pass before any implementation", "test-writer", "scope, tests-written, tests-fail", "last"),
+    ("test-writer changed", "test-writer", "scope", "last"),
+    ("implementer changed", "implementer", "scope", "last"),
+    ("fix budget of", "implementer", "scope, gate-passes", "first"),
+]
+PENDING_CASES = [  # (text in the block reason, role)
+    ("verifier rejected", "implementer"),
+    ("still survive after", "test-writer"),
+    ("claimed equivalent", "test-writer"),
+    ("equivalent.json is malformed", "test-writer"),
+    ("asked for help", None),  # the role of whichever agent wrote questions.md last
+]
+
+
+def draft_case(n, reason, log):
+    """Turn a blocked step into an eval case. Returns the paths it wrote."""
+    auto = next((r for r in AUTO_CASES if r[0] in reason), None)
+    pend = None if auto else next((r for r in PENDING_CASES if r[0] in reason), None)
+    if not auto and not pend:
+        return []  # e.g. a crash: nothing an agent did wrong
+    role = auto[1] if auto else pend[1]
+    runs = [r for r in log.runs if role is None or r["role"] == role]
+    if not runs:
+        return []
+    run = runs[0] if auto and auto[3] == "first" else runs[-1]
+    role = run["role"]
+    if role not in ROLES:
+        return []
+    case_id = f"auto-s{n}-{run['label']}"
+    target = "cases.md"
+    if not auto or sum(c.id.startswith("auto-") for c in parse_cases(role)) >= MAX_AUTO_CASES:
+        target = "pending.md"
+    if any(c.id == case_id for c in parse_cases(role) + parse_cases(role, "pending.md")):
+        return []
+    written = []
+    fixtures = ""
+    notes = WORK / f"step-{n}" / "tests.md"
+    if role == "implementer" and notes.exists():
+        fx = cases_file(role).parent / "fixtures" / case_id
+        fx.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(notes, fx / "tests.md")
+        fixtures, written = f".work/step-{n}/", [fx / "tests.md"]
+    if run["head"]:  # keep the commit alive even if you delete the step branch
+        git("update-ref", f"refs/lusql-evals/{role}/{case_id}", run["head"], check=False)
+    f = cases_file(role, target)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    header = "" if f.exists() else (
+        f"# {role}: cases drafted from real failures\n\nNeed a judgement before they can run: "
+        f"write Should, then move each case into cases.md.\n" if target == "pending.md" else f"# {role} eval cases\n")
+    should = ("Satisfy every check below." if auto else
+              "<what the agent should have done instead: fill in, then move this case to cases.md>")
+    with open(f, "a", encoding="utf-8") as out:
+        out.write(header + f"\n## Case {case_id}: step {n}, {reason.splitlines()[0][:80]}\n"
+                  f"**Source:** step {n}, {run['label']}, blocked: {' '.join(reason.split())[:300]}\n"
+                  + (f"**Base:** {run['head']}\n" if run["head"] else "")
+                  + (f"**Fixtures:** {fixtures}\n" if fixtures else "")
+                  + f"**Should:** {should}\n"
+                  f"**Must not:** {' '.join(reason.split())[:300]}\n"
+                  + (f"**Check:** " + ", ".join(f"builtin:{c.strip()}" for c in auto[2].split(",")) + "\n"
+                     if auto else "")
+                  + f"**Input:**\n````text\n{run['task']}\n````\n")
+    log(f"drafted eval case {case_id} into {f.relative_to(ROOT)}")
+    return written + [f]
+
+
+def promotion_candidates(records, lessons):
+    """Lessons kept through PROMOTE_AFTER evaluations, not yet suggested."""
+    kept = [r for r in records if r.get("event") == "evaluation" and r.get("kept")]
+    flagged = {i for r in records if r.get("event") == "promotion" for i in r.get("ids", [])}
+    out = []
+    for role, items in lessons.items():
+        for l in items:
+            n = sum(l["id"] in r.get("lesson_ids", []) for r in kept)
+            if n >= PROMOTE_AFTER and l["id"] not in flagged:
+                out.append((role, l, n))
+    return out
+
+
 # ── Learning loop ────────────────────────────────────────────────────────────
 LESSON_LINE = re.compile(r"^- \[(L\d+)\] (.*?) _\(evidence: steps ([\d, ]+)\)_\s*$")
 
@@ -629,13 +1003,18 @@ def render_lessons(lessons):
     return "\n".join(out) + "\n"
 
 
-def lessons_block(role):
-    """Lessons appended to an agent's task message. Never used for the verifier."""
-    items = parse_lessons().get(role) or []
+def lessons_text(lessons, role):
+    """The lessons block for one role, from a lessons dict (current or proposed)."""
+    items = lessons.get(role) or []
     if not items:
         return ""
-    return ("\n\nLessons from earlier steps (advice; CLAUDE.md and your own instructions "
+    return (LESSONS_MARKER + " (advice; CLAUDE.md and your own instructions "
             "take precedence):\n" + "\n".join(f"- [{l['id']}] {l['text']}" for l in items))
+
+
+def lessons_block(role):
+    """Lessons appended to an agent's task message. Never used for the verifier."""
+    return lessons_text(parse_lessons(), role)
 
 
 def load_history():
@@ -661,8 +1040,10 @@ def journal(text):
 
 
 def commit_learning(message):
-    git("add", str(HISTORY.relative_to(ROOT)), str(JOURNAL.relative_to(ROOT)))
-    git("commit", "-q", "-m", message)
+    paths = [str(p.relative_to(ROOT)) for p in (HISTORY, JOURNAL, EVAL_STATE) if p.exists()]
+    git("add", *paths)
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-q", "-m", message)
 
 
 def record_history(n, outcome, reason, log):
@@ -704,14 +1085,21 @@ def evaluate_latest(records):
         return None
     o, nw = window_score(old), window_score(new)
     worse = nw > o + max(REVERT_MARGIN * o, 0.5)
-    if worse:
-        git("revert", "--no-edit", v)  # the update commit touches lessons.md only
-    append_history({"event": "evaluation", "version": v, "kept": not worse,
+    lesson_ids = [l["id"] for ls in parse_lessons().values() for l in ls]  # before any revert
+    append_history({"event": "evaluation", "version": v, "kept": not worse, "lesson_ids": lesson_ids,
                     "old_score": round(o, 2), "new_score": round(nw, 2),
                     "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
+    if worse:
+        git("revert", "--no-edit", v)  # the update commit touches lessons.md only
     summary = (f"Lessons update {v[:8]} was {'REVERTED' if worse else 'kept'}: penalty "
                f"{nw:.2f} per step over steps {new[0]['step']}–{new[-1]['step']} with it, "
                f"vs {o:.2f} over steps {old[0]['step']}–{old[-1]['step']} before (lower is better).")
+    if not worse:
+        for role, l, count in promotion_candidates(load_history(), parse_lessons()):
+            summary += (f"\n- **For you:** lesson {l['id']} ({role}) has been kept through {count} "
+                        f"evaluations. Consider moving it into .claude/agents/{role}.md: {l['text']}")
+            append_history({"event": "promotion", "ids": [l["id"]],
+                            "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
     journal(summary)
     commit_learning(f"learning: lessons {v[:8]} {'reverted' if worse else 'kept'}")
     return summary
@@ -773,13 +1161,38 @@ def retro_task(records, evaluation):
         f"Recent steps (penalty per step = 3 x blocked + implementer rounds + 0.5 x first-run "
         f"survivors; lower is better):\n\n" + "\n".join(table) + "\n\n"
         f"Look closely at: {look}\n\n"
-        f"The orchestrator discards output that breaks these limits: roles {LESSON_ROLES} only; "
+        + (f"Eval cases that fail with the current lessons (cases are in "
+           f".claude/agent-evals/<role>/cases.md; a good lesson makes some of them pass, and "
+           f"every update is tested against all cases before it ships):\n{failing}\n\n"
+           if (failing := failing_cases_summary()) else "")
+        + f"The orchestrator discards output that breaks these limits: roles {LESSON_ROLES} only; "
         f"at most {MAX_LESSONS} lessons per role; at most {MAX_LESSON_CHARS} characters each; "
         f"each cites at least {MIN_EVIDENCE} distinct step numbers from the history. Keep the "
         f"'id' of lessons you keep or revise; omit it for new ones.\n\n"
         f"End your reply with one JSON object: "
         f'{{"lessons": {{"test-writer": [{{"id": "L1", "text": "...", "evidence": [3, 5]}}], '
         f'"implementer": [], "planner": []}}, "flags_for_human": []}}')
+
+
+async def screen_lessons(new, current, after_step, log):
+    """Run eval cases for every role whose lessons would change, with the proposed
+    lessons. A case that passes now and fails with them blocks the update."""
+    roles = [r for r in LESSON_ROLES if r in eval_roles()
+             and lessons_text(new, r) != lessons_text(current, r)]
+    if not roles:
+        return None
+    await check_agent_evals()  # make sure the "before" results match the current setup
+    state, out = load_eval_state(), {"regressions": [], "fixed": [], "results": {}}
+    for role in roles:
+        log(f"screening proposed {role} lessons against its eval cases")
+        before = state.get(role, {}).get("cases", {})
+        results = await run_cases(role, parse_cases(role), lessons_text(new, role), log)
+        out["results"][role] = results
+        out["regressions"] += [f"{role}/{i}" for i, r in results.items()
+                               if not r["pass"] and before.get(i, {}).get("pass")]
+        out["fixed"] += [f"{role}/{i}" for i, r in results.items()
+                         if r["pass"] and not before.get(i, {}).get("pass")]
+    return out
 
 
 async def maybe_learn(after_step):
@@ -827,7 +1240,17 @@ async def maybe_learn(after_step):
     added = sorted(set(new_ids) - set(old_ids))
     removed = sorted(set(old_ids) - set(new_ids))
     changed = sorted(i for i in set(new_ids) & set(old_ids) if new_ids[i] != old_ids[i])
-    if new == current:
+    screened = None
+    if new != current:
+        try:
+            screened = await screen_lessons(new, current, after_step, log)
+        except Exception as e:  # an eval crash rejects the update; it never stops the pipeline
+            screened = {"regressions": [f"(eval run failed: {e})"], "fixed": [], "results": {}}
+    if screened and screened["regressions"]:
+        result = "rejected by evals"
+        note = ("proposed lessons rejected by evals, lessons unchanged; cases that passed before "
+                "fail with them: " + ", ".join(screened["regressions"]))
+    elif new == current:
         result, note = "unchanged", "lessons unchanged"
     else:
         result = "updated"
@@ -839,6 +1262,14 @@ async def maybe_learn(after_step):
             f"{evidence}\nRemoved: {', '.join(removed) or 'none'}")
         note = (f"lessons updated to {lessons_version()[:8]}: added {added or 'none'}, "
                 f"removed {removed or 'none'}, revised {changed or 'none'}")
+        if screened:
+            state = load_eval_state()  # the screened results are the new baseline
+            for role, results in screened["results"].items():
+                state[role] = {**eval_setup(role, lessons_text(new, role)), "cases": results,
+                               "time": f"{datetime.now():%Y-%m-%dT%H:%M}"}
+            save_eval_state(state)
+            if screened["fixed"]:
+                note += f"; evals: now passes {', '.join(screened['fixed'])}"
     append_history({"event": "retro", "after_step": after_step, "result": result,
                     "max_id": next_id - 1, "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
     journal(f"Retrospective after step {after_step}: {note}."
@@ -886,7 +1317,8 @@ def block_step(n, branch, home, reason, log, base):
         log(f"an agent committed to {home}; those commits moved to {rogue}, {home} restored")
     set_status(n, "blocked")
     record_history(n, "blocked", reason, log)
-    git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)))
+    drafted = [str(p.relative_to(ROOT)) for p in draft_case(n, reason, log)]
+    git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)), *drafted)
     git("commit", "-q", "-m", f"Step {n} blocked: {reason[:60]}")
     print(f"  Work kept on branch {branch}; details in .work/step-{n}/run.log.md")
 
@@ -1041,6 +1473,15 @@ def preflight(run_baseline):
         problems.append("learning/ is gitignored, but the learning loop commits its history there")
     if RETRO_EVERY and not (AGENTS_DIR / "retro.md").exists():
         problems.append(".claude/agents/retro.md is missing (or set RETRO_EVERY = None)")
+    if any(not c.check for r in eval_roles() for c in parse_cases(r)) and \
+            not (AGENTS_DIR / "eval-judge.md").exists():
+        problems.append(".claude/agents/eval-judge.md is missing (eval cases without a Check line need it)")
+    for r in eval_roles():
+        bad = [c.id for c in parse_cases(r) if c.check.startswith("builtin:")
+               and any(x.strip()[len("builtin:"):] not in BUILTIN_CHECKS for x in c.check.split(","))]
+        if bad:
+            problems.append(f"{r} eval cases with unknown built-in checks: {', '.join(bad)} "
+                            f"(known: {', '.join(BUILTIN_CHECKS)})")
     if not problems and run_baseline:
         ok, out = run_tests()
         if not ok:
@@ -1068,7 +1509,24 @@ def main():
     ap.add_argument("--step", type=int, help="run only this step")
     ap.add_argument("--dry-run", action="store_true", help="validate the plan and show what would run")
     ap.add_argument("--max-steps", type=int, default=None)
+    ap.add_argument("--eval", nargs="*", metavar="ROLE",
+                    help="run all eval cases for these roles (all roles if none given), then stop")
+    ap.add_argument("--skip-evals", action="store_true",
+                    help="don't run out-of-date eval cases before starting steps")
     args = ap.parse_args()
+
+    if args.eval is not None:
+        home, problems = preflight(run_baseline=False)
+        if problems:
+            sys.exit("Not starting:\n  " + "\n  ".join(problems))
+        roles = args.eval or eval_roles()
+        unknown = [r for r in roles if r not in eval_roles()]
+        if unknown:
+            sys.exit(f"No eval cases for: {', '.join(unknown)} (looked in {EVALS_DIR.relative_to(ROOT)}/<role>/cases.md)")
+        WORK.mkdir(exist_ok=True)
+        problems = asyncio.run(check_agent_evals(force_roles=roles))
+        print("\n" + ("\n".join(problems) if problems else "Evals done; results in learning/evals.json"))
+        return
 
     if not PLAN.exists():
         msg = "No PLAN.md yet: create it with the planner (`claude --agent planner`)."
@@ -1094,6 +1552,15 @@ def main():
         print(f"Learning: {recorded} step(s) recorded; " + (
             "retrospectives off (RETRO_EVERY = None)" if not RETRO_EVERY else
             f"retrospectives every {RETRO_EVERY} steps once {RETRO_MIN_HISTORY} are recorded"))
+        state = load_eval_state()
+        for role in eval_roles():
+            todo, why = stale_cases(role, state)
+            if todo:
+                print(f"Evals: {role}: {len(todo)} case(s) will run before the first step ({why})")
+        pending = [r for r in ROLES if parse_cases(r, "pending.md")]
+        if pending:
+            print("Evals: cases drafted from failures wait for you in "
+                  + ", ".join(f".claude/agent-evals/{r}/pending.md" for r in pending))
         for p in problems:
             print("Would refuse to run:", p)
         return
@@ -1101,6 +1568,12 @@ def main():
         sys.exit("Not starting:\n  " + "\n  ".join(problems))
 
     WORK.mkdir(exist_ok=True)
+    if not args.skip_evals:
+        problems = asyncio.run(check_agent_evals())
+        if problems:
+            sys.exit("Not starting: an agent's prompt or lessons changed and broke eval cases that "
+                     "passed before:\n  " + "\n  ".join(problems)
+                     + "\nFix the prompt (or the case), or run with --skip-evals to start anyway.")
     count = 0
     while args.max_steps is None or count < args.max_steps:
         steps, _ = parse_plan(PLAN.read_text(encoding="utf-8"))
