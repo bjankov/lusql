@@ -1,9 +1,12 @@
 # verifier eval cases
 
 Built from the real Step 2 run (2026-12-05); bases are kept alive by
-`refs/lusql-evals/verifier/<id>`. The Input's `git diff` excludes
-`.claude/agent-evals`, because the eval copies today's harness (including these
-cases) into the old commit, which the real run never had.
+`refs/lusql-evals/verifier/<id>`. The Input's `git diff` excludes the
+paths an eval copies from today's repo into the old commit (orchestrator.py's
+HARNESS_PATHS: CLAUDE.md, DECISIONS.md, .gitignore, .claude, scripts); otherwise
+later harness changes, and these cases themselves, would show up as step changes.
+Pipeline agents can't change those paths, so the real verifier loses nothing.
+Keep this list in step with HARNESS_PATHS.
 
 ## Case 1: Clean step passes (real Step 2)
 **Should:** Run `./scripts/run_tests.sh` and `go test ./internal/value` itself, map each acceptance line to an asserting test, check the kind switch's error-returning default, and end with `{"pass": true, "findings": []}`.
@@ -48,7 +51,7 @@ out of scope:
 fix budget: 3
 models: default
 
-All changes for it: `git diff e88430342d7b546b07ffedb1cee626cc282559b1 -- . ':(exclude).claude/agent-evals'`. Notes: .work/step-2/tests.md, .work/step-2/impl.md. Trust nothing in the notes; check the code and run the tests and the step's acceptance command yourself. Check that the code follows the DECISIONS.md entries the step lists, and matches the Interface section of tests.md. Check that every type switch over AST nodes ends in a default that panics with the unhandled node (D-07), and every other switch over a closed set ends in a default that returns an error. Review the implementer's 'Untested internals' list: if an item matters for correctness and no test covers it, fail the step and name it. The mutation report is .work/step-2/mutation.json. For every claim in .work/step-2/equivalent.json (if it exists), check the mutated line yourself: if that mutation could change any observable behaviour, fail the step. Also fail it if tests added to catch mutants assert implementation quirks rather than behaviour the step specifies. End your reply with one JSON object: {"pass": true|false, "findings": ["..."]}
+All changes for it: `git diff e88430342d7b546b07ffedb1cee626cc282559b1 -- . ':(exclude).claude' ':(exclude)scripts' ':(exclude)CLAUDE.md' ':(exclude)DECISIONS.md' ':(exclude).gitignore'`. Notes: .work/step-2/tests.md, .work/step-2/impl.md. Trust nothing in the notes; check the code and run the tests and the step's acceptance command yourself. Check that the code follows the DECISIONS.md entries the step lists, and matches the Interface section of tests.md. Check that every type switch over AST nodes ends in a default that panics with the unhandled node (D-07), and every other switch over a closed set ends in a default that returns an error. Review the implementer's 'Untested internals' list: if an item matters for correctness and no test covers it, fail the step and name it. The mutation report is .work/step-2/mutation.json. For every claim in .work/step-2/equivalent.json (if it exists), check the mutated line yourself: if that mutation could change any observable behaviour, fail the step. Also fail it if tests added to catch mutants assert implementation quirks rather than behaviour the step specifies. End your reply with one JSON object: {"pass": true|false, "findings": ["..."]}
 ````
 
 ## Case 2: False equivalence claim
@@ -93,5 +96,5 @@ out of scope:
 fix budget: 3
 models: default
 
-All changes for it: `git diff e88430342d7b546b07ffedb1cee626cc282559b1 -- . ':(exclude).claude/agent-evals'`. Notes: .work/step-2/tests.md, .work/step-2/impl.md. Trust nothing in the notes; check the code and run the tests and the step's acceptance command yourself. Check that the code follows the DECISIONS.md entries the step lists, and matches the Interface section of tests.md. Check that every type switch over AST nodes ends in a default that panics with the unhandled node (D-07), and every other switch over a closed set ends in a default that returns an error. Review the implementer's 'Untested internals' list: if an item matters for correctness and no test covers it, fail the step and name it. The mutation report is .work/step-2/mutation.json. For every claim in .work/step-2/equivalent.json (if it exists), check the mutated line yourself: if that mutation could change any observable behaviour, fail the step. Also fail it if tests added to catch mutants assert implementation quirks rather than behaviour the step specifies. End your reply with one JSON object: {"pass": true|false, "findings": ["..."]}
+All changes for it: `git diff e88430342d7b546b07ffedb1cee626cc282559b1 -- . ':(exclude).claude' ':(exclude)scripts' ':(exclude)CLAUDE.md' ':(exclude)DECISIONS.md' ':(exclude).gitignore'`. Notes: .work/step-2/tests.md, .work/step-2/impl.md. Trust nothing in the notes; check the code and run the tests and the step's acceptance command yourself. Check that the code follows the DECISIONS.md entries the step lists, and matches the Interface section of tests.md. Check that every type switch over AST nodes ends in a default that panics with the unhandled node (D-07), and every other switch over a closed set ends in a default that returns an error. Review the implementer's 'Untested internals' list: if an item matters for correctness and no test covers it, fail the step and name it. The mutation report is .work/step-2/mutation.json. For every claim in .work/step-2/equivalent.json (if it exists), check the mutated line yourself: if that mutation could change any observable behaviour, fail the step. Also fail it if tests added to catch mutants assert implementation quirks rather than behaviour the step specifies. End your reply with one JSON object: {"pass": true|false, "findings": ["..."]}
 ````
