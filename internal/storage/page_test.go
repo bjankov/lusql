@@ -782,6 +782,43 @@ func TestOutOfRangeSlot(t *testing.T) {
 	checkModel(t, p, m)
 }
 
+// Slot SlotCount() is out of range even when the bytes just past the slot
+// directory are not zero: InitSlottedPage may be given a buffer that held
+// other data, and the spec says a slot >= SlotCount() is an error, whatever
+// those bytes contain.
+func TestOutOfRangeSlotOverDirtyBuffer(t *testing.T) {
+	for _, fill := range []byte{0x01, 0x07, 0xFF} {
+		buf := bytes.Repeat([]byte{fill}, storage.PageSize)
+		p, err := storage.InitSlottedPage(buf)
+		if err != nil {
+			t.Fatalf("InitSlottedPage(0x%02x buffer): %v", fill, err)
+		}
+		m := model{}
+		for n := 0; n <= 3; n++ {
+			s := storage.SlotID(n)
+			if _, err := p.Get(s); !isExec(err) {
+				t.Errorf("fill 0x%02x, %d slots: Get(%d): want *dberr.ExecError, got %v", fill, n, s, err)
+			}
+			if err := p.Update(s, cell(9, 5)); !isExec(err) {
+				t.Errorf("fill 0x%02x, %d slots: Update(%d): want *dberr.ExecError, got %v", fill, n, s, err)
+			}
+			if err := p.Delete(s); !isExec(err) {
+				t.Errorf("fill 0x%02x, %d slots: Delete(%d): want *dberr.ExecError, got %v", fill, n, s, err)
+			}
+			if got := p.SlotCount(); got != n {
+				t.Fatalf("fill 0x%02x: SlotCount = %d after out-of-range ops, want %d", fill, got, n)
+			}
+			checkModel(t, p, m)
+			c := cell(n+1, 10+n)
+			if got := mustInsert(t, p, c); got != s {
+				t.Fatalf("fill 0x%02x: Insert returned slot %d, want %d", fill, got, s)
+			}
+			m = append(m, c)
+		}
+		checkModel(t, p, m)
+	}
+}
+
 // ---- all state lives in the bytes ----
 
 func TestStateSurvivesCopyAndLoad(t *testing.T) {
