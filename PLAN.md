@@ -174,6 +174,7 @@ fix budget: 3
 models: default
 
 ## Step 6: ALTER TABLE ADD COLUMN in the catalog
+status: done
 depends: 5
 decisions: D-18, D-04, D-46
 mode: single
