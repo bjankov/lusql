@@ -92,6 +92,7 @@ fix budget: 3
 models: default
 
 ## Step 3: Hash consistent with Compare
+status: done
 depends: 2
 decisions: D-05
 mode: single
