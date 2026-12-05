@@ -205,6 +205,7 @@ fix budget: 3
 models: default
 
 ## Step 7: Row encoding with column count, decoded with NULL padding
+status: done
 depends: 2, 6
 decisions: D-21, D-18, D-04, D-05, D-46
 mode: single
