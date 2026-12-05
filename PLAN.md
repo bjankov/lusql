@@ -404,15 +404,148 @@ models: default
 
 ## Step 12: Heap update in place, with a forwarding slot when the row outgrows its page
 depends: 11
-decisions: D-16, D-20, D-17
-notes: decided 2026-12-05: any per-cell framing a forwarded row or forwarding stub needs SHALL fit in MaxCellSize - MaxRowSize bytes (Step 10), so every row Insert accepts can still be forwarded. When detailing, give each of these its own acceptance line: a scan returns a forwarded row exactly once, at its home RID, never at the target slot; a row forwarded twice still has a forwarding chain of length 1; deleting a forwarded row frees both slots; the home RID keeps working after the row shrinks again. Phase 4 (D-09) will need Insert, Delete and Update split into prepare (reserve slots and pages, write WAL records) and apply; consider a Phase 2 step for slot/page reservation and release before Phase 4 is planned.
+decisions: D-16, D-20, D-17, D-21, D-46
+mode: single
+goal: Update a row by RID so that the RID stays valid even when the new row image no longer fits on its home page.
+notes: decided 2026-12-05: any per-cell framing a forwarded row or forwarding stub needs SHALL fit in MaxCellSize - MaxRowSize bytes (Step 10), so every row Insert accepts can still be forwarded. Decided 2026-12-05 (cell format): ordinary rows stay exactly EncodeRow's bytes; a forwarding stub and a forwarded row's data cell start with a stored column count of 0 (which Step 7 makes impossible for a real row and DecodeRow rejects), then a tag byte (stub or moved row) and a 6-byte RID: the target for a stub, the home back-pointer for a moved row. Decided 2026-12-05: a forwarded row that shrinks moves back home when it fits there; otherwise it stays on its data page if it fits; otherwise it moves to a new data slot and the stub is repointed (chains never exceed length 1). Locate is exported so forwarding is observable.
+files: internal/storage/heap.go, internal/storage/heap_update.go
+interface:
+- internal/storage: func (h *Heap) Update(cols []value.Kind, rid RID, row []value.Value) error
+- internal/storage: func (h *Heap) Locate(rid RID) (RID, error)
+acceptance:
+- WHEN Update gives a row a new image of the same size, a smaller size, or a larger size that fits on its home page, Get(rid) SHALL return the new values, Locate(rid) SHALL return rid, NumPages SHALL be unchanged, and every other row SHALL keep its RID and values
+- WHEN Update is given a row equal to the stored one, Get, Locate(rid) and NumPages SHALL be unchanged
+- WHEN a row is not forwarded, Locate SHALL return its own RID; WHEN Locate names a deleted RID, a page >= NumPages, a slot >= that page's slot count, or the slot that holds a forwarded row's data (Locate(home) of some other row), it SHALL return a *dberr.ExecError
+- WHEN an unforwarded row encodes to at least 16 bytes, the cell in its slot (read with Fetch, LoadSlottedPage and SlottedPage.Get) SHALL equal EncodeRow's output for that row
+- WHEN the home page is packed until the next Insert lands on another page, and a row of at least 16 bytes is updated to exactly the largest size that SlottedPage.Update accepts for its slot on a copy of the home page's bytes, the row SHALL stay home (Locate(rid) == rid); WHEN it is updated to one byte more, it SHALL be forwarded (Locate(rid).Page != rid.Page) and Get(rid) SHALL return the new values
+- WHEN a row on a packed page is updated to a row of exactly MaxRowSize bytes (INTEGER and BOOLEAN columns), Update SHALL succeed, the row SHALL be forwarded, and Get(rid) SHALL return it (the framing fits, per the Step 10 note)
+- WHEN Update gets a row of MaxRowSize+1 bytes, it SHALL return a *dberr.ExecError and nothing SHALL change (see the partial-mutation line)
+- WHEN a one-column TEXT row holding NULL (3 bytes encoded) sits on a page packed until the next Insert lands elsewhere, and it is updated to Text of 200 bytes, Update SHALL succeed, Get(rid) SHALL return the new value, and every other row on that page SHALL keep its RID and values (the stub fits even where the old cell was smaller than a stub)
+- WHEN a row is forwarded and some earlier page has a deleted slot with room, the row's data SHALL go where Insert would put a row of that size (Step 11's rule: lowest page with a deleted slot and room, else the last slotted page, else a new page), and NumPages SHALL be unchanged; WHEN no page has room, NumPages SHALL grow by exactly 1 and Locate(rid).Page SHALL be the new page
+- WHEN Scan runs over a heap with forwarded rows, each forwarded row SHALL be returned exactly once, at its home RID, never at the RID of the slot holding its data, and rows SHALL come in ascending home-RID order
+- WHEN Get, Update or Delete names the RID of a slot holding a forwarded row's data, it SHALL return a *dberr.ExecError, and Get(home) SHALL still return the row unchanged
+- WHEN a forwarded row grows again past what its current data page can hold, and it doesn't fit at home either, it SHALL move to a new data slot with a forwarding chain of length 1: Locate(home) SHALL return the new slot, the previous data slot SHALL read as deleted (SlottedPage.Get returns a *dberr.ExecError), and Get(home) SHALL return the newest values
+- WHEN a forwarded row is updated to a size that fits on its home page (the stub's space counting), it SHALL return home: Locate(rid) == rid, the old data slot SHALL read as deleted, and Get(rid) SHALL return the new values (the home RID keeps working after the row shrinks again)
+- WHEN a forwarded row is updated to a size that doesn't fit at home but fits on its current data page, Locate(rid) SHALL be unchanged and Get(rid) SHALL return the new values
+- WHEN a forwarded row is deleted, Get(home) SHALL return a *dberr.ExecError, Scan SHALL omit it, and both the home slot and the data slot SHALL read as deleted (deleting a forwarded row frees both slots)
+- WHEN the raw cell bytes of a forwarding stub (the home slot) or of a forwarded row's data slot are passed to DecodeRow with the row's cols, DecodeRow SHALL return a *dberr.ExecError (a stub or moved cell is never decoded as an ordinary row)
+- WHEN Update gets a non-NULL value of the wrong kind (*dberr.TypeError), len(row) != len(cols) (*dberr.ExecError), a row of MaxRowSize+1 bytes (*dberr.ExecError), a deleted RID, a page >= NumPages or a slot >= the slot count (*dberr.ExecError), then for both forwarded and unforwarded targets: Get and Locate of every row, Scan, and NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call (partial mutation on error)
+- WHEN rows inserted with cols [INTEGER, TEXT] are updated after AddColumn(c BOOLEAN) with three values and the new kinds, Get with the new kinds SHALL return all three values at the same RID, and Get with the old kinds SHALL return a *dberr.ExecError
+- WHEN FlushFile has run and a row is updated in place, IsDirty SHALL be true for its page; WHEN the update forwards it, IsDirty SHALL be true for both the home page and the data page
+- WHEN any Update, Locate, Get, Delete, Next or Close returns, success or error, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 3000 inserts, updates (encoded sizes from 3 bytes to MaxRowSize, TEXT values at most 256 bytes) and deletes, including failing calls, runs against a map[RID][]value.Value model: Get on every live RID SHALL match the model; Scan SHALL return exactly the model's entries in ascending RID order; and the number of live slots across all pages (counted with LoadSlottedPage and SlottedPage.Get) SHALL equal the live rows plus the forwarded rows (those with Locate(r) != r), so no data slot is orphaned and no stub is leaked
+- WHEN 8 goroutines Get, Locate and Scan a heap that has forwarded rows, with no writer, the race detector SHALL report nothing and every result SHALL equal the stored rows
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- TEXT values over 256 bytes and overflow pages (Step 13). Step 12 tests SHALL keep every TEXT value at most 256 bytes, so that Step 13's spilling doesn't change their outcome
+- Freeing or reusing pages (Step 14)
+- Splitting Insert/Update/Delete into reserve and apply for D-09 (Steps 16-17). Implementers should still compute placement before writing anything, so that the no-change-on-error lines hold
+- WAL records for forwarding (Phase 7, D-28)
+- Updating index entries; indexes point at home RIDs, so forwarding never touches them (Phase 6, applied in Phase 4's D-09 loop)
+- Changing the heap while a scan is open, and the Halloween problem (Phase 4, D-09)
+- UPDATE SQL and its rows-matched count (Phase 4)
+fix budget: 5
+models: default
 
 ## Step 13: Overflow pages for large TEXT values
 depends: 12
-decisions: D-22, D-21, D-19
-notes: decided 2026-12-05: a TEXT value longer than 256 bytes keeps its first 256 bytes inline plus its length and the id of its first overflow page; the tail goes into chained overflow pages. Test the 255/256/257 boundary.
+decisions: D-22, D-21, D-19, D-14, D-46
+mode: single
+goal: Store TEXT values longer than 256 bytes as a 256-byte inline prefix plus a chain of overflow pages in the heap's file.
+notes: decided 2026-12-05: a TEXT value longer than 256 bytes keeps its first 256 bytes inline plus its length and the id of its first overflow page; the tail goes into chained overflow pages. Test the 255/256/257 boundary. Decided 2026-12-05: overflow pages live in the heap's own file with a page marker distinct from slotted pages; MaxRowSize applies to the inline part after spilling; a new heap's first row stays at RID{0,0} even when it spills (its slotted page is allocated before its overflow pages); the inline reference is at most InlineTextSize+16 bytes and how a spilled field is marked is the implementer's choice; freed chains stay unreferenced until Step 14.
+files: internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/overflow.go
+interface:
+- internal/storage: const InlineTextSize = 256
+- internal/storage: const OverflowDataSize = <untyped int constant chosen by the implementer: the tail bytes one overflow page holds>
+acceptance:
+- WHEN the constants are checked, InlineTextSize SHALL be 256 and PageSize-64 <= OverflowDataSize <= PageSize-32 SHALL hold (32 bytes of header kept for the D-24 magic/version/CRC and the D-28 pageLSN, as on slotted pages)
+- WHEN a single row (INTEGER, TEXT) is inserted into a new heap, NumPages SHALL be 1 for a TEXT of length 255 or 256; 2 for 257, for 256+OverflowDataSize-1 and for 256+OverflowDataSize; 3 for 256+OverflowDataSize+1; and 1+ceil((L-256)/OverflowDataSize) for L = 256+3*OverflowDataSize and L = 1 MiB. In every case Insert SHALL return RID{0, 0}
+- WHEN TEXT values of length 0, 1, 255, 256, 257, 256+OverflowDataSize-1, 256+OverflowDataSize, 256+OverflowDataSize+1 and 1 MiB are inserted, Get and Scan SHALL return them byte for byte. This includes content containing every byte value 0x00-0xFF, and a multi-byte UTF-8 rune that straddles byte 256 and the first overflow page boundary
+- WHEN a row has two TEXT values over 256 bytes, a short TEXT and a NULL, NumPages on a new heap SHALL be 1 plus the sum of each long value's page count, and Get SHALL return every column in its position
+- WHEN a page id does not appear in any row's RID or Locate result, LoadSlottedPage on that page's data SHALL return a *dberr.ExecError (overflow pages are never taken for slotted pages)
+- WHEN Scan runs over a heap with overflow pages, it SHALL return each row exactly once in ascending home-RID order, and nothing from overflow pages
+- WHEN small rows are inserted after a spilled row, they SHALL go on the existing slotted page while it has room: NumPages SHALL grow only by the overflow pages the spilled values need
+- WHEN a row's inline part still exceeds MaxRowSize after spilling (16 TEXT columns of 1000 bytes each), Insert SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call; WHEN the row has 10 such columns, Insert SHALL succeed and Get SHALL return it
+- WHEN a row with a TEXT over 256 bytes also has a value of the wrong kind (*dberr.TypeError) or the wrong length (*dberr.ExecError), Insert and Update SHALL fail, NumPages SHALL be unchanged, and an updated row SHALL still return its old value (no overflow pages are written for a failed call)
+- WHEN a row is updated from a short TEXT to one over 256 bytes, from over 256 to at most 256, and from one long value to another of a different length, Get(rid) SHALL return the new value and the RID SHALL be unchanged. WHEN the home page is packed, the Step 12 forwarding rules (Locate, Scan once at home, Delete frees both slots) SHALL hold for rows with spilled values
+- WHEN a row with a spilled value is deleted, Get SHALL return a *dberr.ExecError, Scan SHALL omit it, and every other row's spilled values SHALL read back unchanged
+- WHEN a row with a spilled value is read after AddColumn with the new kinds, Get SHALL return the long value intact followed by NULL
+- WHEN any heap call returns, success or error, and after every Next and after Close, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 2000 inserts, updates and deletes with TEXT lengths from 0 to 256+3*OverflowDataSize runs against a model, Get on every live RID and Scan SHALL match the model
+- WHEN 8 goroutines Get and Scan rows with spilled values, with no writer, the race detector SHALL report nothing and every result SHALL equal the stored rows
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Reusing overflow pages freed by Delete or Update. They stay unreferenced in Step 13; tests SHALL NOT assert NumPages after deleting or updating a spilled row (Step 14)
+- Changing EncodeRow/DecodeRow's Step 7 behaviour; spilling happens in the heap, and Step 7's tests must still pass
+- Spilling INTEGER/BOOLEAN-only rows wider than MaxRowSize; they stay an ExecError (Step 10)
+- WAL records listing overflow page allocations (Phase 7, D-28)
+- Page CRCs (Phase 7, D-24)
+fix budget: 4
+models: default
 
 ## Step 14: Reusing pages freed from overflow chains
 depends: 13
-decisions: D-22, D-17, D-40
-notes: decided 2026-12-05: overflow pages freed by DELETE/UPDATE go on an in-memory free-page list that is derived state, rebuilt at startup (D-40), rather than leaking until Phase 8.
+decisions: D-22, D-17, D-46
+mode: single
+goal: Return the overflow pages a Delete or Update releases to an in-memory free-page list that later page allocations draw from.
+notes: decided 2026-12-05: overflow pages freed by DELETE/UPDATE go on an in-memory free-page list that is derived state, rebuilt at startup (D-40), rather than leaking until Phase 8; rebuilding is Step 15. Decided 2026-12-05: every freed page is stamped with a "free page" marker in its bytes (written only after no live row references it), so the list can be rebuilt from page markers alone; any heap page allocation, overflow or slotted, takes the lowest free page id first.
+files: internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/heap_delete.go, internal/storage/overflow.go
+interface:
+- (no new exported API; the behaviour of Insert, Update and Delete changes)
+acceptance:
+- WHEN a row whose TEXT used k overflow pages is deleted, an Insert of a row needing k-1 or k overflow pages SHALL leave NumPages unchanged, and one needing k+1 SHALL grow NumPages by exactly 1
+- WHEN a row's TEXT is updated from over 256 bytes (k overflow pages) to at most 256 bytes, a later Insert needing k overflow pages SHALL leave NumPages unchanged
+- WHEN a row's spilled TEXT is updated 100 times to different values of the same length, NumPages after the 100th update SHALL equal NumPages after the first, and Get SHALL return the last value
+- WHEN a forwarded row with a spilled value needing k overflow pages is deleted, and then two rows each needing k overflow pages are inserted, NumPages SHALL grow by exactly k (each freed page is reused once, never twice), and both rows SHALL read back exactly
+- WHEN free pages exist and Insert needs a new slotted page, it SHALL use the lowest free page id instead of allocating, so NumPages is unchanged and the new row's RID.Page is that id; the other free pages SHALL still serve later overflow chains
+- WHEN a page has been freed and not reused, LoadSlottedPage on its data SHALL return a *dberr.ExecError, and Scan SHALL return no row from it
+- WHEN an Insert or Update fails (wrong kind, wrong length, inline part over MaxRowSize, bad RID), the free pages SHALL NOT be consumed: a following valid Insert needing all of them SHALL leave NumPages unchanged
+- WHEN a row's chain is freed, the pages SHALL be freed at the Delete or Update that drops the value, not later when the home slot is reused
+- WHEN a seeded random sequence of at least 2000 inserts, updates and deletes with TEXT lengths up to 256+3*OverflowDataSize runs against a model, Get and Scan SHALL match the model after every 100 operations (catches two live values sharing a page)
+- WHEN, after that random sequence, every row is deleted, and S is the number of pages that load as slotted pages and F = NumPages - S, then inserting spilled rows needing exactly F overflow pages in total SHALL leave NumPages unchanged, and one more overflow page SHALL grow it by exactly 1 (no page leaked)
+- WHEN FlushFile has run and a Delete frees a chain or an Insert reuses a free page, IsDirty SHALL be true for every freed or reused page
+- WHEN any heap call returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Rebuilding the free-page list from an existing file (Step 15)
+- Returning pages to the pool or shrinking the file (none planned; pages are reused, never dropped)
+- Freeing emptied slotted pages; they keep their slots for D-17 reuse
+- Which free page an overflow chain takes; tests SHALL NOT depend on it, and only the slotted-page case above is ordered
+- WAL logging of frees (Phase 7, D-28)
+fix budget: 4
+models: default
+
+## Step 15: Opening a heap from an existing file rebuilds its derived state
+depends: 14
+decisions: D-40, D-22, D-17, D-46
+mode: single
+goal: Open an existing heap file and rebuild its free-page list from the pages alone.
+notes: decided 2026-12-05: the free-page list is rebuilt by reading page markers (Step 14), not by following row references, so OpenHeap needs no column kinds.
+files: internal/storage/heap_open.go
+interface:
+- internal/storage: func OpenHeap(p *Pool, f FileID) (*Heap, error)
+acceptance:
+- WHEN OpenHeap names an unknown or dropped file, it SHALL return a *dberr.ExecError
+- WHEN OpenHeap opens a file with 0 pages, the heap SHALL be empty and the first Insert SHALL return RID{0, 0}
+- WHEN OpenHeap opens the file of a heap that has had inserts, deletes, forwarding updates and spilled values, Get, Locate and Scan SHALL return the same results as on the original heap
+- WHEN two heaps are built by the same operation sequence, one is reopened with OpenHeap(p, h.File()), and both then run the same further operations (including inserts that need free pages and new slotted pages), they SHALL return the same RIDs and errors, and their files SHALL have the same NumPages (the free-page list is rebuilt exactly)
+- WHEN a file has a page that is neither a slotted, an overflow nor a free page (e.g. a page from pool.Allocate that was never initialised), OpenHeap SHALL return a *dberr.ExecError and NumPages SHALL be unchanged
+- WHEN OpenHeap returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Reading from disk and startup ordering with WAL replay (Phase 7, D-28)
+- Rebuilding indexes (Phase 6) and row counts (Phase 5, D-11)
+- Wiring heaps to catalog tables (Phase 4)
+- Using the original Heap and the reopened one together on the same file (undefined)
+fix budget: 3
+models: default
+
+## Step 16: Heap change planning: reserve slots and pages for a change without making it visible, release them on abort
+depends: 15
+decisions: D-09, D-16, D-17, D-22, D-28
+notes: decided 2026-12-05: Phase 2 adds the D-09 reserve/apply split here rather than leaving it to Phase 4, so the executor gets a heap that can compute final RIDs, forwarding targets and overflow page ids before COMMIT. Detail this step after Step 15 lands.
+
+## Step 17: Applying a planned change at its reserved slots and pages, so the WAL can replay it
+depends: 16
+decisions: D-09, D-28, D-16, D-22
+notes: detail together with Step 16, after Step 15 lands.
