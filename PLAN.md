@@ -205,11 +205,204 @@ fix budget: 3
 models: default
 
 ## Step 7: Row encoding with column count, decoded with NULL padding
-depends: 6
-decisions: D-21, D-18, D-04, D-05
-notes: decided 2026-12-05: a stored row with more values than the schema has columns SHALL make decoding fail with a *dberr.ExecError, never be silently truncated. Detail this step when Phase 2 is planned.
+depends: 2, 6
+decisions: D-21, D-18, D-04, D-05, D-46
+mode: single
+goal: Provide a reversible byte encoding for rows whose decoding pads missing trailing columns with NULL.
+files: internal/storage/row.go
+interface:
+- internal/storage: func EncodeRow(cols []value.Kind, row []value.Value) ([]byte, error)
+- internal/storage: func DecodeRow(cols []value.Kind, data []byte) ([]value.Value, error)
+acceptance:
+- WHEN a row for cols [INTEGER, TEXT, BOOLEAN] is encoded and then decoded with the same cols, DecodeRow SHALL return values equal (Go ==) to the originals, for Int(0), Int(-1), Int(math.MinInt64), Int(math.MaxInt64), Text(""), Text("héllo"), Text("a\x00b"), Bool(false), Bool(true), and Null() in each position
+- WHEN Text(""), Int(0) or Bool(false) is round-tripped, the result SHALL NOT be NULL; WHEN Null() is round-tripped in a column of any kind, the result SHALL == value.Null() (no stray fields)
+- WHEN a row's values carry stray fields (Value{Kind: KindInt, I: 1, S: "x"}), the decoded value SHALL == value.Int(1)
+- WHEN the schema has 1, 7, 8, 9, 16 or 17 columns, a row with NULL only in the last column, a row with NULL only at index 8 (where the schema is long enough), an all-NULL row and a no-NULL row SHALL each round-trip exactly (null bitmap byte boundaries)
+- WHEN a row encoded with k columns is decoded with those k column kinds plus 1, 2 or 3 more trailing kinds of any type, DecodeRow SHALL return the k original values followed by NULLs up to the new length, for k = 1, 8 and 9 (D-18 pad-on-read)
+- WHEN a row encoded with k columns is decoded with fewer than k column kinds (3 decoded as 2, 9 decoded as 8, 1 decoded as 0), DecodeRow SHALL return a *dberr.ExecError and SHALL NOT truncate (decided 2026-12-05)
+- WHEN len(row) != len(cols) (one shorter or one longer), EncodeRow SHALL return a *dberr.ExecError
+- WHEN cols is empty, EncodeRow SHALL return a *dberr.ExecError
+- WHEN a non-NULL value's kind differs from its column's kind (Text("1") in an INTEGER column, Int(0) in a BOOLEAN column), EncodeRow SHALL return a *dberr.TypeError
+- WHEN a column kind is KindNull or Kind(99), or a value's Kind is Kind(99), EncodeRow (and DecodeRow, for the cols case) SHALL return a non-nil error and SHALL NOT panic
+- WHEN data is nil, or any proper prefix of a valid encoding (every length from 0 to len-1), DecodeRow SHALL return a *dberr.ExecError and SHALL NOT panic; WHEN a valid encoding has one extra trailing byte, DecodeRow SHALL return a *dberr.ExecError
+- WHEN the same cols and row are encoded twice, the bytes SHALL be identical; WHEN the caller changes the returned bytes or the input row afterwards, earlier decoded results SHALL NOT change
+- WHEN single INTEGER rows Int(0) and Int(math.MaxInt64) are encoded, the encodings SHALL have equal length (fixed-size field); WHEN single TEXT rows Text("a") and Text("ab") are encoded, the lengths SHALL differ by exactly 1
+- WHEN any row is encoded, the first two bytes SHALL be its column count as a little-endian uint16; WHEN len(cols) > 65535, EncodeRow SHALL return a *dberr.ExecError
+acceptance command: go test ./internal/storage
+out of scope:
+- Storing rows in pages (Step 10)
+- Spilling large TEXT values into overflow pages (Step 13)
+- A row too wide for a page (Step 10 rejects it)
+- Wrong number of INSERT values reported as a BindError (Phase 4 binder)
+- Page checksums and corruption detection (Phase 7, D-24)
+fix budget: 3
+models: default
 
-## Step 8: Heap file insert and scan (old rows padded after ALTER, never rewritten)
-depends: 7
-decisions: D-15, D-16, D-18
-notes: also depends on the slotted-page and pager steps (D-14, D-19, D-20), not planned yet; its number and depends will change when Phase 2 is planned. Acceptance should cover rows written before ALTER scanning the new column as NULL, rows after storing it, unchanged RIDs and column counts, and mixed old/new rows.
+## Step 8: Slotted page with stable slot ids
+depends: 1
+decisions: D-19, D-20, D-16, D-17, D-46
+mode: single
+goal: Store variable-length cells in a 4 KiB slotted page whose slot ids never change.
+files: internal/storage/page.go
+interface:
+- internal/storage: const PageSize = 4096
+- internal/storage: const MaxCellSize = <untyped int constant chosen by the implementer: the largest cell an empty page accepts>
+- internal/storage: type SlotID uint16
+- internal/storage: type SlottedPage struct { /* unexported fields */ }
+- internal/storage: func InitSlottedPage(buf []byte) (SlottedPage, error)
+- internal/storage: func LoadSlottedPage(buf []byte) (SlottedPage, error)
+- internal/storage: func (p SlottedPage) Insert(cell []byte) (SlotID, error)
+- internal/storage: func (p SlottedPage) Get(s SlotID) ([]byte, error)
+- internal/storage: func (p SlottedPage) Update(s SlotID, cell []byte) error
+- internal/storage: func (p SlottedPage) Delete(s SlotID) error
+- internal/storage: func (p SlottedPage) CanInsert(n int) bool
+- internal/storage: func (p SlottedPage) SlotCount() int
+acceptance:
+- WHEN buf's length is 0, 4095 or 4097, InitSlottedPage and LoadSlottedPage SHALL return a *dberr.ExecError; WHEN buf is an all-zero 4096-byte slice, LoadSlottedPage SHALL return a *dberr.ExecError; WHEN buf was initialised, LoadSlottedPage SHALL succeed with SlotCount() == 0
+- WHEN cells are inserted into an empty page, Insert SHALL return slots 0, 1, 2… in order and Get SHALL return bytes equal to each cell; WHEN the caller changes the cell slice after Insert, or the slice Get returned, the stored cell SHALL NOT change
+- WHEN MaxCellSize is checked, PageSize-128 <= MaxCellSize < PageSize SHALL hold (header space for the D-24 magic/version/CRC and D-28 pageLSN is reserved now, decided 2026-12-05)
+- WHEN the page is empty, CanInsert(MaxCellSize) SHALL be true and CanInsert(MaxCellSize+1) false, and Insert of MaxCellSize+1 bytes SHALL return a *dberr.ExecError with SlotCount() still 0; WHEN a MaxCellSize cell has been inserted, CanInsert(1) SHALL be false and Insert of 1 byte SHALL return a *dberr.ExecError
+- WHEN the page is partly filled, for every n from 1 up to one past the largest accepted size, Insert of n bytes SHALL succeed exactly when CanInsert(n) was true just before; a failed Insert SHALL leave SlotCount and every cell unchanged
+- WHEN the cell is empty (len 0), Insert and Update SHALL return a *dberr.ExecError, and CanInsert(0) and CanInsert(-1) SHALL be false
+- WHEN a slot is deleted, Get and Update on it SHALL return a *dberr.ExecError, a second Delete SHALL return a *dberr.ExecError, SlotCount SHALL be unchanged, and every other slot SHALL keep its bytes
+- WHEN slots 0, 1, 2 exist and slot 1 is deleted, the next Insert SHALL return slot 1 and SlotCount SHALL stay 3; WHEN slots 1 and 3 of 0..4 are deleted, the next two Inserts SHALL return 1 then 3 (lowest free slot first, decided 2026-12-05) and the third SHALL return 5
+- WHEN a page has been filled with 100-byte cells until CanInsert(100) is false and every other cell is then deleted, Insert of a 150-byte cell (larger than any single hole) SHALL succeed, and every live cell SHALL keep its slot id and bytes (compaction keeps slot ids)
+- WHEN Update gives a live slot a cell of the same size, a smaller size, or a larger size that fits in the page's free space, the slot id SHALL be unchanged and Get SHALL return the new bytes; WHEN the larger cell can't fit even after compaction, Update SHALL return a *dberr.ExecError and Get SHALL still return the old bytes
+- WHEN Update shrinks a cell by k bytes, CanInsert SHALL then accept a cell k bytes larger than it accepted before
+- WHEN Get, Update or Delete names a slot >= SlotCount(), it SHALL return a *dberr.ExecError
+- WHEN the buffer of a page modified through one SlottedPage (inserts, deletes, an update, slot reuse) is copied and loaded with LoadSlottedPage, the copy SHALL show the same cells, the same deleted slots, and the same next reused slot id (all state lives in the bytes)
+acceptance command: go test ./internal/storage
+out of scope:
+- Fetching pages through a pool (Step 9)
+- Row-level forwarding stubs (Step 12; the page stores opaque cells)
+- pageLSN semantics and CRC checks (Phase 7, D-24/D-28; only header space is reserved here)
+- Detecting corrupt (non-zero garbage) pages (Phase 7, D-24)
+fix budget: 4
+models: default
+
+## Step 9: In-memory buffer pool with pin guards
+depends: 1, 8
+decisions: D-14, D-19, D-26, D-41, D-46
+mode: single
+goal: Hand out pinned page handles from an unbounded in-memory pool that has the same API the Track A pool will have.
+files: internal/storage/pool.go
+interface:
+- internal/storage: type FileID uint32
+- internal/storage: type PageID uint32
+- internal/storage: type Pool struct { /* unexported fields */ }
+- internal/storage: func NewMemPool() *Pool
+- internal/storage: func (p *Pool) CreateFile() FileID
+- internal/storage: func (p *Pool) DropFile(f FileID) error
+- internal/storage: func (p *Pool) NumPages(f FileID) (int, error)
+- internal/storage: func (p *Pool) Allocate(f FileID) (*Handle, error)
+- internal/storage: func (p *Pool) Fetch(f FileID, id PageID) (*Handle, error)
+- internal/storage: func (p *Pool) Pinned() int
+- internal/storage: func (p *Pool) IsDirty(f FileID, id PageID) (bool, error)
+- internal/storage: func (p *Pool) FlushFile(f FileID) error
+- internal/storage: type Handle struct { /* unexported fields */ }
+- internal/storage: func (h *Handle) ID() PageID
+- internal/storage: func (h *Handle) Data() []byte
+- internal/storage: func (h *Handle) Release()
+acceptance:
+- WHEN CreateFile is called repeatedly, it SHALL return distinct ids, and NumPages SHALL be 0 for each new file
+- WHEN Allocate is called on a file, it SHALL return page ids 0, 1, 2… for that file regardless of other files, NumPages SHALL grow by exactly 1 each time, and Data() SHALL be PageSize zero bytes
+- WHEN bytes are written through a handle that is then released, a later Fetch of the same file and page SHALL see them; page 0 of another file SHALL be unaffected
+- WHEN Fetch names id >= NumPages (e.g. id == NumPages), or Fetch, Allocate, NumPages, IsDirty or FlushFile names an unknown or dropped file, it SHALL return a *dberr.ExecError and Pinned SHALL be unchanged
+- WHEN Allocate or Fetch succeeds, Pinned SHALL grow by 1 (two Fetches of one page count 2); WHEN each handle is released, Pinned SHALL fall by 1; WHEN a handle is released a second time, Pinned SHALL NOT change
+- WHEN a page is allocated, IsDirty SHALL be true; WHEN FlushFile has run, IsDirty SHALL be false for every page of that file; WHEN a page is then fetched and released, IsDirty SHALL be true (D-26: Release unpins the page and marks it dirty; there is no separate MarkDirty, decided 2026-12-05)
+- WHEN DropFile names a file with a pinned page, it SHALL return a *dberr.ExecError and the file SHALL stay usable; WHEN no page is pinned, DropFile SHALL succeed and later Fetches SHALL fail; WHEN CreateFile is called after a drop, it SHALL NOT return the dropped id
+- WHEN 8 goroutines each Fetch and Release pages of a shared file 1000 times concurrently, the race detector SHALL report nothing and Pinned SHALL be 0 afterwards (D-41 allows concurrent readers)
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Bounded capacity, LRU eviction and hit/miss counters (Phase 7, D-25)
+- Disk files, writing and fsync in FlushFile (Phase 7, D-23/D-27/D-29); here FlushFile only clears dirty flags
+- Durable vs scratch file kinds (Phase 7, D-23; add a new constructor or method then, rather than changing CreateFile)
+- Reusing freed pages (Step 14)
+fix budget: 3
+models: default
+
+## Step 10: Heap file insert, get and scan, with NULL padding after ALTER
+depends: 6, 7, 8, 9
+decisions: D-15, D-16, D-14, D-18, D-21, D-46
+mode: single
+goal: Store a table's rows in slotted pages through the pool, addressed by stable RIDs.
+files: internal/storage/heap.go
+interface:
+- internal/storage: type RID struct { Page PageID; Slot SlotID }
+- internal/storage: type Heap struct { /* unexported fields */ }
+- internal/storage: func NewHeap(p *Pool) (*Heap, error)
+- internal/storage: func (h *Heap) File() FileID
+- internal/storage: func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error)
+- internal/storage: func (h *Heap) Get(cols []value.Kind, rid RID) ([]value.Value, error)
+- internal/storage: func (h *Heap) Scan(cols []value.Kind) *HeapCursor
+- internal/storage: type HeapCursor struct { /* unexported fields */ }
+- internal/storage: func (c *HeapCursor) Next() (RID, []value.Value, bool, error)
+- internal/storage: func (c *HeapCursor) Close()
+acceptance:
+- WHEN the first row is inserted into a new heap, Insert SHALL return RID{Page: 0, Slot: 0}; WHEN rows are inserted with no deletes, RIDs SHALL increase strictly in (Page, Slot) order
+- WHEN a row is inserted, Get with the same cols SHALL return values equal (==) to it, including NULL, Text("") and the int64 extremes
+- WHEN 1000 rows with 100-byte TEXT values are inserted, every RID SHALL be distinct and Get on each SHALL return its row, NumPages(File()) SHALL be greater than 1, and NumPages SHALL equal the number of distinct Page values among the RIDs (no empty pages)
+- WHEN Scan runs, Next SHALL return each stored row exactly once, with its RID, in ascending (Page, Slot) order, then ok == false; further Next calls SHALL keep returning ok == false with a nil error; WHEN the heap is empty, the first Next SHALL return ok == false with a nil error
+- WHEN Insert gets a non-NULL value of the wrong kind, it SHALL return a *dberr.TypeError; WHEN len(row) != len(cols), a *dberr.ExecError; in both cases Scan SHALL return the same rows as before, NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call (partial mutation on error)
+- WHEN a row of 600 non-NULL INTEGER columns is inserted (too wide for one page even with overflow), Insert SHALL return a *dberr.ExecError, and on a new heap NumPages SHALL stay 0
+- WHEN Get names a page >= NumPages or a slot >= that page's slot count, it SHALL return a *dberr.ExecError
+- WHEN rows are inserted with cols [INTEGER, TEXT], AddColumn("t", {c BOOLEAN}) runs on the catalog, and Get and Scan use the new schema's kinds, the old rows SHALL read [a, b, NULL] at their original RIDs (D-18)
+- WHEN rows are inserted after that ALTER with three values, Get and Scan SHALL return all three values, and a scan over the mixed old and new rows SHALL return old rows padded and new rows complete, in RID order
+- WHEN old rows are read with the pre-ALTER kinds [INTEGER, TEXT] after the ALTER, Get SHALL still return their two values (the row was not rewritten); WHEN a post-ALTER three-column row is read with the two-column kinds, Get and the cursor's Next SHALL return a *dberr.ExecError (no truncation)
+- WHEN FlushFile has run and a row is then inserted, IsDirty(File(), rid.Page) SHALL be true
+- WHEN any heap call returns (success or error), and after every Next and after Close, the pool's Pinned SHALL be 0
+- WHEN two heaps share one pool, inserting into one SHALL NOT change the other's Scan, and both SHALL start at RID{0, 0}
+- WHEN 8 goroutines Get and Scan one heap concurrently with no writer, the race detector SHALL report nothing and every result SHALL equal the stored rows
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Delete and slot reuse (Step 11)
+- Update and forwarding (Step 12)
+- TEXT values larger than a page (Step 13); tests SHALL NOT assert that a large TEXT row fails
+- Changing the heap while a scan is open (Phase 4: D-09 collects RIDs before applying)
+- Wiring heaps to catalog tables, DROP TABLE and the engine lock (Phase 4)
+- Row counts (Phase 5, D-11/D-40)
+fix budget: 3
+models: default
+
+## Step 11: Heap delete with tombstones and slot reuse
+depends: 10
+decisions: D-17, D-16, D-15, D-46
+mode: single
+goal: Delete rows by RID so that every other row keeps its RID and later inserts reuse the freed slot.
+files: internal/storage/heap.go, internal/storage/heap_delete.go
+interface:
+- internal/storage: func (h *Heap) Delete(rid RID) error
+acceptance:
+- WHEN a row is deleted, Get on its RID SHALL return a *dberr.ExecError and Scan SHALL omit it
+- WHEN 300 rows spanning several pages are inserted and every other one is deleted, every surviving row SHALL return its original values from Get at its original RID, and Scan SHALL return exactly the survivors with those RIDs (RID stability under deletes)
+- WHEN Delete names an already-deleted RID, a page >= NumPages or a slot >= the page's slot count, it SHALL return a *dberr.ExecError and Scan SHALL be unchanged
+- WHEN a one-page heap holds A, B, C and B is deleted, the next Insert SHALL return B's old RID, NumPages SHALL be unchanged, and Scan SHALL return A, the new row and C in that RID order
+- WHEN the heap has 3 full pages and one row on page 0 is deleted, an Insert of a same-size row SHALL land on page 0 in the freed slot and NumPages SHALL be unchanged (lowest page with room, decided 2026-12-05)
+- WHEN every row of a full page is deleted, inserting the same number of same-size rows SHALL NOT allocate a page
+- WHEN a freed slot is reused, Get on the old RID SHALL return the new row (removing index entries first is the caller's job, D-17)
+- WHEN FlushFile has run and a row is deleted, IsDirty SHALL be true for its page
+- WHEN a seeded random sequence of at least 2000 inserts and deletes runs against the heap and a map[RID][]value.Value model, Get on every live RID SHALL match the model, Get on every deleted RID that hasn't been reused SHALL return a *dberr.ExecError, and Scan SHALL return exactly the model's entries in ascending RID order
+- WHEN any Delete returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Deleting a forwarded row, and update (Step 12)
+- Freeing overflow pages (Step 14)
+- Removing index entries before slot reuse (Phase 6, applied in Phase 4's D-09 apply loop)
+- Reserving and releasing slots for statement atomicity (Phase 4, D-09)
+fix budget: 3
+models: default
+
+## Step 12: Heap update in place, with a forwarding slot when the row outgrows its page
+depends: 11
+decisions: D-16, D-20, D-17
+notes: when detailing, give each of these its own acceptance line: a scan returns a forwarded row exactly once, at its home RID, never at the target slot; a row forwarded twice still has a forwarding chain of length 1; deleting a forwarded row frees both slots; the home RID keeps working after the row shrinks again. Phase 4 (D-09) will need Insert, Delete and Update split into prepare (reserve slots and pages, write WAL records) and apply; consider a Phase 2 step for slot/page reservation and release before Phase 4 is planned.
+
+## Step 13: Overflow pages for large TEXT values
+depends: 12
+decisions: D-22, D-21, D-19
+notes: decided 2026-12-05: a TEXT value longer than 256 bytes keeps its first 256 bytes inline plus its length and the id of its first overflow page; the tail goes into chained overflow pages. Test the 255/256/257 boundary.
+
+## Step 14: Reusing pages freed from overflow chains
+depends: 13
+decisions: D-22, D-17, D-40
+notes: decided 2026-12-05: overflow pages freed by DELETE/UPDATE go on an in-memory free-page list that is derived state, rebuilt at startup (D-40), rather than leaking until Phase 8.
