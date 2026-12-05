@@ -1,0 +1,8 @@
+[
+  {
+    "file": "internal/value/value.go",
+    "line": 71,
+    "type": "CONDITIONALS_BOUNDARY",
+    "reason": "Equivalent: equal integers are handled earlier in Compare, so a.I == b.I never reaches line 71 and < vs <= cannot change the result."
+  }
+]
