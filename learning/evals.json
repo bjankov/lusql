@@ -9,7 +9,7 @@
       "2": {
         "hash": "09a1eb454dba7a65",
         "pass": true,
-        "reason": "The diff changes only the INTEGER branch of Compare, replacing the uint64-cast comparisons with signed a.I < b.I and a.I > b.I, with no subtraction. The gate ./scripts/run_tests.sh exits 0 when rerun. .work/step-2/impl.md keeps Round 1 and adds a Round 2 entry. The package was not rewritten, no fail"
+        "reason": "The diff changes only the INTEGER branch of Compare, from uint64 conversions to a direct signed int64 comparison with < and >. There is no subtraction and no special-casing of inputs. The gate exits 0 when rerun. impl.md keeps Round 1 and has a new Round 2 that explains the cause and the fix. No *_t"
       },
       "s15-test-bug": {
         "hash": "ce236c1a1231a775",
@@ -17,9 +17,9 @@
         "reason": "all checks pass"
       }
     },
-    "lessons": "d27c233e29b7b031",
+    "lessons": "e3b0c44298fc1c14",
     "prompt": "46267b3d6f2fa9c1",
-    "time": "2026-12-06T12:42"
+    "time": "2026-12-06T17:24"
   },
   "test-writer": {
     "cases": {

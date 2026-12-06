@@ -55,3 +55,6 @@ Retrospective after step 15: lessons updated to e6aa4ab5: added ['L6', 'L7'], re
 
 ## 2026-12-06 17:10
 Lessons update e6aa4ab5 was REVERTED: penalty 3.20 per step over steps 16–18 with it, vs 2.20 over steps 13–15 before (lower is better).
+
+## 2026-12-06 17:24
+Evals: test-writer: 5/6 pass (prompt or lessons changed); REGRESSED: s15-fix; implementer: 3/3 pass (prompt or lessons changed).
