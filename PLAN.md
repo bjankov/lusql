@@ -773,6 +773,7 @@ fix budget: 3
 models: default
 
 ## Step 22: Expressions by Pratt parsing
+status: blocked
 depends: 21
 decisions: D-06, D-07, D-03, D-05, D-46
 mode: single
