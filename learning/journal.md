@@ -71,3 +71,7 @@ Evals: test-writer: 2/2 pass (new or edited cases).
 
 ## 2026-12-06 18:32
 Evals: test-writer: 6/6 pass (requested).
+
+## 2026-12-06 22:13
+Retrospective after step 21: lessons unchanged.
+- **For you:** Step 21 blocked once because its notes said illegal characters appear in ParseError messages 'as written', without saying how non-printable bytes (NUL, \xff) are shown. The test-writer skipped them (random_test.go:120) and the verifier caught the gap. You resolved it in 72a73d9. It's a one-off so it got no lesson, but any later step that copies user input into a message (BindError and similar) could hit the same gap. Consider checking that those steps say how non-printable bytes are shown.
