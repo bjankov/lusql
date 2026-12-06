@@ -312,3 +312,62 @@ models: default
 
 Write failing black-box tests for it: *_test.go files next to the package they test, declaring `package <name>_test` (white-box tests are rejected). In .work/step-13/tests.md, start with a `## Interface` section listing each package path and the exact exported signatures your tests use, e.g. `internal/sql: func Execute(db *DB, query string) (*Result, error)`. Copy the step's `interface:` field verbatim if it has one, otherwise choose them yourself; write 'none new' if the step adds none. The implementer must match it. Then map each test to its acceptance line. If blocked, write .work/step-13/questions.md and stop.
 ````
+
+## Case auto-s18-test-writer-mutants-r1: step 18, agent asked for help in questions.md: # Step 18, mutation round: a surviving mut
+**Source:** step 18, test-writer-mutants-r1, blocked: agent asked for help in questions.md: # Step 18, mutation round: a surviving mutant needs behaviour the spec leaves undefined Surviving mutant: `internal/storage/apply.go:173:9 ARITHMETIC_BASE` `if grow+len(cell) > p.freeBytes() {` mutated to `if grow-len(cell) > p.freeBytes() {` This is SlottedPage
+**Base:** 6b4fd8c177ba595b4df0f8e327cd721987117966
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** agent asked for help in questions.md: # Step 18, mutation round: a surviving mutant needs behaviour the spec leaves undefined Surviving mutant: `internal/storage/apply.go:173:9 ARITHMETIC_BASE` `if grow+len(cell) > p.freeBytes() {` mutated to `if grow-len(cell) > p.freeBytes() {` This is SlottedPage
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 18: Applying a planned change at its reserved slots and pages, so the WAL can replay it
+depends: 17
+decisions: D-09, D-28, D-16, D-17, D-22, D-40, D-46
+mode: single
+goal: Make each committed Change at exactly its planned slots and pages, using only what the Change carries, so that a heap which never planned it can replay it.
+notes: decided 2026-12-06 (lifecycle): Commit ends planning. It drops the batch's reservations, and the heap then expects n Applies, where n is the number of successful plans. A heap "has a batch" while a batch is open (begun, not committed, not aborted) or committed with Applies still pending (fewer than n have succeeded). While it has a batch, Begin, Insert, Update and Delete return a *dberr.ExecError. An Apply while a batch is open returns a *dberr.ExecError. An Apply while a committed batch has Applies pending counts toward n. **Replay mode** is an Apply call when the heap has no batch: none open, and none committed with Applies still pending. Get, Locate and Scan see each change as soon as it is applied. Decided 2026-12-06: Apply is a Heap method that uses only the Change and the pages. Each page it writes gets content computed from the Change alone, never from reservations and never by reading another page to decide what to write. So Apply is one code path for statements and for replay (D-09), and Phase 7 can gate each page by its pageLSN (D-28). Decided 2026-12-06 (idempotence before pageLSN): in replay mode, applying the Change that was just applied again leaves the heap unchanged ("set" semantics). Decided 2026-12-06: Apply checks every page it needs before writing any, and on error nothing changes. An out-of-order Apply that can be detected (it needs a page id > NumPages, or inserts at a slot > the page's slot count) returns a *dberr.ExecError; other orders are undefined until Phase 7. Apply keeps the in-memory free-page list in step: pages it takes leave the list, and pages it frees join it (D-40), so later allocations match a heap that made the calls directly. A Change carries what a D-28 record needs: the kind, the home RID, the inline cell, the data slot when the row is forwarded, the slot to clear when its data moves or returns home, each new chain's page ids and tail bytes, the ids of the pages it frees, and the pages it allocates. Decided 2026-12-06 (direct calls stay): Insert, Update and Delete keep their behaviour exactly, and no existing test changes. Implementing each as a one-change batch (Begin, plan, Commit, Apply) is recommended but is the implementer's choice. Abort after Commit does nothing (Step 16: Abort is idempotent).
+files: internal/storage/apply.go, internal/storage/batch.go, internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/heap_delete.go, internal/storage/overflow.go
+interface:
+- internal/storage: func (b *Batch) Commit() error
+- internal/storage: func (h *Heap) Apply(c Change) error
+acceptance:
+- WHEN a batch has been planned and committed, the bytes of every page, NumPages, and every Get, Locate and Scan result SHALL be unchanged until the first Apply
+- WHEN heap A applies its committed Changes in plan order while twin B makes the same calls directly, then after A's i-th Apply every Get, Locate and Scan result and NumPages SHALL equal B's after its i-th call, for i from 1 to the last. For each insert or update, Get(c.RID()) SHALL return the planned row and Locate(c.RID()) SHALL equal c.Data(); after a delete, Get(c.RID()) SHALL return a *dberr.ExecError
+- WHEN a batch has been fully applied, NumPages SHALL equal its value before Begin plus the number of ids >= that value across all the batch's Changes' Pages()
+- WHEN heap C was built by the same calls as A before the batch, never began a batch, and is given A's Change values through Apply alone, in plan order (replay mode), then after each Apply C SHALL agree with A on every Get, Locate, Scan and NumPages. The same SHALL hold when C was reopened with OpenHeap before the first Apply
+- WHEN A and C have applied the same batch, the same further direct Inserts, Updates and Deletes on A and C, including inserts that need free pages and new slotted pages, SHALL return the same RIDs and errors, and NumPages SHALL stay equal (the free-page list is kept in step)
+- WHEN, in replay mode, the Change that was just applied is applied again, Apply SHALL return nil, every Get, Locate, Scan and NumPages result SHALL be unchanged, and later direct calls SHALL return the same RIDs and NumPages as on a twin that applied it once. This holds for an insert, an in-place update, a forwarding update with a new chain, an update returning home, and a delete of a forwarded spilled row
+- WHEN a Change needs a new page whose id is > NumPages (because the earlier Change that allocates page NumPages hasn't been applied), or inserts at a slot > its page's slot count, Apply SHALL return a *dberr.ExecError, every page's bytes and NumPages SHALL be unchanged, and applying the missing Change first and then this one SHALL succeed
+- WHEN Apply is called while a batch is open (begun, not committed or aborted), it SHALL return a *dberr.ExecError, nothing SHALL change, and the batch SHALL stay usable
+- WHEN Commit is called on a batch that is already committed or aborted, it SHALL return a *dberr.ExecError; WHEN Abort is called after Commit, nothing SHALL change and the batch's Changes SHALL still apply
+- WHEN a batch with n successful plans is committed, Begin, Insert, Update and Delete SHALL return a *dberr.ExecError and change nothing until the n-th Apply has succeeded, and SHALL work after it. WHEN n is 0 (nothing planned, or only failed plans), they SHALL work immediately after Commit
+- WHEN an Apply fails while a committed batch has Applies pending, it SHALL NOT count toward n
+- WHEN FlushFile runs after Commit and a Change is then applied, IsDirty SHALL be true for RID().Page, for Data().Page, for the page of any slot the change clears, for every page in Pages(), and for every page it frees
+- WHEN any Insert, Update or Delete runs, success or error, its result and the heap afterwards (Get, Locate, Scan, NumPages, and the RIDs of later Inserts) SHALL equal those of a twin that does Begin, the matching plan, Commit and Apply. Every earlier storage test SHALL pass unchanged
+- WHEN any Commit or Apply returns, success or error, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 3000 inserts, updates and deletes runs in batches of 1–50 calls (TEXT lengths 0 to 256+3*OverflowDataSize, with failing plans, and about one batch in ten aborted instead of committed), and the committed batches are applied on A, made directly on B, and replayed on C from A's Change values in replay mode (with C reopened with OpenHeap every few batches), then after every batch A, B and C SHALL agree on every Get, Locate, Scan and NumPages
+- WHEN, after that random sequence, every row of A is deleted through a batch, and S is the number of pages that load as slotted pages and F = NumPages - S, inserting spilled rows needing exactly F overflow pages in total SHALL leave NumPages unchanged, and one more overflow page SHALL grow it by exactly 1 (no page is leaked or shared)
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Encoding a Change as bytes (Step 19)
+- The WAL itself: record framing, LSN, CRC, COMMIT records, fsync and truncation (Phase 7, D-28/D-29); the in-memory log (Phase 4)
+- pageLSN gating, and replay onto pages that hold a later state than the Change expects (Phase 7). Tests SHALL NOT apply a Change after a later one, except the missing-predecessor line above
+- Applying Changes from an aborted batch, another batch's Changes interleaved, or a Change on a heap other than its own or an identically built twin (undefined)
+- Updating indexes as each change is applied (Phase 4/6, D-09 step 4)
+- Recovery after an Apply fails mid-batch: the heap stays waiting for Applies (Phase 7 restarts and replays)
+fix budget: 4
+models: default
+
+The code for this step now exists and passes your tests. Mutation testing changed it in small ways, and your tests did not notice these changes:
+
+- internal/storage/apply.go:49:15  CONDITIONALS_BOUNDARY  [LIVED]  `if h.pending > 0 {`
+- internal/storage/apply.go:173:9  ARITHMETIC_BASE  [LIVED]  `if grow+len(cell) > p.freeBytes() {`
+
+LIVED means a test ran that line but no assertion caught the change. NOT COVERED means no test runs that line at all. For each one:
+- Add or strengthen a black-box test that fails with the mutation and passes now. Base it on the step's spec and SQL semantics, not on quirks of this implementation. New tests must pass against the current code.
+- Only if the mutation cannot change any observable behaviour, add it to .work/step-18/equivalent.json, a JSON list of {"file": ..., "line": ..., "type": ..., "reason": ...} using the exact file, line and type above. Every claim is checked by the verifier, and more than 3 blocks the step.
+- If catching it needs behaviour the spec doesn't define, write .work/step-18/questions.md and stop.
+Update .work/step-18/tests.md with the new tests.
+````
