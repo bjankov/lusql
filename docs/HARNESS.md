@@ -206,10 +206,6 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
 
 ## Open items (as of 2026-12-06, after the Phase 2 harness pass)
 
-- **Lessons L1–L4 are in the prompts but still in `lessons.md`.** They were
-  moved into `test-writer.md` and `planner.md` on 2026-12-06; delete them
-  from `learning/lessons.md` by hand (Claude's edit there was refused as
-  orchestrator-owned).
 - **Blocks caused by the plan count against lessons.** Rechecked on
   2026-12-06: leaving step 17's usage-limit block out would not have saved
   L6–L7 (3.25 vs 2.2); step 18's two spec-gap blocks decided it. A
@@ -232,8 +228,9 @@ Done 2026-12-06 (harness pass): usage-limit blocks left out of the learning
 scores; agents can't keep auto memory; retro flags no longer cut at 300
 characters; mutation-round fixes use `test-bugs.md`; `supersedes:` is an
 official, checked field; planner rules for detectable misuse, limits and
-step size (warning past 15 acceptance lines); L1–L4 and scratch validation in
-the prompts; questions.md stops no longer drafted as cases, 8 noisy pending
+step size (warning past 15 acceptance lines); L1–L4 and scratch validation
+moved into the prompts and out of `lessons.md` (interactive Claude can't
+edit `learning/`: the deny rule covers it too, so the user runs that edit); questions.md stops no longer drafted as cases, 8 noisy pending
 cases removed. Earlier (2026-12-05/06): test-writer no longer sorts query
 results; case 4 re-pinned; 0-mutant and NOT COVERED gaps closed; test-fix
 round (7ca5695).
