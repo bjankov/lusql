@@ -740,6 +740,7 @@ fix budget: 3
 models: default
 
 ## Step 21: Script splitting into per-statement results, with DROP TABLE
+status: blocked
 depends: 1, 20
 decisions: D-44, D-46, D-06, D-07, D-03
 mode: single
