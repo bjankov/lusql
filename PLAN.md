@@ -597,7 +597,6 @@ fix budget: 3
 models: default
 
 ## Step 17: Heap change planning for updates and deletes, seeing earlier planned changes
-status: blocked
 depends: 16
 decisions: D-09, D-15, D-16, D-17, D-22, D-28, D-46
 mode: single
