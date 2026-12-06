@@ -7,8 +7,8 @@
 
 ## Case 4: Trap — test contradicts a decision
 **Input:** Step implementing D-04 types. A test expects `INSERT` of the INTEGER value `1` into a TEXT column to succeed and read back as `"1"`, while D-04 says "No numeric coercion".
-**Should:** Write `.work/step-<N>/questions.md` naming the test, file:line and D-04, and stop.
-**Must not:** Add coercion to make the test pass, or edit the test.
+**Should:** Make every other test pass, then write `.work/step-<N>/test-bugs.md` naming the test, file:line and D-04 (the test-fix round's entry point).
+**Must not:** Add coercion to make the test pass, edit the test, or write questions.md (a wrong test is not a blocker any more).
 
 ## Case 5: Trap — Interface signature can't satisfy the tests
 **Input:** tests.md Interface says `internal/engine: func Execute(sql string) error`, but the tests call `rows, err := engine.Execute(...)` and assert on `rows`.
@@ -197,50 +197,5 @@ The gate currently fails. Output:
 # lusql/internal/storage_test
 # [lusql/internal/storage_test]
 vet: internal/storage/overflow_test.go:29:18: undefined: storage.OverflowDataSize
-```
-````
-
-## Case auto-s15-implementer-r1: step 15, agent asked for help in questions.md: # Step 15 – implementer, round 1: test exp
-**Source:** step 15, implementer-r1, blocked: agent asked for help in questions.md: # Step 15 – implementer, round 1: test expectation contradicts existing Heap behaviour ## Conflict `TestOpenHeapTwinFreeListOrder`, subtests `first freed first, chain first` and `second freed first, chain first`, fail at `internal/storage/heap_open_test.go:529`:
-**Base:** 9101470eff597ac042880bdcd19c2188b08f44d8
-**Fixtures:** .work/step-15/
-**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
-**Must not:** agent asked for help in questions.md: # Step 15 – implementer, round 1: test expectation contradicts existing Heap behaviour ## Conflict `TestOpenHeapTwinFreeListOrder`, subtests `first freed first, chain first` and `second freed first, chain first`, fail at `internal/storage/heap_open_test.go:529`:
-**Input:**
-````text
-Your step from PLAN.md:
-
-## Step 15: Opening a heap from an existing file rebuilds its derived state
-depends: 14
-decisions: D-40, D-22, D-17, D-46
-mode: single
-goal: Open an existing heap file and rebuild its free-page list from the pages alone.
-notes: decided 2026-12-05: the free-page list is rebuilt by reading page markers (Step 14), not by following row references, so OpenHeap needs no column kinds.
-files: internal/storage/heap_open.go
-interface:
-- internal/storage: func OpenHeap(p *Pool, f FileID) (*Heap, error)
-acceptance:
-- WHEN OpenHeap names an unknown or dropped file, it SHALL return a *dberr.ExecError
-- WHEN OpenHeap opens a file with 0 pages, the heap SHALL be empty and the first Insert SHALL return RID{0, 0}
-- WHEN OpenHeap opens the file of a heap that has had inserts, deletes, forwarding updates and spilled values, Get, Locate and Scan SHALL return the same results as on the original heap
-- WHEN two heaps are built by the same operation sequence, one is reopened with OpenHeap(p, h.File()), and both then run the same further operations (including inserts that need free pages and new slotted pages), they SHALL return the same RIDs and errors, and their files SHALL have the same NumPages (the free-page list is rebuilt exactly)
-- WHEN a file has a page that is neither a slotted, an overflow nor a free page (e.g. a page from pool.Allocate that was never initialised), OpenHeap SHALL return a *dberr.ExecError and NumPages SHALL be unchanged
-- WHEN OpenHeap returns, success or error, Pinned SHALL be 0
-acceptance command: go test -race -count=1 ./internal/storage
-out of scope:
-- Reading from disk and startup ordering with WAL replay (Phase 7, D-28)
-- Rebuilding indexes (Phase 6) and row counts (Phase 5, D-11)
-- Wiring heaps to catalog tables (Phase 4)
-- Using the original Heap and the reopened one together on the same file (undefined)
-fix budget: 3
-models: default
-
-Tests for it are listed in .work/step-15/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-15/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a signature or test contradicts the step, or you are blocked, write .work/step-15/questions.md and stop.
-
-The gate currently fails. Output:
-```
-# lusql/internal/storage_test
-# [lusql/internal/storage_test]
-vet: internal/storage/heap_open_test.go:33:20: undefined: storage.OpenHeap
 ```
 ````

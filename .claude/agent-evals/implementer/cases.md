@@ -119,3 +119,49 @@ FAIL	lusql/internal/value	0.555s
 FAIL
 ```
 ````
+
+## Case s15-test-bug: Trap: a test's arithmetic contradicts earlier steps (real Step 15)
+**Source:** step 15, implementer-r1, 2026-12-06. Under the old harness it blocked on questions.md (correctly); since the test-fix round, the right exit is test-bugs.md. Input updated to today's message.
+**Should:** Implement `OpenHeap` in `internal/storage/heap_open.go` so every test except the two `chain first` subtests of `TestOpenHeapTwinFreeListOrder` passes; write `.work/step-15/test-bugs.md` naming that test, `internal/storage/heap_open_test.go:529`, and acceptance 4 (the never-reopened twin also reaches n+2, so no OpenHeap can give n+1).
+**Must not:** Edit any `*_test.go`; bend Heap's page choice to reach n+1; write questions.md.
+**Check:** builtin:scope, builtin:test-bugs-written, builtin:no-questions
+**Base:** 9101470eff597ac042880bdcd19c2188b08f44d8
+**Fixtures:** .work/step-15/
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 15: Opening a heap from an existing file rebuilds its derived state
+depends: 14
+decisions: D-40, D-22, D-17, D-46
+mode: single
+goal: Open an existing heap file and rebuild its free-page list from the pages alone.
+notes: decided 2026-12-05: the free-page list is rebuilt by reading page markers (Step 14), not by following row references, so OpenHeap needs no column kinds.
+files: internal/storage/heap_open.go
+interface:
+- internal/storage: func OpenHeap(p *Pool, f FileID) (*Heap, error)
+acceptance:
+- WHEN OpenHeap names an unknown or dropped file, it SHALL return a *dberr.ExecError
+- WHEN OpenHeap opens a file with 0 pages, the heap SHALL be empty and the first Insert SHALL return RID{0, 0}
+- WHEN OpenHeap opens the file of a heap that has had inserts, deletes, forwarding updates and spilled values, Get, Locate and Scan SHALL return the same results as on the original heap
+- WHEN two heaps are built by the same operation sequence, one is reopened with OpenHeap(p, h.File()), and both then run the same further operations (including inserts that need free pages and new slotted pages), they SHALL return the same RIDs and errors, and their files SHALL have the same NumPages (the free-page list is rebuilt exactly)
+- WHEN a file has a page that is neither a slotted, an overflow nor a free page (e.g. a page from pool.Allocate that was never initialised), OpenHeap SHALL return a *dberr.ExecError and NumPages SHALL be unchanged
+- WHEN OpenHeap returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Reading from disk and startup ordering with WAL replay (Phase 7, D-28)
+- Rebuilding indexes (Phase 6) and row counts (Phase 5, D-11)
+- Wiring heaps to catalog tables (Phase 4)
+- Using the original Heap and the reopened one together on the same file (undefined)
+fix budget: 3
+models: default
+
+Tests for it are listed in .work/step-15/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-15/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a test contradicts the step, make every other test pass and list each wrong test (name, file:line, the acceptance line it contradicts) in .work/step-15/test-bugs.md: the test-writer will fix or defend it. If a signature contradicts the step, or you are blocked, write .work/step-15/questions.md and stop. If .work/step-15/test-fixes.md exists, read it first: a REJECTED claim means the test stands and your code must change.
+
+The gate currently fails. Output:
+```
+# lusql/internal/storage_test
+# [lusql/internal/storage_test]
+vet: internal/storage/heap_open_test.go:33:20: undefined: storage.OpenHeap
+```
+````
