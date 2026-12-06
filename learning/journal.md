@@ -52,3 +52,6 @@ Lessons update d42d4260 was kept: penalty 2.20 per step over steps 13–15 with 
 Retrospective after step 15: lessons updated to e6aa4ab5: added ['L6', 'L7'], removed none, revised none.
 - **For you:** The auto-drafted eval cases auto-s13-implementer-r1 (.claude/agent-evals/implementer/pending.md) and auto-s13-test-writer still have placeholder Should lines. The implementer case is the same situation as the s15-test-bug case (the right exit is test-bugs.md, not questions.md), so it could be filled
 - **For you:** Steps 13 and 15 each spent a whole blocked attempt because a test's expected value was wrong, not the spec. Consider having the test-writer's instructions require checking expected values against the scratch reference implementation, or the existing code, before handing off, rather than relying on a
+
+## 2026-12-06 17:10
+Lessons update e6aa4ab5 was REVERTED: penalty 3.20 per step over steps 16–18 with it, vs 2.20 over steps 13–15 before (lower is better).
