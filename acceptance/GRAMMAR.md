@@ -40,9 +40,10 @@ statement     = create_table | drop_table | alter_table | create_index
 
 create_table  = CREATE TABLE ident "(" column_def { "," column_def } ")" ;
 column_def    = ident type ;
-type          = INTEGER | BIGINT | TEXT | VARCHAR [ "(" digits ")" ] | BOOLEAN ;
+type          = INTEGER | BIGINT | TEXT | VARCHAR [ "(" digits ")" ] | BOOLEAN | ident ;
                 -- BIGINT = INTEGER and VARCHAR = TEXT (D-04)
                 -- the VARCHAR length is accepted and ignored: no limit is enforced
+                -- any other name parses; the binder rejects it with a TypeError (§4)
 
 drop_table    = DROP TABLE [ IF EXISTS ] ident ;
 alter_table   = ALTER TABLE ident ADD COLUMN column_def ;

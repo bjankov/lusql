@@ -24,7 +24,7 @@
 -- How to run
 --   Script mode, top to bottom. Sections 1–7 must all SUCCEED.
 --   Section 8 must each produce a clear error and the script continues.
---   Section 9 (Track A) needs separate processes: see the comments.
+--   Section 10 (Track A) needs separate processes: see the comments.
 --   Expected results for these statements are in lusql-test-battery.sql.
 --   The guide's own scripts carry trailing "--" comments, so script mode
 --   must ignore "--" comments, as this file assumes.
