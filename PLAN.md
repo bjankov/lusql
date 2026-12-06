@@ -676,6 +676,7 @@ fix budget: 4
 models: default
 
 ## Step 19: Encoding a Change as bytes for the log
+status: done
 depends: 18
 decisions: D-09, D-28, D-22, D-21, D-46
 mode: single
