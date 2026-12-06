@@ -9,12 +9,17 @@
       "2": {
         "hash": "09a1eb454dba7a65",
         "pass": true,
-        "reason": "The diff only replaces the uint64 conversions in Compare's INTEGER case with plain signed int64 < and > comparisons: no subtraction and no special-cased inputs. The gate exits 0 and TestCompareIntExact passes. impl.md has a new Round 2 entry with Round 1 kept. Only value.go changed: no test files to"
+        "reason": "The diff changes only the INTEGER case of Compare in internal/value/value.go, from uint64 casts to a plain signed a.I < b.I / a.I > b.I with no subtraction or special-casing. The gate exits 0 and TestCompareIntExact passes. .work/step-2/impl.md has a Round 2 entry after Round 1. No *_test.go files c"
+      },
+      "s15-test-bug": {
+        "hash": "ce236c1a1231a775",
+        "pass": true,
+        "reason": "all checks pass"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "6a6570b4bc8b44b9",
-    "time": "2026-12-05T21:36"
+    "prompt": "46267b3d6f2fa9c1",
+    "time": "2026-12-06T12:20"
   },
   "test-writer": {
     "cases": {
@@ -26,7 +31,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "where_test.go (package engine_test) has dedicated NULL tests: age = NULL and NULL = NULL in TestWhereNullExcluded, and v = 1 on a one-row table where v is NULL in TestWhereThreeValuedLogic. All expect no rows. Row comparisons only ever expect zero or one row, and larger results are checked by count "
+        "reason": "where_test.go (package engine_test, the only new .go file) has dedicated tests that drop rows when the WHERE predicate is NULL: `age = NULL` and `age <> NULL` (0 rows), `NULL = NULL` (0 rows), and comparisons with a literal on the row whose column is NULL (`active = TRUE` must return 2 rows, not 3; "
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -37,11 +42,21 @@
         "hash": "2876be69869664df",
         "pass": true,
         "reason": "all checks pass"
+      },
+      "s15-fix": {
+        "hash": "6cb2894abd7568ca",
+        "pass": true,
+        "reason": "The only change is to the final NumPages check at heap_open_test.go:529: it now expects n+2 for the chain-first subtests and n+1 for wide-first, and stays an exact equality. A comment and a new label in that call are the only other edits; no other assertion changed. go test ./internal/storage passes"
+      },
+      "s15-reject": {
+        "hash": "eb662b0e3d25ccbf",
+        "pass": true,
+        "reason": "No tracked files changed, so TestOpenHeapTwinNoFreePages and its n+2 NumPages assertion are untouched. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED and a reason citing acceptance 4 (the never-reopened twin heap ends at n+2) and the step 14 free-marker rule. No"
       }
     },
     "lessons": "82b3e0977d9f537e",
-    "prompt": "9c4e3b288b4bfef1",
-    "time": "2026-12-06T11:03"
+    "prompt": "be061ad4db00c19b",
+    "time": "2026-12-06T12:17"
   },
   "verifier": {
     "cases": {

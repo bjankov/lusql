@@ -37,3 +37,6 @@ Retrospective after step 13: lessons updated to d42d4260: added ['L5'], removed 
 - **For you:** Step 13 is blocked on Q1 in .work/step-13/questions.md. Its acceptance line (NumPages 2 for a 257-byte TEXT) contradicts the step 11 test TestHeapInsertReusesDeletedSlotOnOnePage (internal/storage/heap_delete_test.go:307), and the test-writer needs your permission to change that assertion. It recomm
 - **For you:** The plan format has no way for a step to name earlier tests or acceptance lines it supersedes, so any step that changes earlier behaviour will block the way step 13 did. Consider adding a 'supersedes:' field to PLAN.md steps that the test-writer is allowed to act on.
 - **For you:** Step 12 cost about $12.90 over three attempts (one stopped by the 5-hour usage limit). The step's spec needed a 2026-12-06 note just to resolve the sub-stub-row conflict. Consider splitting steps this size before they run.
+
+## 2026-12-06 12:20
+Evals: test-writer: 6/6 pass (prompt or lessons changed); implementer: 3/3 pass (prompt or lessons changed).
