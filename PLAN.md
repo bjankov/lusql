@@ -403,6 +403,7 @@ fix budget: 3
 models: default
 
 ## Step 12: Heap update in place, with a forwarding slot when the row outgrows its page
+status: done
 depends: 11
 decisions: D-16, D-20, D-17, D-21, D-46
 mode: single

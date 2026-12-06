@@ -36,8 +36,8 @@ func (h *Heap) File() FileID {
 }
 
 // Insert encodes row and stores it on the lowest page that has a deleted slot
-// (D-17) and room for it; failing that on the last page, so rows otherwise go
-// in write order (D-15); failing that on a new page. Nothing changes if the
+// (D-17) and room for it (see insertCell); failing that on the last page, so
+// rows otherwise go in write order (D-15); failing that on a new page. Nothing changes if the
 // row is invalid or too large.
 func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	cell, err := EncodeRow(cols, row)
@@ -47,6 +47,13 @@ func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	if len(cell) > MaxRowSize {
 		return RID{}, &dberr.ExecError{Msg: fmt.Sprintf("heap insert: row is %d bytes, max %d", len(cell), MaxRowSize)}
 	}
+	return h.insertCell(cell)
+}
+
+// insertCell stores cell on the lowest page that has a deleted slot and room
+// for it, else on the last page, else on a new page. A page has room if the
+// cell fits while keeping the page's stub reserve.
+func (h *Heap) insertCell(cell []byte) (RID, error) {
 	n, err := h.pool.NumPages(h.file)
 	if err != nil {
 		return RID{}, err
@@ -57,7 +64,7 @@ func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 		ok := false
 		err := h.withPage(id, func(pg SlottedPage) error {
 			_, freed := pg.freeSlot()
-			if !(freed || i == n-1) || !pg.CanInsert(len(cell)) {
+			if !(freed || i == n-1) || !pg.fits(len(cell)) {
 				return nil
 			}
 			s, err := pg.Insert(cell)
@@ -95,23 +102,19 @@ func (h *Heap) withPage(id PageID, fn func(SlottedPage) error) error {
 	return fn(pg)
 }
 
-// Get decodes the row at rid with cols, padding missing trailing columns with
-// NULL (D-18). A page or slot that doesn't exist yields a *dberr.ExecError.
+// Get decodes the row at rid with cols, following a forwarding stub, and pads
+// missing trailing columns with NULL (D-18). A page or slot that doesn't
+// exist, or a slot holding a forwarded row's data, yields a *dberr.ExecError.
 func (h *Heap) Get(cols []value.Kind, rid RID) ([]value.Value, error) {
-	var cell []byte
-	err := h.withPage(rid.Page, func(pg SlottedPage) error {
-		var err error
-		cell, err = pg.Get(rid.Slot)
-		return err
-	})
+	_, cell, err := h.resolve(rid)
 	if err != nil {
 		return nil, fmt.Errorf("heap get: %w", err)
 	}
 	return DecodeRow(cols, cell)
 }
 
-// Scan returns a cursor over every row in ascending RID order. The cursor
-// holds no pins between calls.
+// Scan returns a cursor over every row in ascending RID order; a forwarded
+// row comes once, at its home RID. The cursor holds no pins between calls.
 func (h *Heap) Scan(cols []value.Kind) *HeapCursor {
 	return &HeapCursor{heap: h, cols: cols}
 }
@@ -144,7 +147,9 @@ func (c *HeapCursor) Next() (RID, []value.Value, bool, error) {
 				if off, _ := pg.entry(rid.Slot); off != 0 {
 					var err error
 					cell, err = pg.Get(rid.Slot)
-					return err
+					if err != nil || !isMoved(cell) {
+						return err
+					}
 				}
 			}
 			end = true
@@ -158,7 +163,11 @@ func (c *HeapCursor) Next() (RID, []value.Value, bool, error) {
 			continue
 		}
 		c.next = RID{Page: rid.Page, Slot: rid.Slot + 1}
-		row, err := DecodeRow(c.cols, cell)
+		_, data, err := c.heap.follow(rid, cell)
+		if err != nil {
+			return RID{}, nil, false, err
+		}
+		row, err := DecodeRow(c.cols, data)
 		if err != nil {
 			return RID{}, nil, false, err
 		}
