@@ -704,3 +704,183 @@ out of scope:
 - Compatibility between encoding versions (none planned before Phase 7)
 fix budget: 3
 models: default
+
+## Step 20: Tokenizer with positions
+depends: none
+decisions: D-44, D-46, D-03, D-06
+mode: single
+goal: Split SQL text into tokens that each carry their kind, their exact source text and their 1-based line:column.
+notes: decided 2026-12-06: positions are 1-based code points with `\n`-only line breaks and EOF just past the end; reserved words are the GRAMMAR §2 keywords plus 23 §5 words. (Positions) Line and Col are 1-based and point at a token's first character. A line ends at each `\n` only. Col counts characters (Unicode code points), and a tab, a `\r` and each invalid UTF-8 byte count as one. So `\r\n` is one line break, and a lone `\r` is a one-column space. Positions are relative to the text passed in. The EOF token sits just past the last character. (Text) Every token's Text is its exact source text. The tokenizer doesn't fold case, decode strings or check integer range; the parser does (Steps 21–22). For an unterminated string, Text runs from the quote to the end of input. (Illegal input) Bad input becomes KindIllegal tokens instead of an error, so that the parser can report it and carry on at the next `;` (GRAMMAR §4: the script continues). A `-` not followed by a digit or another `-` is illegal. A digit run followed by a letter (`5abc`) lexes as Int then Ident, and the parser rejects it. (Reserved words, GRAMMAR §1, case-insensitive) Every keyword in GRAMMAR §2: ADD ALTER AND ASC BETWEEN BIGINT BOOLEAN BTREE BY COLUMN CREATE DELETE DESC DROP EXISTS FALSE FROM HASH IF INDEX INSERT INTEGER INTO IS JOIN NOT NULL ON OR ORDER SELECT SET TABLE TEXT TRUE UPDATE USING VALUES VARCHAR WHERE. Also these GRAMMAR §5 words, so that none of them can be taken for an alias or a name: AS BEGIN CHECK COMMIT CROSS DEFAULT DISTINCT FULL GROUP HAVING IN INNER KEY LEFT LIKE LIMIT NATURAL OFFSET OUTER PRIMARY RIGHT ROLLBACK UNIQUE. `plan` and `exit` are not reserved.
+files: internal/tokenizer/tokenizer.go
+interface:
+- internal/tokenizer: type Kind int
+- internal/tokenizer: const ( KindEOF Kind = iota; KindIllegal; KindKeyword; KindIdent; KindInt; KindString; KindSymbol )
+- internal/tokenizer: type Token struct { Kind Kind; Text string; Line int; Col int }
+- internal/tokenizer: func Tokenize(input string) []Token
+acceptance:
+- WHEN `SELECT name FROM users WHERE age>=30;` is tokenized, Tokenize SHALL return (Kind, Text, Line:Col) Keyword "SELECT" 1:1, Ident "name" 1:8, Keyword "FROM" 1:13, Ident "users" 1:18, Keyword "WHERE" 1:24, Ident "age" 1:30, Symbol ">=" 1:33, Int "30" 1:35, Symbol ";" 1:37, EOF "" 1:38
+- WHEN a word is one of the reserved words in the notes, in any letter case (`select`, `Select`, `nUlL`), it SHALL be one KindKeyword token with Text as written; WHEN a word matches [A-Za-z_][A-Za-z0-9_]* and isn't reserved (`users`, `City_ID`, `_x`, `x1`, `plan`, `exit`, `int`, `bool`), it SHALL be one KindIdent token with Text as written (no folding at this layer)
+- WHEN the input holds `=`, `<>`, `<`, `<=`, `>`, `>=`, `(`, `)`, `,`, `.`, `*` or `;`, each SHALL be one KindSymbol token. `<>`, `<=` and `>=` SHALL be one token only when their two characters are adjacent: `< >` and `< =` give two tokens. Adjacent symbols SHALL split by longest match from the left: `=<` → `=` `<`; `<>=` → `<>` `=`; `==` → `=` `=`; `><` → `>` `<`
+- WHEN the input holds `5`, `007`, `-5`, `-0`, `-9223372036854775808`, `9223372036854775808` or `99999999999999999999999`, each SHALL be one KindInt token with Text as written (range checks are Step 22's). `a-5` SHALL give Ident "a", Int "-5"; `age=-30` SHALL give Ident, Symbol "=", Int "-30"; `5abc` SHALL give Int "5", Ident "abc"; `5.5` SHALL give Int, Symbol ".", Int
+- WHEN `--` appears outside a string (`--5`, `---`, `-- x`), it SHALL start a comment and produce no token. WHEN a `-` is followed by anything other than a digit or `-` (`- 5`, `-a`, a `-` at the end of input), it SHALL be one KindIllegal token "-" at its position, and tokenizing SHALL continue: `- 5` → Illegal "-" 1:1, Int "5" 1:3, EOF
+- WHEN the input holds `'abc'`, `''`, `'L''Aquila'`, `''''`, `'é'`, or a string holding `;`, `--` and a newline, each SHALL be one KindString token whose Text is the literal as written, quotes included. A `;` or `--` inside a string SHALL produce no Symbol token and start no comment, and the token after a multi-line string SHALL have the right Line and Col
+- WHEN a string is unterminated (`'abc`, `'a''`, `x = 'it''s; y`), Tokenize SHALL return the tokens before it, then one KindIllegal token at the opening quote whose Text runs to the end of input, then EOF. Nothing after the quote, including `;`, SHALL become a token
+- WHEN the input holds any of ! + / " @ # $ % ^ & | ~ ? : [ ] { } \ and the backquote, a non-ASCII character outside a string (`é`), a NUL byte or a lone 0xFF byte, each SHALL be one KindIllegal token whose Text is that one character (or byte), and tokenizing SHALL continue. `a != 1` → Ident, Illegal "!", Symbol "=", Int; `/* x */` → Illegal "/", Symbol "*", Ident "x", Symbol "*", Illegal "/"
+- WHEN the input is "", " \t\r\n", "-- only a comment", "-- a\n-- ; 'x\n" or a comment holding non-ASCII text ("-- § —"), Tokenize SHALL return exactly one token, EOF. Spaces, tabs, `\r` and `\n` SHALL separate tokens and produce none; a comment SHALL run to the next `\n` or the end of input
+- WHEN positions are checked (rule in the notes), then: in `'é' !` the `!` SHALL be at 1:5; in "\tx" x at 1:2; in "a\r\nb" b at 2:1; in "a\rb" b at 1:3; in "'a\nb' c" c at 2:4
+- WHEN any input is tokenized, the last token SHALL be KindEOF with Text "", and no other token SHALL be KindEOF. Its position SHALL be just past the last character: "" → 1:1, "a" → 1:2, "a\n" → 2:1, "a\r\n" → 2:1, "ab -- c" → 1:8, "'x\ny" → 2:2
+- WHEN Tokenize gets 10000 seeded random strings (length 0–200, mixing SQL words, the symbols above, quotes, `-`, newlines, tabs, non-ASCII and random bytes), it SHALL NOT panic. Every non-EOF token's Text SHALL be non-empty and equal the input's text starting at its Line:Col. Tokens SHALL come in increasing position order, with only whitespace and comments between them
+acceptance command: go test ./internal/tokenizer
+out of scope:
+- Case folding, string decoding and integer range checks (Steps 21–22, in the parser)
+- Splitting statements and ParseErrors (Step 21)
+- Recognising `.plan` / `.exit` (Step 28; here `.plan` is Symbol "." then Ident "plan")
+fix budget: 3
+models: default
+
+## Step 21: Script splitting into per-statement results, with DROP TABLE
+depends: 1, 20
+decisions: D-44, D-46, D-06, D-07, D-03
+mode: single
+goal: Turn a script into one parse result per statement, with DROP TABLE [IF EXISTS] as the first statement form.
+notes: decided 2026-12-06: positions are script-relative, AST nodes are position-free values in internal/ast, an empty statement is a ParseError, an unterminated statement is reported at its first token, and recovery resumes after the next `;`. (Positions) Positions are relative to src (script-relative), not to the statement. In script mode the CLI passes the whole file, so errors report script lines; the interactive REPL passes one buffer at a time, so its positions are relative to that buffer (Phase 4). The REPL can tell a buffer is complete when Tokenize's last non-EOF token is Symbol `;`; an unterminated string never is. (AST) Nodes live in their own package, internal/ast, so the Phase 4 analyzer doesn't import the parser. They are values with unexported marker methods (sealed, D-07), carry no positions (only ParseError has line:col, D-46), hold literals as value.Value (D-05), and hold names folded to lowercase (GRAMMAR §1). ParseScript is pure: it never stops at `.exit;` (the CLI does, in Phase 4). (Recovery) After an error at token k, parsing resumes after the first `;` token at or after k. A `;` inside a string or comment is not a token, so it never counts. (Unterminated) If the input ends before a statement's `;`, and no earlier error occurred in that statement, its Result is a ParseError at the statement's first token, whose Msg contains "unterminated". (Empty statement) A `;` with nothing but whitespace or comments since the previous `;` (or the start) is a ParseError at that `;`, because GRAMMAR §2's script = { statement ";" } has no empty statement. (Count) So len(results) == the number of Symbol ";" tokens from Tokenize, plus 1 if any non-EOF token follows the last one. (Messages) For an unexpected keyword, identifier, number, symbol or illegal character, Msg contains its text as written; for an unterminated string or statement, Msg contains "unterminated"; any other wording is pinned by Phase 4 golden files.
+files: internal/ast/ast.go, internal/parser/parser.go
+interface:
+- internal/ast: type Statement interface { stmtNode() }
+- internal/ast: type DropTable struct { Name string; IfExists bool }
+- internal/parser: type Result struct { Stmt ast.Statement; Err error }
+- internal/parser: func ParseScript(src string) []Result
+acceptance:
+- WHEN ParseScript gets `DROP TABLE users;`, it SHALL return one Result with Stmt == ast.DropTable{Name: "users"} and Err nil; WHEN it gets `drop table if exists Users;`, Stmt SHALL == ast.DropTable{Name: "users", IfExists: true}
+- WHEN src is "", only whitespace, or only comments (including "-- DROP TABLE a;\n"), ParseScript SHALL return a slice of len 0
+- WHEN src holds several statements, ParseScript SHALL return one Result per statement in source order. A statement SHALL be able to span lines ("DROP\nTABLE\n  t\n;"), a `;` inside a comment SHALL NOT end it ("DROP TABLE -- ;\n t;" → one DropTable t), and whitespace and comments after the last `;` SHALL add no Result
+- WHEN a Result fails, Stmt SHALL be nil and errors.As SHALL find a *dberr.ParseError in Err; WHEN it succeeds, Err SHALL be nil
+- WHEN a DROP statement breaks GRAMMAR §2 or §5, the ParseError SHALL be at the offending token: `DROP TABLE;` 1:11, `DROP TABLE a b;` 1:14, `DROP TABLE IF a;` 1:15, `DROP TABLE IF EXISTS;` 1:21, `DROP TABLE a, b;` 1:13, `DROP TABLE select;` 1:12 (reserved word), `DROP TABLE 'a';` 1:12, `DROP INDEX i;` 1:6, `DROP t;` 1:6. WHEN a statement starts with a word that begins no statement (`SELET * FROM users;`, `FOO;`, `5;`), the error SHALL be at 1:1, and Msg SHALL contain the token as written ("SELET")
+- WHEN a statement fails, the following statements SHALL still be parsed: `DROP TABLE; DROP TABLE b;` → [ParseError 1:11, DropTable b]; `DROP TABLE a b c; DROP TABLE d;` → [ParseError 1:14, DropTable d]
+- WHEN a statement holds an illegal token, the ParseError SHALL be at it: `DROP TABLE a!; DROP TABLE b;` → [ParseError 1:13, DropTable b]. WHEN a string is unterminated, `DROP TABLE 'a; DROP TABLE b;` SHALL give exactly one Result, a ParseError at 1:12 whose Msg contains "unterminated"
+- WHEN the input ends before a statement's `;` with no earlier error in it, the Result SHALL be a ParseError at the statement's first token, whose Msg contains "unterminated": `DROP TABLE a; DROP TABLE b` → [DropTable a, ParseError 1:15]; `DROP TABLE` → 1:1; "\n\n  DROP TABLE a -- none\n" → 3:3. WHEN an earlier error occurred in it, that error SHALL be the only Result for it: `DROP TABLE a b` → one ParseError at 1:14
+- WHEN a statement is empty, the Result SHALL be a ParseError at its `;`: `;` → 1:1; `DROP TABLE a;;` → [DropTable a, ParseError 1:14]; "DROP TABLE a; -- c\n ;" → [DropTable a, ParseError 2:2]
+- WHEN an error is on a later line, its position SHALL be script-relative: "DROP TABLE a;\n\n\tDROP TABLE b c;" → [DropTable a, ParseError 3:15]
+- WHEN ParseScript gets 10000 seeded random strings built from DROP/TABLE/IF/EXISTS, other reserved words, identifiers, `;`, quotes, `--` comments, newlines and random bytes, it SHALL NOT panic. Each Result SHALL have exactly one of Stmt and Err non-nil, and len(results) SHALL equal the count rule in the notes
+acceptance command: go test ./internal/parser
+out of scope:
+- Every other statement form (Steps 23–28). Tests SHALL NOT assert any outcome for statements starting with SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER or `.`, because later steps change it; fuzz tests may contain them but assert only the invariants
+- Message wording beyond the notes (Phase 4 golden files)
+- DROP TABLE IF EXISTS semantics, execution and stopping at `.exit;` (Phase 4)
+fix budget: 3
+models: default
+
+## Step 22: Expressions by Pratt parsing
+depends: 21
+decisions: D-06, D-07, D-03, D-05, D-46
+mode: single
+goal: Parse WHERE/ON expressions into sealed AST expression nodes with GRAMMAR §2 precedence, using binding powers.
+notes: ParseExpr parses the whole of src as one expression: nothing may follow it, not even `;`. Its positions are relative to src, and an expression cut short by the end of input is a ParseError at the EOF position (Step 20). Inside ParseScript, Step 21's unterminated-statement rule applies instead. Comparisons, IS [NOT] NULL and BETWEEN are non-associative (GRAMMAR §2 predicate), and AND/OR are left-associative. There is no Paren node, because parentheses only shape the tree. Literal values are built with value.Int/Text/Bool/Null, with no stray fields. ast.Expr is sealed (D-07).
+files: internal/ast/expr.go, internal/parser/expr.go
+interface:
+- internal/ast: type Expr interface { exprNode() }
+- internal/ast: type ColumnRef struct { Table string; Column string }
+- internal/ast: type Literal struct { Value value.Value }
+- internal/ast: type CmpOp int
+- internal/ast: const ( OpEq CmpOp = iota; OpNe; OpLt; OpLe; OpGt; OpGe )
+- internal/ast: type Compare struct { Op CmpOp; Left Expr; Right Expr }
+- internal/ast: type And struct { Left Expr; Right Expr }
+- internal/ast: type Or struct { Left Expr; Right Expr }
+- internal/ast: type IsNull struct { Expr Expr; Not bool }
+- internal/ast: type Between struct { Expr Expr; Low Expr; High Expr }
+- internal/parser: func ParseExpr(src string) (ast.Expr, error)
+acceptance:
+- WHEN ParseExpr gets `age`, it SHALL return ColumnRef{Column: "age"}; `U.City_ID` and `u . city_id` SHALL give ColumnRef{Table: "u", Column: "city_id"}. `5`, `-5`, `'x'`, `TRUE`, `false` and `NULL` SHALL give a Literal whose Value == value.Int(5), Int(-5), Text("x"), Bool(true), Bool(false) and Null()
+- WHEN an integer literal is 9223372036854775807 or -9223372036854775808, it SHALL give Int(math.MaxInt64) or Int(math.MinInt64); WHEN it is 9223372036854775808, -9223372036854775809 or 99999999999999999999, ParseExpr SHALL return a *dberr.ParseError at 1:1 (the literal's first character, including `-`); `007` SHALL give Int(7) and `-0` Int(0)
+- WHEN a string literal is decoded, `'L''Aquila'` SHALL give Text("L'Aquila"), `''` Text("") and `''''` Text("'"); a string holding `;`, `--`, a newline, `é` and a 0xFF byte SHALL give exactly the bytes between its quotes
+- WHEN ParseExpr gets `a = 1`, `a <> 1`, `a < 1`, `a <= 1`, `a > 1` or `a >= 1`, it SHALL return Compare with OpEq, OpNe, OpLt, OpLe, OpGt or OpGe, Left ColumnRef a and Right Literal 1. Any operand SHALL be allowed on either side (`1 = a`, `NULL = NULL`, `a = b`, `'x' < u.name`), and no whitespace is needed: `age=-30` → Compare{OpEq, age, Int(-30)}
+- WHEN ParseExpr gets `a IS NULL`, it SHALL return IsNull{Expr: a, Not: false}; `a is not null` SHALL give Not: true, and `NULL IS NULL` SHALL give IsNull{Literal Null, false}
+- WHEN ParseExpr gets `a BETWEEN 1 AND 2`, it SHALL return Between{a, 1, 2}; `a BETWEEN -5 AND b.c` and `a BETWEEN (1) AND (2)` SHALL parse; `a BETWEEN 1 AND 2 AND b = 3` SHALL give And{Between{a,1,2}, Compare(b = 3)}
+- WHEN precedence applies (GRAMMAR §2), then: `a = 40 OR a = 30 AND b = 10` SHALL give Or{a=40, And{a=30, b=10}}; `(a = 40 OR a = 30) AND b = 10` SHALL give And{Or{a=40, a=30}, b=10}; `a OR b AND c OR d` SHALL give Or{Or{a, And{b, c}}, d}; `a AND b AND c` SHALL give And{And{a,b},c}; `a OR b OR c` SHALL give Or{Or{a,b},c}; `x IS NULL AND y BETWEEN 1 AND 2 OR z` SHALL give Or{And{IsNull x, Between y}, z}
+- WHEN an expression has parentheses, `((a))` SHALL give ColumnRef a; `(a) = (1)` SHALL give Compare(a, 1); `(a = 1) = TRUE` SHALL give Compare{OpEq, Compare(a = 1), TRUE}
+- WHEN a comparison, IS or BETWEEN follows a complete predicate, ParseExpr SHALL return a ParseError at the second operator: `a = b = c` 1:7, `a < b < c` 1:7, `a IS NULL IS NULL` 1:11, `a = b IS NULL` 1:7, `a IS NULL = TRUE` 1:11, `a BETWEEN 1 AND 2 BETWEEN 3 AND 4` 1:19, `a BETWEEN 1 AND 2 = 3` 1:19
+- WHEN src holds a construct GRAMMAR §1/§5 rejects, ParseExpr SHALL return a ParseError at it: `NOT a` 1:1, `a NOT BETWEEN 1 AND 2` 1:3, `a IS NOT 5` 1:10, `a != 1` 1:3, `a + 1` 1:3, `a - 1` 1:3, `a = -b` 1:5, `a LIKE 'x'` 1:3, `a IN (1)` 1:3, `a.b.c` 1:4, `a.*` 1:3, `*` 1:1, `count(a)` 1:6, `a BETWEEN 1 OR 2` 1:13, `a = 1;` 1:6, `a = 1 b` 1:7, `a = select` 1:5, `"a" = 1` 1:1
+- WHEN src ends early, the ParseError SHALL be at the EOF position: "" 1:1, "   " 1:4, "-- c" 1:5, `a =` 1:4, `a AND` 1:6, `(a = 1` 1:7, `a BETWEEN 1` 1:12, `a BETWEEN 1 AND` 1:16, `a IS` 1:5, `a IS NOT` 1:9. `()` SHALL fail at 1:2 and `a = 1)` at 1:6, and `'abc` SHALL fail at 1:1 with Msg containing "unterminated"
+- WHEN ParseExpr gets `a = 1` inside 1000 nested pairs of parentheses, it SHALL return Compare(a = 1); WHEN it gets 10000 comparisons joined by OR, it SHALL return a left-deep Or chain, without panicking
+acceptance command: go test ./internal/parser
+out of scope:
+- Statements that contain expressions (Steps 23, 25)
+- Type checking (`a = 'x'`, a non-BOOLEAN WHERE) and evaluation (Phase 4)
+fix budget: 3
+models: default
+
+## Step 23: SELECT with joins, WHERE and ORDER BY
+depends: 22
+decisions: D-03, D-06, D-07, D-46
+mode: single
+goal: Parse every SELECT form in GRAMMAR §2 into an ast.Select.
+notes: Absent clauses give Columns/Joins/OrderBy of len 0 (tests SHALL NOT distinguish nil from empty) and Where == nil. Star is true only for `SELECT *`. An alias is any non-reserved identifier, never AS. Reserving the join words (Step 20) is what stops `FROM a LEFT JOIN b` from silently parsing as alias "left" with an inner join. Inside ParseScript, an expression cut short by the end of input follows Step 21's unterminated rule.
+files: internal/ast/select.go, internal/parser/select.go, internal/parser/parser.go
+interface:
+- internal/ast: type Select struct { Star bool; Columns []ColumnRef; From TableRef; Joins []Join; Where Expr; OrderBy []OrderItem }
+- internal/ast: type TableRef struct { Name string; Alias string }
+- internal/ast: type Join struct { Table TableRef; On Expr }
+- internal/ast: type OrderItem struct { Column ColumnRef; Desc bool }
+acceptance:
+- WHEN ParseScript gets `SELECT * FROM users;`, Stmt SHALL be Select{Star: true, From: TableRef{Name: "users"}}, with Columns, Joins and OrderBy of len 0 and Where nil
+- WHEN the select list names columns, `SELECT age, name FROM users;` SHALL give Star false and Columns [age, name] in order; `SELECT U.Name, c.NAME FROM Users U;` SHALL give Columns [{u, name}, {c, name}] and From {users, u}
+- WHEN a SELECT has WHERE, Where SHALL equal ParseExpr of the same expression text. This SHALL hold for each WHERE in battery lines 71–102 and 159
+- WHEN a SELECT has joins, `SELECT u.name, c.name FROM users u JOIN cities c ON u.city_id = c.id;` SHALL give From {users, u} and Joins [{Table {cities, c}, On Compare(u.city_id = c.id)}]; battery lines 139–142 SHALL give two Joins in source order plus Where; battery lines 119–120 SHALL give TableRefs with Alias ""
+- WHEN a SELECT has ORDER BY, `ORDER BY id` SHALL give [{id, false}]; `ORDER BY a ASC, u.b DESC, c` SHALL give [{a, false}, {{u, b}, true}, {c, false}]; battery line 102 SHALL give both Where and OrderBy
+- WHEN clauses come out of order, the ParseError SHALL be at the misplaced keyword: `SELECT * FROM t ORDER BY a WHERE a = 1;` at WHERE, and `SELECT * FROM t WHERE a = 1 JOIN u ON x = y;` at JOIN
+- WHEN a FROM or JOIN table is followed by LEFT, RIGHT, FULL, CROSS, NATURAL, INNER or OUTER, with or without an alias (`FROM users LEFT JOIN cities ON …`, `FROM users u INNER JOIN cities c ON …`), or by AS (`FROM users AS u`, `JOIN cities AS c ON …`), ParseScript SHALL return a ParseError at that keyword, never an alias
+- WHEN the select list breaks GRAMMAR §5, the ParseError SHALL be at the offending token: `SELECT FROM t;` (FROM), `SELECT 1 FROM t;` (1), `SELECT 'x' FROM t;`, `SELECT NULL FROM t;`, `SELECT t.* FROM t;` (*), `SELECT *, a FROM t;` (,), `SELECT a, * FROM t;` (*), `SELECT a, FROM t;` (FROM), `SELECT (a) FROM t;` ((), `SELECT a AS b FROM t;` (AS), `SELECT a b FROM t;` (b), `SELECT count(*) FROM t;` ((), `SELECT DISTINCT a FROM t;` (DISTINCT), `SELECT a = 1 FROM t;` (=)
+- WHEN FROM or JOIN is malformed, the ParseError SHALL be at the offending token: `SELECT * FROM a, b;` (,), `SELECT *;` (;), `SELECT * FROM;` (;), `SELECT * FROM (SELECT * FROM t);` ((), `… JOIN cities;` (;), `… JOIN cities ON;` (;), `… JOIN cities c USING (id);` (USING), `SELECT * FROM users u v;` (v), `SELECT * FROM select;` (select)
+- WHEN WHERE or ORDER BY is malformed or followed by an out-of-scope clause, the ParseError SHALL be at the offending token: `WHERE;`, `ORDER BY;`, `ORDER a`, `ORDER BY a,;`, `ORDER BY 1;`, `ORDER BY a NULLS FIRST;` (NULLS), `ORDER BY a DESC DESC;`, `GROUP BY a`, `HAVING a = 1`, `LIMIT 5`, `OFFSET 1`, `WHERE a IN (SELECT …)` (IN), `WHERE EXISTS (…)` (EXISTS)
+- WHEN a SELECT fails on a later line, or ends without `;`, the error rules SHALL hold: "SELECT u.name FROM users u\nLEFT JOIN cities c ON u.city_id = c.id;" → ParseError 2:1; `SELECT * FROM t WHERE a =` with no `;` → ParseError 1:1 whose Msg contains "unterminated"; `SELECT * FROM t WHERE a != 1; DROP TABLE t;` → [ParseError 1:25, DropTable t]
+- WHEN each SELECT in battery lines 69–142 is parsed, it SHALL succeed, and line 126 SHALL give Columns [name], From {users, u}, Joins [{{orders, o}, Compare(u.id = o.user_id)}] and Where Compare(u.age > 30)
+acceptance command: go test ./internal/parser
+out of scope:
+- `.plan <select>` (Step 28)
+- Name resolution, ambiguity, alias scoping and star expansion (Phase 4/5 binder)
+- Type checks on WHERE/ON (Phase 4)
+fix budget: 3
+models: default
+
+## Step 24: INSERT with literal rows
+depends: 22
+decisions: D-03, D-05, D-06, D-07, D-46
+mode: single
+goal: Parse INSERT … VALUES, with or without a column list, into an ast.Insert whose rows hold literal values.
+notes: Row values are value.Value built from literals only (GRAMMAR §2 row, §5), with no stray fields. Column counts, duplicate columns and value types are not checked here; they are BindErrors or TypeErrors in Phase 4. Columns has len 0 when there is no column list.
+files: internal/ast/insert.go, internal/parser/insert.go, internal/parser/parser.go
+interface:
+- internal/ast: type Insert struct { Table string; Columns []string; Rows [][]value.Value }
+acceptance:
+- WHEN ParseScript gets `INSERT INTO users VALUES (1,'Ada',30,10),(2,'Ben',NULL,10);`, Stmt SHALL be Insert{Table: "users", Rows: [[Int(1), Text("Ada"), Int(30), Int(10)], [Int(2), Text("Ben"), Null(), Int(10)]]}, with Columns of len 0
+- WHEN INSERT has a column list, `INSERT INTO Users (ID, Name) VALUES (5,'Eve');` SHALL give Table "users", Columns ["id", "name"] and Rows [[Int(5), Text("Eve")]]
+- WHEN a row holds TRUE, false, NULL, -5, 9223372036854775807, -9223372036854775808, 'L''Aquila' and '', they SHALL give Bool(true), Bool(false), Null(), Int(-5), Int(MaxInt64), Int(MinInt64), Text("L'Aquila") and Text(""). WHEN a row holds 9223372036854775808, ParseScript SHALL return a ParseError at that literal, and the next statement SHALL still parse
+- WHEN counts or names don't match, the statement SHALL still parse: `INSERT INTO t (a, a) VALUES (1), (1, 2, 3);` SHALL give Columns ["a", "a"] and rows of len 1 and 3; battery lines 219 and 220 SHALL parse with no error
+- WHEN a value isn't a literal, the ParseError SHALL be at the offending token: `VALUES (a)`, `VALUES (u.a)`, `VALUES ((1))` (the inner `(`), `VALUES (1 = 1)` (=), `VALUES (- 1)` (-), `VALUES (1 + 2)` (+), `VALUES (DEFAULT)` (DEFAULT)
+- WHEN the INSERT shape is wrong, the ParseError SHALL be at the offending token: `VALUES ();` ()), `INSERT INTO t () VALUES (1);` ()), `INSERT INTO t VALUES;` (;), `VALUES (1),;` (;), `VALUES (1,);` ()), `VALUES (1) (2);` (second (), `VALUES 1;` (1), `VALUES (1;` (;), `INSERT INTO t (a,) VALUES (1);` ()), `INSERT INTO t (a b) VALUES (1);` (b)
+- WHEN the INSERT uses a form outside the grammar, the ParseError SHALL be at the offending token: `INSERT INTO t SELECT * FROM u;` (SELECT), `INSERT t VALUES (1);` (t), `INSERT INTO t DEFAULT VALUES;` (DEFAULT), `INSERT INTO t (t.a) VALUES (1);` (.), `INSERT INTO select VALUES (1);` (select), `INSERT INTO t VALUES (1) RETURNING a;` (RETURNING)
+- WHEN an INSERT has 1000 rows of 3 values, Rows SHALL hold the 1000 rows in source order; WHEN a row has 1000 values, it SHALL parse with all of them in order
+- WHEN strings hold `;` and `--` across lines ("INSERT INTO t VALUES ('a;b',\n'c -- d');"), ParseScript SHALL return one Insert with Rows [[Text("a;b"), Text("c -- d")]]
+- WHEN a string in a row is unterminated, `INSERT INTO t VALUES ('x); DROP TABLE t;` SHALL give exactly one Result, a ParseError at the quote whose Msg contains "unterminated"
+- WHEN each INSERT in battery lines 42–44, 54, 57, 58, 175, 180, 182, 195 and 197 is parsed, it SHALL succeed
+acceptance command: go test ./internal/parser
+out of scope:
+- Checking value counts, duplicate columns and types (Phase 4 binder; GRAMMAR §4)
+- UPDATE and DELETE (Step 25)
+fix budget: 3
+models: default
+
+## Step 25: UPDATE and DELETE
+goal: Parse the WHERE-filtered row-changing statements into ast.Update{Table; Set []Assignment; Where Expr} (Assignment{Column string; Value value.Value}, literals only) and ast.Delete{Table; Where Expr}.
+
+## Step 26: Column definitions in CREATE TABLE and ALTER TABLE ADD COLUMN
+goal: Parse the statements that declare columns into ast.CreateTable{Name; Columns []ColumnDef} and ast.AddColumn{Table; Column ColumnDef}, where ColumnDef{Name; Type string} keeps the type name for the binder (decided 2026-12-06: GRAMMAR §4 wins over §2's type production, so the type position accepts a type keyword or any identifier, ColumnDef.Type holds the name folded to lowercase, `(digits)` is allowed only after VARCHAR (`INTEGER(5)`, `FOO(5)`, `VARCHAR(-1)` and an overflowing length are ParseErrors), and the Phase 4 binder calls value.ParseType for the TypeError).
+
+## Step 27: CREATE INDEX … USING HASH | BTREE
+goal: Parse CREATE INDEX into ast.CreateIndex{Name, Table, Column string; Method IndexMethod}, with const ( IndexHash IndexMethod = iota; IndexBTree ), and reject a missing USING, several columns, and DROP INDEX.
+
+## Step 28: Meta-commands .plan and .exit
+goal: Parse `.plan <select>;` into ast.Plan{Select Select} and `.exit;` into ast.Exit{}, with the dot and the word adjacent and matched in any case (decided 2026-12-06: `. plan` is a ParseError).
+
+## Step 29: The whole battery and the GRAMMAR §5 list
+goal: Show that ParseScript over acceptance/battery.sql returns 94 results whose only error is the ParseError at 218:1 (SELET). Show also that every GRAMMAR §5 construct gives a ParseError at a pinned position, plus a fuzz pass over the full grammar (no panic, the count rule holds).
