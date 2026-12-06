@@ -11,8 +11,7 @@ import (
 // ChangeKind says what a planned Change does to its row.
 type ChangeKind int
 
-// The kinds of Change. Step 16 plans inserts; ChangeUpdate and ChangeDelete
-// are declared here so the closed set is defined once.
+// The kinds of Change.
 const (
 	ChangeInsert ChangeKind = iota
 	ChangeUpdate
@@ -55,13 +54,16 @@ func (c Change) Pages() []PageID {
 // reservations (D-09). Planning writes nothing: the batch keeps, per slotted
 // page it has looked at, a copy of the page's header and slot directory
 // (ids and sizes only, never row bytes, D-32), the free pages not yet taken,
-// and how many pages it has placed beyond the end of the file.
+// and how many pages it has placed beyond the end of the file. Updates and
+// deletes name only rows that existed before Begin, each at most once, so
+// such a row's cells and chains are still the ones in the pool.
 type Batch struct {
 	heap    *Heap
 	count   int              // the file's NumPages at Begin
 	virtual int              // pages taken beyond the end of the file
 	free    []PageID         // free pages not taken yet, ascending
 	seen    map[PageID]shown // pages looked at, with reservations applied
+	changed map[RID]bool     // rows a planned update or delete targets
 }
 
 // shown is a page as the batch sees it: its directory, if it is (or the
@@ -81,7 +83,7 @@ func (h *Heap) Begin() (*Batch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("heap begin: %w", err)
 	}
-	b := &Batch{heap: h, count: count, free: slices.Clone(h.free), seen: map[PageID]shown{}}
+	b := &Batch{heap: h, count: count, free: slices.Clone(h.free), seen: map[PageID]shown{}, changed: map[RID]bool{}}
 	h.batch = b
 	return b, nil
 }
@@ -92,8 +94,8 @@ func (h *Heap) Begin() (*Batch, error) {
 // nothing and leaves the batch open. An aborted batch yields a
 // *dberr.ExecError.
 func (b *Batch) PlanInsert(cols []value.Kind, row []value.Value) (Change, error) {
-	if b.heap.batch != b {
-		return Change{}, &dberr.ExecError{Msg: "plan insert: batch is not open"}
+	if err := b.open("insert"); err != nil {
+		return Change{}, err
 	}
 	s, cell, err := spill(cols, row)
 	if err != nil {
@@ -103,25 +105,166 @@ func (b *Batch) PlanInsert(cols []value.Kind, row []value.Value) (Change, error)
 	if err != nil {
 		return Change{}, fmt.Errorf("plan insert: %w", err)
 	}
-	pg := b.seen[id].pg
-	if !found {
-		pg, _ = InitSlottedPage(make([]byte, PageSize))
+	rid, pages := b.take(id, found, len(cell))
+	for range s.chainPages() {
+		pages = append(pages, b.allocate())
 	}
-	slot, err := pg.Insert(make([]byte, len(cell)))
+	return Change{kind: ChangeInsert, rid: rid, data: rid, pages: pages}, nil
+}
+
+// PlanUpdate plans Update(cols, rid, row), placing the row exactly where
+// Update would if every earlier change of the batch had been made, and
+// reserves the slots and pages it takes; the overflow pages and the data
+// slot it drops become usable by later changes of the batch. No page
+// changes. Errors are Update's; rid must name a row that existed before
+// Begin and that no earlier update or delete of the batch names, else a
+// *dberr.ExecError. A failed plan reserves nothing and leaves the batch
+// open.
+func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Change, error) {
+	if err := b.open("update"); err != nil {
+		return Change{}, err
+	}
+	s, cell, err := spill(cols, row)
 	if err != nil {
-		return Change{}, fmt.Errorf("plan insert: %w", err)
+		return Change{}, fmt.Errorf("plan update: %w", err)
 	}
+	loc, data, old, err := b.drops(rid)
+	if err != nil {
+		return Change{}, fmt.Errorf("plan update: %w", err)
+	}
+	kept, err := s.reuse(b.heap, data)
+	if err != nil {
+		return Change{}, fmt.Errorf("plan update: %w", err)
+	}
+	old = slices.DeleteFunc(old, func(id PageID) bool { return slices.Contains(kept, id) })
+	// Update's placement (Heap.update), decided before anything is reserved.
+	home, dpg := b.seen[rid.Page].pg, b.seen[loc.Page].pg
+	n, moved := len(cell), fwdSize+len(cell)
+	stay := home.canReplace(rid.Slot, n)
+	keep := !stay && loc != rid && dpg.canReplace(loc.Slot, moved)
+	var id PageID
+	found := true
+	if !stay && !keep {
+		// The chains Update writes first are never slotted pages, so pick
+		// chooses the same page before they are taken.
+		id, found, err = pick(moved, b.count+b.virtual, b.view)
+		if err != nil {
+			return Change{}, fmt.Errorf("plan update: %w", err)
+		}
+	}
+	// Nothing below fails: each cell was checked to fit.
+	var pages []PageID
+	for range s.chainPages() {
+		pages = append(pages, b.allocate())
+	}
+	dst := rid
+	switch {
+	case stay:
+		_ = home.Update(rid.Slot, make([]byte, n))
+	case keep:
+		_ = dpg.Update(loc.Slot, make([]byte, moved))
+		dst = loc
+	default:
+		var fresh []PageID
+		dst, fresh = b.take(id, found, moved)
+		pages = append(pages, fresh...)
+		_ = home.Update(rid.Slot, make([]byte, fwdSize))
+	}
+	if loc != rid && dst != loc {
+		_ = dpg.Delete(loc.Slot)
+	}
+	b.release(old)
+	b.changed[rid] = true
+	return Change{kind: ChangeUpdate, rid: rid, data: dst, pages: pages}, nil
+}
+
+// PlanDelete plans Delete(rid): it frees, for later changes of the batch,
+// the row's slots and overflow pages. No page changes. rid must name a row
+// that existed before Begin and that no earlier update or delete of the
+// batch names, else a *dberr.ExecError; a failed plan reserves nothing and
+// leaves the batch open.
+func (b *Batch) PlanDelete(rid RID) (Change, error) {
+	if err := b.open("delete"); err != nil {
+		return Change{}, err
+	}
+	loc, _, old, err := b.drops(rid)
+	if err != nil {
+		return Change{}, fmt.Errorf("plan delete: %w", err)
+	}
+	_ = b.seen[loc.Page].pg.Delete(loc.Slot)
+	if loc != rid {
+		_ = b.seen[rid.Page].pg.Delete(rid.Slot)
+	}
+	b.release(old)
+	b.changed[rid] = true
+	return Change{kind: ChangeDelete, rid: rid, data: rid}, nil
+}
+
+// open refuses a plan on a batch that has ended.
+func (b *Batch) open(op string) error {
+	if b.heap.batch != b {
+		return &dberr.ExecError{Msg: fmt.Sprintf("plan %s: batch is not open", op)}
+	}
+	return nil
+}
+
+// drops checks that rid names a row an update or delete may plan on, and
+// returns where its data is, the row's EncodeRow bytes and its overflow
+// pages. The row must be live in
+// the batch's view: a slot freed by an earlier change is refused here. Every
+// slot the batch has filled is refused too, through the pool: a row that
+// existed before Begin whose RID an update or delete took is in changed; a
+// slot freed by a planned delete and filled again is in changed through the
+// delete; any other filled slot is, in the pool, deleted, beyond the slot
+// count, on a page that is not slotted, or a forwarded row's data. The pages
+// of the row's slots are left in b.seen.
+func (b *Batch) drops(rid RID) (RID, []byte, []PageID, error) {
+	if b.changed[rid] {
+		return RID{}, nil, nil, &dberr.ExecError{Msg: fmt.Sprintf("row %v is already changed in this batch", rid)}
+	}
+	pg, ok, err := b.view(rid.Page)
+	if err != nil {
+		return RID{}, nil, nil, err
+	}
+	if !ok {
+		return RID{}, nil, nil, &dberr.ExecError{Msg: fmt.Sprintf("page %d is not a slotted page", rid.Page)}
+	}
+	if _, _, err := pg.live("plan", rid.Slot); err != nil {
+		return RID{}, nil, nil, err
+	}
+	loc, data, err := b.heap.resolve(rid)
+	if err != nil {
+		return RID{}, nil, nil, err
+	}
+	if _, _, err := b.view(loc.Page); err != nil {
+		return RID{}, nil, nil, err
+	}
+	old, err := b.heap.owned(rid)
+	return loc, data, old, err
+}
+
+// take reserves an n-byte cell on page id, as pick chose it: on that page if
+// found, else on a new slotted page, which it allocates and returns. pick
+// checked that the cell fits, so the directory copy's Insert can't fail.
+func (b *Batch) take(id PageID, found bool, n int) (RID, []PageID) {
+	pg := b.seen[id].pg
 	var pages []PageID
 	if !found {
+		pg, _ = InitSlottedPage(make([]byte, PageSize))
 		id = b.allocate()
 		b.seen[id] = shown{pg: pg, slotted: true}
 		pages = append(pages, id)
 	}
-	for range s.chainPages() {
-		pages = append(pages, b.allocate())
+	slot, _ := pg.Insert(make([]byte, n))
+	return RID{Page: id, Slot: slot}, pages
+}
+
+// release makes pages ids usable by later changes, as Heap.release does.
+func (b *Batch) release(ids []PageID) {
+	for _, id := range ids {
+		i, _ := slices.BinarySearch(b.free, id)
+		b.free = slices.Insert(b.free, i, id)
 	}
-	rid := RID{Page: id, Slot: slot}
-	return Change{kind: ChangeInsert, rid: rid, data: rid, pages: pages}, nil
 }
 
 // Abort ends the batch and drops every reservation. It is idempotent, and

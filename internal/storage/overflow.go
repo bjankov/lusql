@@ -169,7 +169,7 @@ func (h *Heap) writeChain(tail string, owner RID) (PageID, error) {
 }
 
 // owned returns, ascending, the overflow pages owned by the row whose home is
-// rid.
+// rid. Like readChain, it reads without pinning or dirtying pages.
 func (h *Heap) owned(rid RID) ([]PageID, error) {
 	count, err := h.pool.NumPages(h.file)
 	if err != nil {
@@ -177,14 +177,15 @@ func (h *Heap) owned(rid RID) ([]PageID, error) {
 	}
 	var ids []PageID
 	for i := 0; i < count; i++ {
-		hd, err := h.pool.Fetch(h.file, PageID(i))
+		err := h.pool.read(h.file, PageID(i), func(buf []byte) error {
+			if isOverflowPage(buf) && owner(buf) == rid {
+				ids = append(ids, PageID(i))
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
-		if buf := hd.Data(); isOverflowPage(buf) && owner(buf) == rid {
-			ids = append(ids, PageID(i))
-		}
-		hd.Release()
 	}
 	return ids, nil
 }
@@ -206,24 +207,24 @@ func (h *Heap) release(ids []PageID) error {
 }
 
 // readChain returns n tail bytes from the chain starting at page id, and the
-// ids of the pages they came from.
+// ids of the pages they came from. It reads without pinning, so it doesn't
+// mark pages dirty and can serve a Batch's planning.
 func (h *Heap) readChain(id PageID, n int) ([]byte, []PageID, error) {
 	out := make([]byte, 0, n)
 	var ids []PageID
 	for len(out) < n {
-		hd, err := h.pool.Fetch(h.file, id)
+		err := h.pool.read(h.file, id, func(buf []byte) error {
+			if !isOverflowPage(buf) {
+				return &dberr.ExecError{Msg: fmt.Sprintf("heap: page %d is not an overflow page", id)}
+			}
+			out = append(out, buf[pageHeaderSize:pageHeaderSize+min(n-len(out), OverflowDataSize)]...)
+			ids = append(ids, id)
+			id = PageID(binary.LittleEndian.Uint32(buf[offNext:]))
+			return nil
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		buf := hd.Data()
-		if !isOverflowPage(buf) {
-			hd.Release()
-			return nil, nil, &dberr.ExecError{Msg: fmt.Sprintf("heap: page %d is not an overflow page", id)}
-		}
-		out = append(out, buf[pageHeaderSize:pageHeaderSize+min(n-len(out), OverflowDataSize)]...)
-		ids = append(ids, id)
-		id = PageID(binary.LittleEndian.Uint32(buf[offNext:]))
-		hd.Release()
 	}
 	return out, ids, nil
 }

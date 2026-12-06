@@ -82,11 +82,15 @@ func (p SlottedPage) canReplace(s SlotID, n int) bool {
 	return p.freeBytes()+old-n >= p.reserve()-stubDeficit(old)+stubDeficit(n)
 }
 
-// cell returns a copy of the raw cell at rid.
+// cell returns a copy of the raw cell at rid. It reads without pinning, so
+// it doesn't mark the page dirty and can serve a Batch's planning.
 func (h *Heap) cell(rid RID) ([]byte, error) {
 	var c []byte
-	err := h.withPage(rid.Page, func(pg SlottedPage) error {
-		var err error
+	err := h.pool.read(h.file, rid.Page, func(buf []byte) error {
+		pg, err := LoadSlottedPage(buf)
+		if err != nil {
+			return err
+		}
 		c, err = pg.Get(rid.Slot)
 		return err
 	})
