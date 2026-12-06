@@ -450,12 +450,12 @@ fix budget: 5
 models: default
 
 ## Step 13: Overflow pages for large TEXT values
-status: blocked
 depends: 12
 decisions: D-22, D-21, D-19, D-14, D-46
 mode: single
 goal: Store TEXT values longer than 256 bytes as a 256-byte inline prefix plus a chain of overflow pages in the heap's file.
 notes: decided 2026-12-05: a TEXT value longer than 256 bytes keeps its first 256 bytes inline plus its length and the id of its first overflow page; the tail goes into chained overflow pages. Test the 255/256/257 boundary. Decided 2026-12-05: overflow pages live in the heap's own file with a page marker distinct from slotted pages; MaxRowSize applies to the inline part after spilling; a new heap's first row stays at RID{0,0} even when it spills (its slotted page is allocated before its overflow pages); the inline reference is at most InlineTextSize+16 bytes and how a spilled field is marked is the implementer's choice; freed chains stay unreferenced until Step 14.
+supersedes: decided 2026-12-06 (routine, by Claude): this step changes the outcome of one earlier test. In internal/storage/heap_delete_test.go, TestHeapInsertReusesDeletedSlotOnOnePage subtest "larger than B" inserts a 300-byte TEXT and asserts NumPages == 1; under this step that value spills, so the test-writer SHALL change that one assertion to NumPages == 2 (1 slotted page + 1 overflow page) and keep the rest of the test, including the 300-byte length and the slot-reuse checks. No other existing test may be changed.
 files: internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/overflow.go
 interface:
 - internal/storage: const InlineTextSize = 256
@@ -472,6 +472,8 @@ acceptance:
 - WHEN a row with a TEXT over 256 bytes also has a value of the wrong kind (*dberr.TypeError) or the wrong length (*dberr.ExecError), Insert and Update SHALL fail, NumPages SHALL be unchanged, and an updated row SHALL still return its old value (no overflow pages are written for a failed call)
 - WHEN a row is updated from a short TEXT to one over 256 bytes, from over 256 to at most 256, and from one long value to another of a different length, Get(rid) SHALL return the new value and the RID SHALL be unchanged. WHEN the home page is packed, the Step 12 forwarding rules (Locate, Scan once at home, Delete frees both slots) SHALL hold for rows with spilled values
 - WHEN a row with a spilled value is deleted, Get SHALL return a *dberr.ExecError, Scan SHALL omit it, and every other row's spilled values SHALL read back unchanged
+- WHEN Get, Locate, Delete or Update names RID{Page: p, Slot: 0} where p is an overflow page's id, it SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and every row SHALL read back the same (tail bytes are never read as a row; decided 2026-12-06)
+- WHEN Update gets a row whose inline part exceeds MaxRowSize after spilling (16 TEXT columns of 1000 bytes each), it SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and the row SHALL still return its old value (decided 2026-12-06)
 - WHEN a row with a spilled value is read after AddColumn with the new kinds, Get SHALL return the long value intact followed by NULL
 - WHEN any heap call returns, success or error, and after every Next and after Close, Pinned SHALL be 0
 - WHEN a seeded random sequence of at least 2000 inserts, updates and deletes with TEXT lengths from 0 to 256+3*OverflowDataSize runs against a model, Get on every live RID and Scan SHALL match the model
