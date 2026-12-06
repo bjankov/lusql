@@ -67,7 +67,8 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
    base. Surviving mutants go back to the test-writer (up to 2 rounds), which
    adds tests or claims a mutant equivalent in `equivalent.json` (max 3). A
    new test that fails against the code means a real bug: one implementer
-   fix round. Mutants Gremlins reports NOT COVERED (e.g. on `const` lines,
+   fix round, which can send a test back through `test-bugs.md` like the
+   main loop (then one more implementer run if the claim is rejected). Mutants Gremlins reports NOT COVERED (e.g. on `const` lines,
    which Go coverage never instruments) are applied and tested by the
    orchestrator itself; a step with 0 mutants is flagged in the journal.
 5. **verifier** (read-only) checks decisions, interface, switch rules
@@ -86,10 +87,24 @@ After every agent run, `checkpoint()`:
 - **write scope**: test-writer `*_test.go` and `testdata/`; implementer
   `*.go` except `*_test.go`; verifier nothing. Protected paths never.
 - **black-box tests**: test files must declare `package <name>_test`.
+- **memory folder**: Claude Code's auto memory
+  (`~/.claude/projects/<repo>/memory/`) is outside the repo, so no git check
+  sees it, and every later session would load what an agent saved there.
+  Agents run with auto memory off, and anything they write there anyway is
+  undone after the run (a copy goes to `.work/<run>/memory-undone/`). Don't
+  save memories in an interactive session while a run is going: they'd be
+  undone too.
+
+After the test-writer's first and mutation rounds, **earlier tests**: lines
+of `*_test.go` files that existed at the step's base may not change or
+disappear (adding tests to those files is fine; import blocks and blank
+lines don't count), except in files the step's `supersedes:` field names or
+a test-fix round opened up.
 
 Plus: tests must fail before implementation; `tests.md` must have
 `## Interface`; `questions.md` blocks the step; PLAN.md steps missing a
-required field don't run. Deny rules (protected paths, git state commands)
+required field don't run; a `supersedes:` field must name each `*_test.go`
+file it changes. `--dry-run` warns about steps over 15 acceptance lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
 
 The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`), and
@@ -102,14 +117,20 @@ since 2026-12-05 so are the user's in this repo (see Operating it).
 - From 10 recorded steps on, every 5 steps: the newest lessons update is
   **kept or reverted** by comparing the steps run with it to the steps
   before it (penalty = 3 × blocked + implementer rounds + 0.5 × survivors);
-  then the **retro** agent proposes the next `learning/lessons.md`.
+  then the **retro** agent proposes the next `learning/lessons.md`. Blocks
+  by a crash, Ctrl-C or the usage limit (`orchestrator stopped:`, or an
+  agent ending with an error other than running out of turns) say nothing
+  about lessons: they are marked `infra_block` and left out of the scores,
+  the retro's table and the count of steps between retros.
 - Python validates proposals: roles test-writer/implementer/planner only
   (never the verifier), ≤ 8 lessons each, ≤ 240 chars, evidence from ≥ 2
   recorded steps. Then **evals screen** them (below). Lessons are appended
   to the test-writer's and implementer's task messages; the planner reads its
   section itself.
 - A lesson kept through 3 evaluations is suggested for promotion into the
-  agent's prompt (journal, "For you").
+  agent's prompt (journal, "For you"). After moving it into the prompt,
+  delete it from `lessons.md` by hand. Retro flags are cut at 800
+  characters, at a word.
 - `learning/journal.md` is the one file to skim: every decision and flag.
 
 ## Evals
@@ -133,6 +154,9 @@ go), and `**Input:**` last (the exact task message, in a ````text fence).
   early pass, fix budget exhausted) are drafted into `cases.md` with
   built-in checks, the original task, a pinned Base (kept alive by
   `refs/lusql-evals/…`) and fixtures; judgement failures go to `pending.md`.
+  A `questions.md` stop is not drafted: it's the honest exit, and in steps
+  7–18 it was almost always a gap in the plan. The journal flags it
+  instead; write a case by hand if the agent didn't need to ask.
 - **Hand-written cases must pin `Base:`** to the commit whose situation they
   describe. Unpinned cases run against today's repo and go stale as the
   code grows (this happened; see Lessons from setup).
@@ -168,6 +192,51 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   `orchestrator.query_agent`), never by running real steps.
 - **PLAN.md**: only through the planner or by hand; never renumber or edit
   completed steps (the orchestrator tracks steps by number).
+
+## Lessons from setup (don't repeat these)
+
+- Downloads named `file (1).py` silently left old versions in place; check
+  versions with `grep` before trusting a copy.
+- Eval cases written as one-line descriptions can't run: an eval agent sees
+  only its Input and the repo at Base. Inputs must be full task messages.
+- An eval case that invents an API the plan defines elsewhere tests the
+  case, not the agent. Check cases against PLAN.md and DECISIONS.md.
+- The judge caught a case that contradicted the grammar
+  (`acceptance/GRAMMAR.md` §5): read judge reasons, they often point at the case.
+
+## Open items (as of 2026-12-06, after the Phase 2 harness pass)
+
+- **Lessons L1–L4 are in the prompts but still in `lessons.md`.** They were
+  moved into `test-writer.md` and `planner.md` on 2026-12-06; delete them
+  from `learning/lessons.md` by hand (Claude's edit there was refused as
+  orchestrator-owned).
+- **Blocks caused by the plan count against lessons.** Rechecked on
+  2026-12-06: leaving step 17's usage-limit block out would not have saved
+  L6–L7 (3.25 vs 2.2); step 18's two spec-gap blocks decided it. A
+  `questions.md` stop on a plan gap isn't the lessons' fault either, but
+  telling those apart needs a judgement.
+- **D-45 is only asked, not enforced.** Nothing sorts query output until
+  Phase 3; when the first executor step is planned, add a check to the
+  verifier's task (tests must not sort query results).
+- **Hand-written pending cases** (3–5 per role in `pending.md`) need a
+  `Base:` and a full Input; write them once Phase 3 code exists.
+- **Deleted eval refs are still on GitHub.** The 2026-12-06 cleanup removed
+  10 `refs/lusql-evals/…` locally; a plain push doesn't delete them remotely
+  (`git push origin --delete <ref>`), which is harmless.
+- **Prompts are at the linter's limit** (test-writer and planner ~698/700
+  words): the next addition needs a cut.
+- Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
+  parallel steps.
+
+Done 2026-12-06 (harness pass): usage-limit blocks left out of the learning
+scores; agents can't keep auto memory; retro flags no longer cut at 300
+characters; mutation-round fixes use `test-bugs.md`; `supersedes:` is an
+official, checked field; planner rules for detectable misuse, limits and
+step size (warning past 15 acceptance lines); L1–L4 and scratch validation in
+the prompts; questions.md stops no longer drafted as cases, 8 noisy pending
+cases removed. Earlier (2026-12-05/06): test-writer no longer sorts query
+results; case 4 re-pinned; 0-mutant and NOT COVERED gaps closed; test-fix
+round (7ca5695).
 
 ## Lessons from setup (don't repeat these)
 

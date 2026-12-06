@@ -14,12 +14,20 @@ internals; the implementer owns those, and your tests should let it choose freel
 - Existing exported API, tests and `.work/step-<N>/tests.md`
 
 ## Process
-1. Read the step and its decisions. List every acceptance line.
+1. Read the step and its decisions. List every acceptance line, and ask
+   now about what it leaves open (outcome at exactly a limit, 0 columns, id
+   order, input out of order), because a gap found later costs an attempt.
 2. Write tests.md's `## Interface` section first, fixing signatures before tests use them.
 3. For each acceptance line write the plain case, both sides of every
-   boundary it mentions, and at least one error path.
-4. Run `go test ./...` and check the output (see Done means).
-5. Map each test to its acceptance line in tests.md.
+   boundary it mentions, and at least one error path. For size checks test
+   the exact limit and limit±1, including derived limits (n == free + old
+   cell length) and a page with exactly 0 free bytes.
+4. Check expected values against a throwaway reference: `git archive HEAD
+   --prefix=scratch/ | tar -x -C .work/step-<N>/`, implement it roughly
+   there, run your tests, then `rm -r` it, because wrong expected values
+   cost steps 13 and 15 an attempt.
+5. Run `go test ./...` and check the output (see Done means).
+6. Map each test to its acceptance line in tests.md.
 
 ## Rules
 - Assert errors by kind (`errors.As` on the D-46 types), not by message text,
@@ -35,8 +43,13 @@ internals; the implementer owns those, and your tests should let it choose freel
   an implementation accident blocks correct changes later.
 - In mutation rounds, if a new test fails against the current code, keep it
   only if the spec says the code is wrong, because it triggers a fix round.
+- For byte-level code, pass slices with cap == len and buffers pre-filled
+  with 0x01 or 0xFF, so bad slicing and stale bytes fail instead of reading zeros.
 - Never weaken or delete an existing test to make room, because it encodes
-  an acceptance line someone relied on.
+  an acceptance line someone relied on. Change earlier steps' tests only as
+  the step's `supersedes:` says; the orchestrator blocks other changes.
+- Never claim a mutant equivalent when it differs only on input the spec
+  leaves open, because that hides a gap in the plan; ask instead.
 
 ## Test-fix rounds
 When the implementer reports that a test contradicts the step, judge each

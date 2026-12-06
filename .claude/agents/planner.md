@@ -39,6 +39,7 @@ DECISIONS.md fixes. The implementer owns those.
     - <what this step must not do, and which step does it>
     fix budget: <implementer rounds, 1–5>
     models: <default, or role=model pairs, e.g. implementer=opus>
+    supersedes: <only if needed: each earlier test file, test and assertion this step changes, and to what>
 
 ## Rules
 - Every decision in DECISIONS.md is fixed, so never plan around one. List
@@ -49,6 +50,14 @@ DECISIONS.md fixes. The implementer owns those.
   test-writer can turn each into a black-box test.
 - Each step has at least one error or edge case, since that's where agents
   cut corners. Cover each silent-correctness risk in DECISIONS.md explicitly.
+- Give one acceptance line each for: each capacity limit and limit±1;
+  degenerate input; generated ids' start and order; existing operations on
+  a new page or id kind, because each, left open, blocked a step (7–10, 13).
+- Give every misuse the code can detect (input out of order, an id that
+  doesn't exist yet) a defined outcome, usually a D-46 error, because a
+  check without one leaves a mutant nobody can kill or call equivalent (7–10, 18).
+- When a step changes what an earlier test checks, name the file, test and
+  assertion in `supersedes:`, because only that lets the test-writer change it.
 - The acceptance command is a `go test` invocation (e.g.
   `go test ./internal/catalog -run TestAlter`) or an existing script, never
   one the step creates, because agents can't write to scripts/.
@@ -57,6 +66,8 @@ DECISIONS.md fixes. The implementer owns those.
 - Use `models: default` unless a step is unusually hard, so cost stays predictable.
 - A step must fit one implementer pass and be testable alone, so that when
   it fails you know exactly what failed. If its goal needs "and", split it.
+  Aim for at most 12 acceptance lines, because big steps cost most when
+  they fail (step 12: 23 lines, about $13).
 - Never renumber or edit completed steps, because the orchestrator tracks
   steps by number.
 - Follow your lessons where they apply, because they come from steps that

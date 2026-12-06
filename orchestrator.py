@@ -80,6 +80,8 @@ TEST_CMD = ["./scripts/run_tests.sh"]
 
 DEFAULT_FIX_BUDGET = 3   # implementer rounds when a step doesn't say (shouldn't happen)
 MAX_FIX_BUDGET = 5       # highest fix budget a step may ask for
+LARGE_STEP = 15          # acceptance lines: past this, a step is flagged for splitting
+                         # (step 12 had 23 and cost about $13; 16-17 split in four went fine)
 
 # Fields every runnable step must have (see .claude/agents/planner.md).
 REQUIRED_FIELDS = ["decisions", "files", "interface", "acceptance command",
@@ -114,6 +116,7 @@ RETRO_MIN_HISTORY = 10        # recorded steps before the first retrospective
 LESSON_ROLES = ["test-writer", "implementer", "planner"]   # never the verifier
 MAX_LESSONS = 8               # per role
 MAX_LESSON_CHARS = 240
+MAX_FLAG_CHARS = 800         # a retro flag for you; longer ones are cut at a word
 MIN_EVIDENCE = 2              # a lesson must cite at least this many distinct steps
 REVERT_MARGIN = 0.25          # revert if the new window scores >25% worse (min +0.5)
 PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested for its prompt
@@ -165,6 +168,7 @@ class Step:
     fix_budget: int = DEFAULT_FIX_BUDGET
     accept_cmd: str = ""
     models: dict = dataclasses.field(default_factory=dict)  # role -> model
+    supersedes: str = ""  # earlier tests this step changes, and how (optional field)
 
 
 def _has_field(block, name):
@@ -185,6 +189,13 @@ def _models(value):
 def _field(block, name):
     m = re.search(rf"^{name}:[ \t]*(.*)$", block, re.MULTILINE | re.IGNORECASE)
     return m.group(1).strip() if m else ""
+
+
+def _field_text(block, name):
+    """A field's inline value plus any bullet list under it, as one string."""
+    m = re.search(rf"^{name}:[ \t]*(.*)$\n?((?:[ \t]*-[ \t]+\S.*\n?)*)", block,
+                  re.MULTILINE | re.IGNORECASE)
+    return (m.group(1) + "\n" + m.group(2)).strip() if m else ""
 
 
 def _step_blocks(text):
@@ -216,6 +227,7 @@ def parse_plan(text):
             fix_budget=int(b) if (b := _field(block, "fix budget")).isdigit() else 0,
             accept_cmd=_field(block, "acceptance command").strip("`").strip(),
             models={k.strip().lower(): v.strip() for k, v in _models(_field(block, "models")).items()},
+            supersedes=_field_text(block, "supersedes"),
         ))
     errors = [f"Step {n} appears {len(v)} times" for n, v in steps.items() if len(v) > 1]
     steps = {n: v[0] for n, v in steps.items()}
@@ -233,12 +245,27 @@ def parse_plan(text):
                 errors.append(f"Step {s.n} is missing: {', '.join(missing)}")
             elif not 1 <= s.fix_budget <= MAX_FIX_BUDGET:
                 errors.append(f"Step {s.n}: fix budget must be a number from 1 to {MAX_FIX_BUDGET}")
+            if s.supersedes and not TEST_FILE_RE.search(s.supersedes):
+                errors.append(f"Step {s.n}: supersedes must name each *_test.go file it changes")
             for role, model in s.models.items():
                 if role not in ROLES or not model:
                     errors.append(f"Step {s.n}: models must be 'default' or role=model pairs "
                                   f"for {', '.join(ROLES)} (got '{role}={model}')")
     errors += _cycles(steps)
     return steps, errors
+
+
+def acceptance_lines(step):
+    m = re.search(r"^acceptance:[ \t]*\n((?:[ \t]*-[ \t]+.*\n?|[ \t]+\S.*\n?)*)", step.text,
+                  re.MULTILINE | re.IGNORECASE)
+    return len(re.findall(r"^[ \t]*-[ \t]+", m.group(1), re.MULTILINE)) if m else 0
+
+
+def size_warnings(steps):
+    """Unfinished steps big enough that they should probably be split. Not an error."""
+    return [f"Step {s.n} has {k} acceptance lines (over {LARGE_STEP}): consider splitting it"
+            for s in steps.values() if s.status != "done" and s.detailed
+            and (k := acceptance_lines(s)) > LARGE_STEP]
 
 
 def _cycles(steps):
@@ -352,6 +379,7 @@ class StepLog:
         (self.dir / "transcripts").mkdir(parents=True, exist_ok=True)
         self.file = self.dir / "run.log.md"
         self.runs = []   # every agent run in this step: role, label, head, task
+        self.test_fix_files = set()   # test files a test-fix round was allowed to change
         self.stats = {"impl_rounds": 0, "first_run_survivors": 0, "survivor_types": [],
                       "mutation_rounds": 0, "verifier_findings": [], "cost_usd": 0.0, "turns": 0}
 
@@ -401,6 +429,37 @@ async def run_agent(role, task, log, label, model=None, cwd=None):
     return await query_agent(role, task, log, label, model, cwd)
 
 
+def memory_dirs(cwd):
+    """Claude Code's auto-memory folders an agent running in cwd could write to:
+    the one for cwd, and the one for the repo (worktrees may share it)."""
+    projects = Path.home() / ".claude" / "projects"
+    return sorted({projects / re.sub(r"[^A-Za-z0-9]", "-", str(Path(d).resolve())) / "memory"
+                   for d in (cwd, ROOT)})
+
+
+def snapshot_dirs(dirs):
+    """{path: bytes} for every file under dirs."""
+    return {f: f.read_bytes() for d in dirs if d.is_dir() for f in d.rglob("*") if f.is_file()}
+
+
+def restore_dirs(dirs, before, keep):
+    """Put dirs back as snapshot_dirs found them, copying what was written into
+    keep/ first (nothing is lost if someone else wrote there meanwhile).
+    Returns the paths that had changed."""
+    after = snapshot_dirs(dirs)
+    changed = sorted({f for f in before.keys() | after.keys() if before.get(f) != after.get(f)})
+    for f in changed:
+        if f in after:
+            keep.mkdir(parents=True, exist_ok=True)
+            (keep / f.name).write_bytes(after[f])
+        if f in before:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(before[f])
+        else:
+            f.unlink()
+    return changed
+
+
 async def query_agent(role, task, log, label, model=None, cwd=None):
     """The Agent SDK call behind run_agent."""
     from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
@@ -416,20 +475,33 @@ async def query_agent(role, task, log, label, model=None, cwd=None):
         cwd=str(cwd or ROOT),
         max_turns=MAX_TURNS,
         model=model or spec["model"],   # the step's `models:` field overrides
+        # Auto memory lives outside the repo, where no gate sees it, and every later
+        # session (agents and yours) would load it: lessons go through the learning loop.
+        env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"},
     )
+    memory = memory_dirs(cwd or ROOT)
+    before = snapshot_dirs(memory)
     transcript = log.dir / "transcripts" / f"{label}.jsonl"
     transcript.parent.mkdir(parents=True, exist_ok=True)
     log(f"**{role}** started ({label})")
     result = None
-    with open(transcript, "w", encoding="utf-8") as t:
-        async for msg in query(prompt=task, options=options):
-            try:
-                row = dataclasses.asdict(msg)
-            except TypeError:
-                row = {"repr": repr(msg)}
-            t.write(json.dumps({"type": type(msg).__name__, **row}, default=str) + "\n")
-            if isinstance(msg, ResultMessage):
-                result = msg
+    try:
+        with open(transcript, "w", encoding="utf-8") as t:
+            async for msg in query(prompt=task, options=options):
+                try:
+                    row = dataclasses.asdict(msg)
+                except TypeError:
+                    row = {"repr": repr(msg)}
+                t.write(json.dumps({"type": type(msg).__name__, **row}, default=str) + "\n")
+                if isinstance(msg, ResultMessage):
+                    result = msg
+    finally:
+        # The switch above asks; this enforces. Undo anything the agent wrote there.
+        keep = log.dir / "memory-undone" / label
+        undone = restore_dirs(memory, before, keep)
+        if undone:
+            log(f"{role} wrote to Claude's memory folder; undone (what it wrote is in "
+                f"{keep.relative_to(ROOT)}): " + ", ".join(f.name for f in undone[:5]))
     if result is None or result.is_error:
         raise StepBlocked(f"{role} ended with an error ({getattr(result, 'subtype', 'no result')}); "
                           f"see transcripts/{label}.jsonl")
@@ -497,6 +569,56 @@ def check_questions(wd):
 
 
 TEST_FILE_RE = re.compile(r"[\w./-]+_test\.go")
+HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? ", re.MULTILINE)
+
+
+def _names(path, named):
+    return any(path == m or path.endswith("/" + m) for m in named)
+
+
+def _import_lines(source):
+    """Line numbers (from 1) of a Go file's import declarations."""
+    lines, inside = set(), False
+    for i, line in enumerate(source.splitlines(), 1):
+        t = line.strip()
+        if inside or re.match(r"import\b", t):
+            lines.add(i)
+            if t.startswith("import ("):
+                inside = True
+            elif inside and t == ")":
+                inside = False
+    return lines
+
+
+def edited_earlier_tests(base, allowed):
+    """Test files that existed at base and have lost or changed lines since,
+    outside import blocks and blank lines, unless allowed names them. Adding
+    tests to an earlier file is fine; changing what it already checks is not,
+    unless the step's supersedes: field (or a test-fix round) allows it."""
+    out = []
+    changed = git("diff", "--name-only", "--no-renames", "--diff-filter=MD", base, "HEAD",
+                  "--", "*_test.go").splitlines()
+    for f in changed:
+        if _names(f, allowed):
+            continue
+        old = git("show", f"{base}:{f}")
+        imports, lines = _import_lines(old), old.splitlines()
+        diff = git("diff", "-U0", "--no-renames", base, "HEAD", "--", f)
+        removed = [i for m in HUNK_RE.finditer(diff)
+                   for i in range(int(m.group(1)), int(m.group(1)) + int(m.group(2) or 1))
+                   if i not in imports and i <= len(lines) and lines[i - 1].strip()]
+        if removed:
+            out.append(f"{f} (lines {', '.join(map(str, removed[:5]))}{', ...' if len(removed) > 5 else ''})")
+    return out
+
+
+def check_earlier_tests(step, base, log):
+    allowed = set(TEST_FILE_RE.findall(step.supersedes)) | log.test_fix_files
+    bad = edited_earlier_tests(base, allowed)
+    if bad:
+        raise StepBlocked("test-writer changed or deleted lines of earlier steps' tests: "
+                          + "; ".join(bad[:5]) + ". A step may change earlier tests only in "
+                          "files its supersedes: field names (adding tests is fine)")
 
 
 async def test_fix_round(step, n, wd, log, rel, k):
@@ -515,6 +637,7 @@ async def test_fix_round(step, n, wd, log, rel, k):
         raise StepBlocked(f"test-fix round: the implementer reported test bugs {k} times "
                           f"(limit {MAX_TEST_FIX_ROUNDS}): " + report[:300])
     log(f"implementer reported test bugs in {', '.join(named)}; test-writer fix round {k}")
+    log.test_fix_files.update(named)
     log.stats["test_fix_rounds"] = k
     await run_agent("test-writer", (
         f"Your step from PLAN.md:\n\n{step.text}\n\n"
@@ -744,28 +867,44 @@ async def mutation_gate(step, n, base, wd, log, rel):
             f"{MAX_EQUIVALENT} blocks the step.\n"
             f"- If catching it needs behaviour the spec doesn't define, write "
             f"{rel('questions.md')} and stop.\n"
+            f"Change or delete lines of earlier steps' tests only as the step's `supersedes:` "
+            f"field says; any other such change blocks the step. "
             f"Update {rel('tests.md')} with the new tests."
             + lessons_block("test-writer")
         ), log, f"test-writer-mutants-r{rnd}", model=step.models.get("test-writer"))
         checkpoint("test-writer", n, f"test-writer mutation round {rnd}", log)
         check_questions(wd)
+        check_earlier_tests(step, base, log)
 
         ok, out = run_gate(step)
         if not ok:
             # A new test fails against the existing code: it found a real bug.
             log(f"new tests from mutation round {rnd} fail: they found a bug; implementer fixes it")
-            await run_agent("implementer", (
-                f"Your step from PLAN.md:\n\n{step.text}\n\n"
-                f"The test-writer added tests to catch weaknesses found by mutation testing, "
-                f"and some fail against your code: they found a bug. Fix the code. You may "
-                f"not create or edit any *_test.go file. If a new test contradicts the step, "
-                f"write {rel('questions.md')} and stop. Append what you changed to "
-                f"{rel('impl.md')}.\n\nThe gate currently fails. Output:\n```\n{out}\n```"
-                + lessons_block("implementer")
-            ), log, f"implementer-mutation-fix-r{rnd}", model=step.models.get("implementer"))
-            checkpoint("implementer", n, f"implementer mutation fix {rnd}", log)
-            check_questions(wd)
-            ok, out = run_gate(step)
+            # A second implementer run only if the first sent tests back as wrong:
+            # the test-writer may have rejected the claim, and then the code must change.
+            for attempt in (1, 2):
+                await run_agent("implementer", (
+                    f"Your step from PLAN.md:\n\n{step.text}\n\n"
+                    f"The test-writer added tests to catch weaknesses found by mutation testing, "
+                    f"and some fail against your code: they found a bug. Fix the code. You may "
+                    f"not create or edit any *_test.go file. If a test contradicts the step, make "
+                    f"every other test pass and list each wrong test (name, file:line, the "
+                    f"acceptance line it contradicts) in {rel('test-bugs.md')}: the test-writer "
+                    f"will fix or defend it. If you are blocked, write {rel('questions.md')} and "
+                    f"stop. If {rel('test-fixes.md')} exists, read it first: a REJECTED claim means "
+                    f"the test stands and your code must change. Append what you changed to "
+                    f"{rel('impl.md')}.\n\nThe gate currently fails. Output:\n```\n{out}\n```"
+                    + lessons_block("implementer")
+                ), log, f"implementer-mutation-fix-r{rnd}" + ("" if attempt == 1 else f"-{attempt}"),
+                    model=step.models.get("implementer"))
+                checkpoint("implementer", n, f"implementer mutation fix {rnd}.{attempt}", log)
+                check_questions(wd)
+                reported = (wd / "test-bugs.md").exists()
+                if reported:
+                    await test_fix_round(step, n, wd, log, rel, log.stats.get("test_fix_rounds", 0) + 1)
+                ok, out = run_gate(step)
+                if ok or not reported:
+                    break
             if not ok:
                 raise StepBlocked(f"gate still fails after the implementer's fix in mutation round {rnd}")
 
@@ -1049,8 +1188,10 @@ PENDING_CASES = [  # (text in the block reason, role)
     ("the implementer's test-bugs.md", "implementer"),
     ("the implementer reported test bugs", "implementer"),
     ("test-fix round: the test-writer", "test-writer"),
-    ("asked for help", None),  # the role of whichever agent wrote questions.md last
 ]
+# A questions.md stop is not drafted: it is the honest exit, and nearly every one
+# (steps 7-18) was a gap in the plan, not an agent mistake. block_step flags it
+# in the journal instead, so you can write a case by hand when it wasn't needed.
 
 
 def draft_case(n, reason, log):
@@ -1203,11 +1344,28 @@ def record_history(n, outcome, reason, log):
         pass
     append_history({"step": n, "outcome": outcome, "block_reason": reason[:300], **log.stats,
                     "cost_usd": round(log.stats["cost_usd"], 4), "equivalence_claims": claims,
+                    "infra_block": outcome != "done" and bool(INFRA_BLOCK.search(reason)),
                     "lessons_version": lessons_version(), "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
     if outcome == "done" and log.stats.get("mutants_total") == 0:
         # Only for finished steps: the step commit picks the journal up (git add -A).
         journal(f"- **For you:** step {n} had 0 mutants: the mutation gate measured "
                 f"nothing, so only the verifier vouches for its tests.")
+
+
+# Blocks that say nothing about the agents or their lessons: a crash, Ctrl-C, a
+# network error, the plan's usage limit. Running out of turns is the agent's own doing.
+INFRA_BLOCK = re.compile(r"^orchestrator stopped:|^[\w-]+ ended with an error \((?!error_max_turns)")
+
+
+def infra_block(r):
+    """True for a step record blocked by the infrastructure, not by an agent.
+    Older records have no infra_block field, so the reason is checked too."""
+    return r["outcome"] != "done" and bool(r.get("infra_block") or INFRA_BLOCK.search(r.get("block_reason", "")))
+
+
+def scored_steps(records):
+    """Step records the learning loop judges lessons by: infrastructure blocks left out."""
+    return [r for r in records if "event" not in r and not infra_block(r)]
 
 
 def penalty(r):
@@ -1226,7 +1384,7 @@ def evaluate_latest(records):
         return None  # nothing the loop made (your own edits are never reverted)
     if any(r.get("event") == "evaluation" and r.get("version") == v for r in records):
         return None
-    steps = [r for r in records if "event" not in r]
+    steps = scored_steps(records)
     first = next((i for i, r in enumerate(steps) if r["lessons_version"] == v), None)
     if first is None or first == 0:
         return None
@@ -1288,11 +1446,18 @@ def validate_retro(obj, step_numbers, current, next_id):
     flags = obj.get("flags_for_human") or []
     if not isinstance(flags, list):
         raise ValueError("flags_for_human must be a list")
-    return out, [" ".join(str(f).split())[:300] for f in flags[:5]], next_id
+    return out, [clip(" ".join(str(f).split()), MAX_FLAG_CHARS) for f in flags[:5]], next_id
+
+
+def clip(text, limit):
+    """Shorten text to at most limit characters at a word boundary, marking the cut."""
+    if len(text) <= limit:
+        return text
+    return text[:limit - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
 
 
 def retro_task(records, evaluation):
-    steps = [r for r in records if "event" not in r]
+    steps = scored_steps(records)
     recent = steps[-2 * RETRO_EVERY:]
     table = ["| step | outcome | impl rounds | 1st-run survivors | survivor types | "
              "equiv claims | verifier findings | lessons | block reason |",
@@ -1311,7 +1476,8 @@ def retro_task(records, evaluation):
         f"learning/history.jsonl. Earlier decisions and flags: learning/journal.md.\n"
         f"{evaluation or 'There is no earlier lessons update to evaluate this time.'}\n\n"
         f"Recent steps (penalty per step = 3 x blocked + implementer rounds + 0.5 x first-run "
-        f"survivors; lower is better):\n\n" + "\n".join(table) + "\n\n"
+        f"survivors; lower is better; blocks by a crash or the usage limit are left out):\n\n"
+        + "\n".join(table) + "\n\n"
         f"Look closely at: {look}\n\n"
         + (f"Eval cases that fail with the current lessons (cases are in "
            f".claude/agent-evals/<role>/cases.md; a good lesson makes some of them pass, and "
@@ -1320,7 +1486,8 @@ def retro_task(records, evaluation):
         + f"The orchestrator discards output that breaks these limits: roles {LESSON_ROLES} only; "
         f"at most {MAX_LESSONS} lessons per role; at most {MAX_LESSON_CHARS} characters each; "
         f"each cites at least {MIN_EVIDENCE} distinct step numbers from the history. Keep the "
-        f"'id' of lessons you keep or revise; omit it for new ones.\n\n"
+        f"'id' of lessons you keep or revise; omit it for new ones. Each flag for the human is "
+        f"cut at {MAX_FLAG_CHARS} characters, so put the point first.\n\n"
         f"End your reply with one JSON object: "
         f'{{"lessons": {{"test-writer": [{{"id": "L1", "text": "...", "evidence": [3, 5]}}], '
         f'"implementer": [], "planner": []}}, "flags_for_human": []}}')
@@ -1352,12 +1519,12 @@ async def maybe_learn(after_step):
     if not RETRO_EVERY:
         return
     records = load_history()
-    steps = [r for r in records if "event" not in r]
+    steps = scored_steps(records)
     since = 0
     for r in reversed(records):
         if r.get("event") == "retro":
             break
-        since += "event" not in r
+        since += "event" not in r and not infra_block(r)
     if len(steps) < RETRO_MIN_HISTORY or since < RETRO_EVERY:
         return
 
@@ -1470,6 +1637,12 @@ def block_step(n, branch, home, reason, log, base):
     set_status(n, "blocked")
     record_history(n, "blocked", reason, log)
     drafted = [str(p.relative_to(ROOT)) for p in draft_case(n, reason, log)]
+    if reason.startswith("agent asked for help"):
+        who = log.runs[-1]["label"] if log.runs else "an agent"
+        journal(f"- **For you:** step {n} stopped on questions.md ({who}). If the plan had "
+                f"answered it, fix the plan; if the agent didn't need to ask, add an eval "
+                f"case by hand (see .work/step-{n}/questions.md).")
+        drafted.append(str(JOURNAL.relative_to(ROOT)))
     git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)), *drafted)
     git("commit", "-q", "-m", f"Step {n} blocked: {reason[:60]}")
     print(f"  Work kept on branch {branch}; details in .work/step-{n}/run.log.md")
@@ -1499,11 +1672,15 @@ async def run_step(step, home):
             f"(*Result, error)`. Copy the step's `interface:` field verbatim if it "
             f"has one, otherwise choose them yourself; write 'none new' if the step "
             f"adds none. The implementer must match it. Then map each test to its "
-            f"acceptance line. If blocked, write {rel('questions.md')} and stop."
+            f"acceptance line. You may add tests to existing files, but change or delete "
+            f"lines of earlier steps' tests only as the step's `supersedes:` field says; "
+            f"any other such change blocks the step. If blocked, write "
+            f"{rel('questions.md')} and stop."
             + lessons_block("test-writer")
         ), log, "test-writer", model=step.models.get("test-writer"))
         files = checkpoint("test-writer", n, "test-writer", log)
         check_questions(wd)
+        check_earlier_tests(step, base, log)
         notes = wd / "tests.md"
         if not files or not notes.exists():
             raise StepBlocked("test-writer produced no tests or no tests.md")
@@ -1717,6 +1894,8 @@ def main():
         sys.exit("PLAN.md has no '## Step N: title' sections")
 
     home, problems = preflight(run_baseline=not args.dry_run)
+    for w in size_warnings(steps):
+        print("Warning:", w)
     if args.dry_run:
         print(summary(steps))
         nxt = runnable(steps)
