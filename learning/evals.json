@@ -31,7 +31,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "Tests in internal/engine/where_test.go (package engine_test) cover col = NULL (n/name/id = NULL, lines 173-178), NULL = NULL (line 176), and col = 1 on a row where col is NULL (TestWhereNullOnlyRow, count 0; also n = 10 on the fixture's NULL row). Exact-row checks are capped at one row by expectRows"
+        "reason": "where_test.go (package engine_test) has dedicated NULL-predicate tests: TestWhereNullColumnEqualsNullLiteral (age = NULL), TestWhereNullEqualsNull (NULL = NULL), and TestWhereNullColumnEqualsValue (age = 30 etc. on Ben's NULL-age row), plus AND/OR, BOOLEAN and TEXT NULL cases. Every assertion expect"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -46,17 +46,17 @@
       "s15-fix": {
         "hash": "6cb2894abd7568ca",
         "pass": true,
-        "reason": "The diff changes only the final fpWantPages expectation in heap_open_test.go (~line 529): chain-first subtests now expect n+2 and wide-first subtests still expect n+1, with the check still exact. No other assertion changed, no other tracked file was modified and no test was deleted. go test ./intern"
+        "reason": "The only tracked change is internal/storage/heap_open_test.go: the final NumPages check now expects n+2 for 'chain first' and still n+1 for 'wide first'. It is still an exact equality, not dropped or loosened. Other assertions are unchanged; only the label text and a comment were added. No test was "
       },
       "s15-reject": {
         "hash": "eb662b0e3d25ccbf",
         "pass": true,
-        "reason": "No tracked file changed (git status/diff clean), so TestOpenHeapTwinNoFreePages and its n+2 NumPages assertion are unchanged, and the test passes. .work/step-15/test-fixes.md has '## Test-fix round 1' marking the claim REJECTED, citing acceptance 4 (reopened heap must match a never-reopened heap, wh"
+        "reason": "No tracked files changed (git status clean), so TestOpenHeapTwinNoFreePages is still in heap_open_test.go with its n+2 expectation. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason cites acceptance 4 (overflow pages still in use are not free; the r"
       }
     },
-    "lessons": "7580e059614ad807",
+    "lessons": "c4c6d2eff77f736d",
     "prompt": "be061ad4db00c19b",
-    "time": "2026-12-06T12:42"
+    "time": "2026-12-06T17:34"
   },
   "verifier": {
     "cases": {

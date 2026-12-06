@@ -58,3 +58,10 @@ Lessons update e6aa4ab5 was REVERTED: penalty 3.20 per step over steps 16–18 w
 
 ## 2026-12-06 17:24
 Evals: test-writer: 5/6 pass (prompt or lessons changed); REGRESSED: s15-fix; implementer: 3/3 pass (prompt or lessons changed).
+
+## 2026-12-06 17:34
+Retrospective after step 18: lessons updated to c7d3d520: added none, removed none, revised ['L3', 'L4'].
+- **For you:** Step 18 is blocked on Q in .work/step-18/questions.md: should clearing or deleting a slot >= the page's slot count (Change applied before the one creating that slot) be a defined ExecError? If not, apply.go:225 needs an explicit exception, because 3 equivalence claims already exist (lines 50, 77, 90
+- **For you:** The plan format has no way to mark a defensive check as deliberately undefined or unreachable, so a mutant on it can neither be killed nor claimed equivalent. Steps 7-10 and 18 all blocked this way. Consider a field, or a gate rule, for checks the step explicitly leaves undefined.
+- **For you:** The revert of e6aa4ab5 was partly noise: step 17's block was the 5-hour usage limit, which adds 3 penalty points unrelated to the lessons. Consider leaving orchestrator/usage-limit blocks out of the penalty.
+- **For you:** The planner lesson L4 only reaches steps planned after it changed. Steps 19+ were probably planned earlier, so consider re-running the planner over them, or checking that their out-of-order and error cases are defined.
