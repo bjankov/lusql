@@ -24,10 +24,11 @@ type RID struct {
 // overflow chains are kept, ascending, in free, and every page allocation
 // takes the lowest of them before growing the file.
 type Heap struct {
-	pool  *Pool
-	file  FileID
-	free  []PageID
-	batch *Batch // the open batch, if any (see Begin)
+	pool    *Pool
+	file    FileID
+	free    []PageID
+	batch   *Batch // the open batch, if any (see Begin)
+	pending int    // Applies a committed batch still waits for (see Commit)
 }
 
 // NewHeap creates an empty heap in a new file of p.
@@ -71,10 +72,11 @@ func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	return rid, err
 }
 
-// writable refuses a direct write while a batch is open (see Begin).
+// writable refuses a direct write or a Begin while the heap has a batch: one
+// open, or committed with Applies pending (see Begin).
 func (h *Heap) writable(op string) error {
-	if h.batch != nil {
-		return &dberr.ExecError{Msg: fmt.Sprintf("heap %s: a batch is open", op)}
+	if h.batch != nil || h.pending > 0 {
+		return &dberr.ExecError{Msg: fmt.Sprintf("heap %s: a batch is open or waiting for Applies", op)}
 	}
 	return nil
 }

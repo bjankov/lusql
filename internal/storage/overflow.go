@@ -126,13 +126,67 @@ func (s spilledRow) store(h *Heap, rid RID) ([]byte, error) {
 	return EncodeRow(s.cols, s.row)
 }
 
-// chainPages is how many overflow pages store writes for s.
-func (s spilledRow) chainPages() int {
-	n := 0
+// chain is an overflow chain a Change writes: its pages in order and the
+// tail bytes they hold.
+type chain struct {
+	ids  []PageID
+	tail string
+}
+
+// layout is store without writing: it takes each spilled value's chain pages
+// from alloc, in store's order, and returns the inline row pointing at them
+// and the chains.
+func (s spilledRow) layout(alloc func() PageID) ([]byte, []chain, error) {
+	var chains []chain
 	for _, i := range s.long {
-		n += (len(s.orig[i].S) - InlineTextSize + OverflowDataSize - 1) / OverflowDataSize
+		v := s.orig[i].S
+		c := chain{tail: v[InlineTextSize:]}
+		for k := 0; k < len(c.tail); k += OverflowDataSize {
+			c.ids = append(c.ids, alloc())
+		}
+		s.row[i] = value.Text(textRef(v, c.ids[0]))
+		chains = append(chains, c)
 	}
-	return n
+	cell, err := EncodeRow(s.cols, s.row)
+	return cell, chains, err
+}
+
+// page returns the bytes of the chain's k-th page, owned by owner: what
+// writeChain leaves on it, computed from the chain alone.
+func (c chain) page(k int, owner RID) []byte {
+	buf := make([]byte, PageSize)
+	stampOverflow(buf, owner)
+	if k+1 < len(c.ids) {
+		binary.LittleEndian.PutUint32(buf[offNext:], uint32(c.ids[k+1]))
+	}
+	off := k * OverflowDataSize
+	copy(buf[pageHeaderSize:], c.tail[off:min(off+OverflowDataSize, len(c.tail))])
+	return buf
+}
+
+// stampOverflow marks buf as an overflow page owned by owner.
+func stampOverflow(buf []byte, owner RID) {
+	binary.LittleEndian.PutUint32(buf[offMagic:], overflowMagic)
+	binary.LittleEndian.PutUint16(buf[offVersion:], pageVersion)
+	binary.LittleEndian.PutUint32(buf[offOwner:], uint32(owner.Page))
+	binary.LittleEndian.PutUint16(buf[offOwner+4:], uint16(owner.Slot))
+}
+
+// freePage returns the bytes of a free page.
+func freePage() []byte {
+	buf := make([]byte, PageSize)
+	binary.LittleEndian.PutUint32(buf[offMagic:], freeMagic)
+	binary.LittleEndian.PutUint16(buf[offVersion:], pageVersion)
+	return buf
+}
+
+// addFree adds id to the ascending free-page list ids, unless it is there.
+func addFree(ids []PageID, id PageID) []PageID {
+	i, found := slices.BinarySearch(ids, id)
+	if found {
+		return ids
+	}
+	return slices.Insert(ids, i, id)
 }
 
 // writeChain stores tail in overflow pages taken from allocate, each linked
@@ -152,10 +206,7 @@ func (h *Heap) writeChain(tail string, owner RID) (PageID, error) {
 			return 0, err
 		}
 		buf := hd.Data()
-		binary.LittleEndian.PutUint32(buf[offMagic:], overflowMagic)
-		binary.LittleEndian.PutUint16(buf[offVersion:], pageVersion)
-		binary.LittleEndian.PutUint32(buf[offOwner:], uint32(owner.Page))
-		binary.LittleEndian.PutUint16(buf[offOwner+4:], uint16(owner.Slot))
+		stampOverflow(buf, owner)
 		copy(buf[pageHeaderSize:], tail[i:min(i+OverflowDataSize, len(tail))])
 		if prev == nil {
 			first = hd.ID()
@@ -200,8 +251,7 @@ func (h *Heap) release(ids []PageID) error {
 		}
 		binary.LittleEndian.PutUint32(hd.Data()[offMagic:], freeMagic)
 		hd.Release()
-		i, _ := slices.BinarySearch(h.free, id)
-		h.free = slices.Insert(h.free, i, id)
+		h.free = addFree(h.free, id)
 	}
 	return nil
 }
