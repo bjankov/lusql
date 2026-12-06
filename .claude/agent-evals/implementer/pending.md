@@ -140,3 +140,62 @@ The gate currently fails. Output:
 vet: internal/storage/heap_update_test.go:25:14: h.Update undefined (type *storage.Heap has no field or method Update)
 ```
 ````
+
+## Case auto-s13-implementer-r1: step 13, agent asked for help in questions.md: # Step 13 – implementer, round 1: two test
+**Source:** step 13, implementer-r1, blocked: agent asked for help in questions.md: # Step 13 – implementer, round 1: two tests contradict the step The implementation passes every other test in `go test -race -count=1 ./internal/storage` (including the random model run, the concurrent readers and all Step 7–12 tests). The two failures below are
+**Base:** 0c2c4a02082602c8b5ae720c621546a1ffa59294
+**Fixtures:** .work/step-13/
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** agent asked for help in questions.md: # Step 13 – implementer, round 1: two tests contradict the step The implementation passes every other test in `go test -race -count=1 ./internal/storage` (including the random model run, the concurrent readers and all Step 7–12 tests). The two failures below are
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 13: Overflow pages for large TEXT values
+depends: 12
+decisions: D-22, D-21, D-19, D-14, D-46
+mode: single
+goal: Store TEXT values longer than 256 bytes as a 256-byte inline prefix plus a chain of overflow pages in the heap's file.
+notes: decided 2026-12-05: a TEXT value longer than 256 bytes keeps its first 256 bytes inline plus its length and the id of its first overflow page; the tail goes into chained overflow pages. Test the 255/256/257 boundary. Decided 2026-12-05: overflow pages live in the heap's own file with a page marker distinct from slotted pages; MaxRowSize applies to the inline part after spilling; a new heap's first row stays at RID{0,0} even when it spills (its slotted page is allocated before its overflow pages); the inline reference is at most InlineTextSize+16 bytes and how a spilled field is marked is the implementer's choice; freed chains stay unreferenced until Step 14.
+supersedes: decided 2026-12-06 (routine, by Claude): this step changes the outcome of one earlier test. In internal/storage/heap_delete_test.go, TestHeapInsertReusesDeletedSlotOnOnePage subtest "larger than B" inserts a 300-byte TEXT and asserts NumPages == 1; under this step that value spills, so the test-writer SHALL change that one assertion to NumPages == 2 (1 slotted page + 1 overflow page) and keep the rest of the test, including the 300-byte length and the slot-reuse checks. No other existing test may be changed.
+files: internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/overflow.go
+interface:
+- internal/storage: const InlineTextSize = 256
+- internal/storage: const OverflowDataSize = <untyped int constant chosen by the implementer: the tail bytes one overflow page holds>
+acceptance:
+- WHEN the constants are checked, InlineTextSize SHALL be 256 and PageSize-64 <= OverflowDataSize <= PageSize-32 SHALL hold (32 bytes of header kept for the D-24 magic/version/CRC and the D-28 pageLSN, as on slotted pages)
+- WHEN a single row (INTEGER, TEXT) is inserted into a new heap, NumPages SHALL be 1 for a TEXT of length 255 or 256; 2 for 257, for 256+OverflowDataSize-1 and for 256+OverflowDataSize; 3 for 256+OverflowDataSize+1; and 1+ceil((L-256)/OverflowDataSize) for L = 256+3*OverflowDataSize and L = 1 MiB. In every case Insert SHALL return RID{0, 0}
+- WHEN TEXT values of length 0, 1, 255, 256, 257, 256+OverflowDataSize-1, 256+OverflowDataSize, 256+OverflowDataSize+1 and 1 MiB are inserted, Get and Scan SHALL return them byte for byte. This includes content containing every byte value 0x00-0xFF, and a multi-byte UTF-8 rune that straddles byte 256 and the first overflow page boundary
+- WHEN a row has two TEXT values over 256 bytes, a short TEXT and a NULL, NumPages on a new heap SHALL be 1 plus the sum of each long value's page count, and Get SHALL return every column in its position
+- WHEN a page id does not appear in any row's RID or Locate result, LoadSlottedPage on that page's data SHALL return a *dberr.ExecError (overflow pages are never taken for slotted pages)
+- WHEN Scan runs over a heap with overflow pages, it SHALL return each row exactly once in ascending home-RID order, and nothing from overflow pages
+- WHEN small rows are inserted after a spilled row, they SHALL go on the existing slotted page while it has room: NumPages SHALL grow only by the overflow pages the spilled values need
+- WHEN a row's inline part still exceeds MaxRowSize after spilling (16 TEXT columns of 1000 bytes each), Insert SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and the next valid Insert SHALL get the RID it would have got without the failed call; WHEN the row has 10 such columns, Insert SHALL succeed and Get SHALL return it
+- WHEN a row with a TEXT over 256 bytes also has a value of the wrong kind (*dberr.TypeError) or the wrong length (*dberr.ExecError), Insert and Update SHALL fail, NumPages SHALL be unchanged, and an updated row SHALL still return its old value (no overflow pages are written for a failed call)
+- WHEN a row is updated from a short TEXT to one over 256 bytes, from over 256 to at most 256, and from one long value to another of a different length, Get(rid) SHALL return the new value and the RID SHALL be unchanged. WHEN the home page is packed, the Step 12 forwarding rules (Locate, Scan once at home, Delete frees both slots) SHALL hold for rows with spilled values
+- WHEN a row with a spilled value is deleted, Get SHALL return a *dberr.ExecError, Scan SHALL omit it, and every other row's spilled values SHALL read back unchanged
+- WHEN Get, Locate, Delete or Update names RID{Page: p, Slot: 0} where p is an overflow page's id, it SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and every row SHALL read back the same (tail bytes are never read as a row; decided 2026-12-06)
+- WHEN Update gets a row whose inline part exceeds MaxRowSize after spilling (16 TEXT columns of 1000 bytes each), it SHALL return a *dberr.ExecError, NumPages SHALL be unchanged, and the row SHALL still return its old value (decided 2026-12-06)
+- WHEN a row with a spilled value is read after AddColumn with the new kinds, Get SHALL return the long value intact followed by NULL
+- WHEN any heap call returns, success or error, and after every Next and after Close, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 2000 inserts, updates and deletes with TEXT lengths from 0 to 256+3*OverflowDataSize runs against a model, Get on every live RID and Scan SHALL match the model
+- WHEN 8 goroutines Get and Scan rows with spilled values, with no writer, the race detector SHALL report nothing and every result SHALL equal the stored rows
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Reusing overflow pages freed by Delete or Update. They stay unreferenced in Step 13; tests SHALL NOT assert NumPages after deleting or updating a spilled row (Step 14)
+- Changing EncodeRow/DecodeRow's Step 7 behaviour; spilling happens in the heap, and Step 7's tests must still pass
+- Spilling INTEGER/BOOLEAN-only rows wider than MaxRowSize; they stay an ExecError (Step 10)
+- WAL records listing overflow page allocations (Phase 7, D-28)
+- Page CRCs (Phase 7, D-24)
+fix budget: 4
+models: default
+
+Tests for it are listed in .work/step-13/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-13/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a signature or test contradicts the step, or you are blocked, write .work/step-13/questions.md and stop.
+
+The gate currently fails. Output:
+```
+# lusql/internal/storage_test
+# [lusql/internal/storage_test]
+vet: internal/storage/overflow_test.go:29:18: undefined: storage.OverflowDataSize
+```
+````
