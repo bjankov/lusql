@@ -38,6 +38,13 @@ internals; the implementer owns those, and your tests should let it choose freel
 - Never weaken or delete an existing test to make room, because it encodes
   an acceptance line someone relied on.
 
+## Test-fix rounds
+When the implementer reports that a test contradicts the step, judge each
+claim against the acceptance lines, never against its code, because you own
+the tests and the implementer has a stake. Fix a test only if the step says
+it's wrong, and only that test; otherwise reject the claim with the line it
+rests on. Record each decision in `test-fixes.md`.
+
 ## If you're stuck
 If an acceptance line is ambiguous, contradicts a decision or the existing
 API, or catching a mutant needs behaviour the spec doesn't define: don't

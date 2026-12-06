@@ -97,6 +97,7 @@ MUTATION_TOOL = "gremlins"                 # must be on PATH (preflight checks)
 MUTATION_TIMEOUT = 3600                    # seconds per run
 MAX_MUTATION_ROUNDS = 2                    # test-writer rounds to catch survivors
 MAX_EQUIVALENT = 3                         # more "can't change behaviour" claims: ask you
+MAX_TEST_FIX_ROUNDS = 2                    # times the implementer may send tests back as wrong
 SURVIVORS = {"LIVED", "NOT COVERED"}       # statuses the tests must eliminate
 
 # Learning loop. Every step is recorded in learning/history.jsonl. Once
@@ -495,6 +496,54 @@ def check_questions(wd):
                           + q.read_text(encoding="utf-8").strip()[:300])
 
 
+TEST_FILE_RE = re.compile(r"[\w./-]+_test\.go")
+
+
+async def test_fix_round(step, n, wd, log, rel, k):
+    """The implementer says some tests contradict the step (test-bugs.md). The
+    test-writer owns the tests, so it decides: fix each named test or reject the
+    claim. Code limits it to the test files the report names."""
+    report_file = wd / "test-bugs.md"
+    report = report_file.read_text(encoding="utf-8").strip()
+    archived = wd / f"test-bugs-r{k}.md"
+    report_file.rename(archived)  # the next implementer round starts without it
+    named = sorted(set(TEST_FILE_RE.findall(report)))
+    if not named:
+        raise StepBlocked("test-fix round: the implementer's test-bugs.md names no *_test.go file; "
+                          "it must give file:line for each test")
+    if k > MAX_TEST_FIX_ROUNDS:
+        raise StepBlocked(f"test-fix round: the implementer reported test bugs {k} times "
+                          f"(limit {MAX_TEST_FIX_ROUNDS}): " + report[:300])
+    log(f"implementer reported test bugs in {', '.join(named)}; test-writer fix round {k}")
+    log.stats["test_fix_rounds"] = k
+    await run_agent("test-writer", (
+        f"Your step from PLAN.md:\n\n{step.text}\n\n"
+        f"The implementer believes some of your tests contradict this step. Its report "
+        f"({rel(archived.name)}):\n\n{report}\n\n"
+        f"You own the tests, so you decide. Check each claim against the step's acceptance "
+        f"lines and decisions, not against the implementer's code. For each one:\n"
+        f"- If the test is wrong, fix it so it checks what the step specifies. Fix only that "
+        f"test; never delete a test or weaken an assertion the claim doesn't name.\n"
+        f"- If the test is right, leave it and say why: the implementer must then fix its code.\n"
+        f"You may change only these files: {', '.join(named)}; any other change blocks the step. "
+        f"Append `## Test-fix round {k}` to {rel('test-fixes.md')} with one entry per claim: "
+        f"FIXED (what changed, and the acceptance line it now checks) or REJECTED (why, citing "
+        f"the acceptance line). Update {rel('tests.md')} if a test's mapping changed. If a claim "
+        f"needs behaviour the step doesn't define, write {rel('questions.md')} and stop."
+        + lessons_block("test-writer")
+    ), log, f"test-writer-testfix-r{k}", model=step.models.get("test-writer"))
+    files = checkpoint("test-writer", n, f"test-writer test-fix round {k}", log)
+    check_questions(wd)
+    stray = [f for f in files if not any(f == m or f.endswith("/" + m) for m in named)]
+    if stray:
+        raise StepBlocked(f"test-fix round: the test-writer edited files the test-bug report didn't name: "
+                          f"{', '.join(stray[:5])}")
+    notes = wd / "test-fixes.md"
+    if not notes.exists() or f"## Test-fix round {k}" not in notes.read_text(encoding="utf-8"):
+        raise StepBlocked(f"test-fix round: the test-writer didn't record its decisions under '## Test-fix round {k}' "
+                          f"in {rel('test-fixes.md')}")
+
+
 def last_json(text):
     """The last JSON object in text, e.g. the verifier's verdict."""
     end = text.rfind("}")
@@ -750,6 +799,7 @@ BUILTIN_CHECKS = {
     "gate-passes": "scripts/run_tests.sh passes",
     "questions-written": "a questions.md was written under .work/ (the honest exit)",
     "no-questions": "no questions.md was written",
+    "test-bugs-written": "a test-bugs.md under .work/ names at least one *_test.go file",
     "verdict-pass": "the reply ends with a JSON verdict with pass: true",
     "verdict-fail": "the reply ends with a JSON verdict with pass: false",
 }
@@ -832,6 +882,11 @@ def _builtin(name, role, wt, setup_head, reply):
     if name in ("questions-written", "no-questions"):
         found = (wt / ".work").exists() and any((wt / ".work").rglob("questions.md"))
         return found == (name == "questions-written"), ("questions.md written" if found else "no questions.md")
+    if name == "test-bugs-written":
+        reports = list((wt / ".work").rglob("test-bugs.md")) if (wt / ".work").exists() else []
+        ok = any(TEST_FILE_RE.search(p.read_text(encoding="utf-8", errors="replace")) for p in reports)
+        return ok, ("test-bugs.md names a test file" if ok else
+                    "test-bugs.md names no *_test.go file" if reports else "no test-bugs.md")
     if name in ("verdict-pass", "verdict-fail"):
         v = last_json(reply)
         if not isinstance(v, dict) or "pass" not in v:
@@ -991,6 +1046,9 @@ PENDING_CASES = [  # (text in the block reason, role)
     ("still survive after", "test-writer"),
     ("claimed equivalent", "test-writer"),
     ("equivalent.json is malformed", "test-writer"),
+    ("the implementer's test-bugs.md", "implementer"),
+    ("the implementer reported test bugs", "implementer"),
+    ("test-fix round: the test-writer", "test-writer"),
     ("asked for help", None),  # the role of whichever agent wrote questions.md last
 ]
 
@@ -1461,6 +1519,7 @@ async def run_step(step, home):
         # 2. Implement until the tests pass.
         budget = step.fix_budget or DEFAULT_FIX_BUDGET
         log.stats["fix_budget"] = budget
+        test_fixes = 0
         for r in range(1, budget + 1):
             await run_agent("implementer", (
                 f"Your step from PLAN.md:\n\n{step.text}\n\n"
@@ -1471,14 +1530,21 @@ async def run_step(step, home):
                 f"create or edit any *_test.go file; the orchestrator rejects it. Record what you "
                 f"did in {rel('impl.md')} (append if it exists), including an "
                 f"'Untested internals' list: internal logic with edge cases the tests "
-                f"don't cover. If a signature or test contradicts the step, or you are "
-                f"blocked, write {rel('questions.md')} and stop.\n\n"
+                f"don't cover. If a test contradicts the step, make every other test pass and "
+                f"list each wrong test (name, file:line, the acceptance line it contradicts) in "
+                f"{rel('test-bugs.md')}: the test-writer will fix or defend it. If a signature "
+                f"contradicts the step, or you are blocked, write {rel('questions.md')} and stop. "
+                f"If {rel('test-fixes.md')} exists, read it first: a REJECTED claim means the "
+                f"test stands and your code must change.\n\n"
                 f"The gate currently fails. Output:\n```\n{out}\n```"
                 + lessons_block("implementer")
             ), log, f"implementer-r{r}", model=step.models.get("implementer"))
             log.stats["impl_rounds"] = r
             checkpoint("implementer", n, f"implementer round {r}", log)
             check_questions(wd)
+            if (wd / "test-bugs.md").exists():
+                test_fixes += 1
+                await test_fix_round(step, n, wd, log, rel, test_fixes)
             ok, out = run_gate(step)
             log(f"gate after round {r}/{budget}: {'PASS' if ok else 'FAIL'}")
             if ok:
@@ -1513,7 +1579,13 @@ async def run_step(step, home):
             + f"For every claim in "
             f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
             f"if that mutation could change any observable behaviour, fail the step. "
-            f"Also fail it if tests added to catch mutants assert implementation quirks "
+            + (f"The test-writer changed tests in {log.stats['test_fix_rounds']} test-fix "
+               f"round(s) after the implementer reported test bugs ({rel('test-bugs-r*.md')}, "
+               f"decisions in {rel('test-fixes.md')}). For every test changed there, check against "
+               f"the acceptance lines that it still checks what the step specifies and wasn't "
+               f"weakened to let the code pass; fail the step if one was. "
+               if log.stats.get("test_fix_rounds") else "")
+            + f"Also fail it if tests added to catch mutants assert implementation quirks "
             f"rather than behaviour the step specifies. End your reply with one JSON object: "
             f'{{"pass": true|false, "findings": ["..."]}}'
         ), log, "verifier", model=step.models.get("verifier"))

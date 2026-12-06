@@ -56,6 +56,13 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
 3. **implementer** makes the gate pass: `run_tests.sh`, then the step's
    `acceptance command`, within the step's `fix budget` of rounds, getting
    the gate output after each failed round. Non-test `.go` files only.
+   **Test-fix round**: if the implementer thinks a test contradicts the
+   step, it makes every other test pass and lists the test (file:line,
+   acceptance line) in `test-bugs.md`. The test-writer then fixes that test
+   or rejects the claim, recording each in `test-fixes.md`; code limits it to
+   the test files the report names, and allows 2 such rounds per step. The
+   verifier checks that no fixed test was weakened. Before this, one wrong
+   test meant blocking and rerunning the whole step (steps 13 and 15).
 4. **Mutation gate**: Gremlins mutates the lines changed since the step's
    base. Surviving mutants go back to the test-writer (up to 2 rounds), which
    adds tests or claims a mutant equivalent in `equivalent.json` (max 3). A

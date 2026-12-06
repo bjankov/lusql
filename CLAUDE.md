@@ -79,6 +79,8 @@ Each step has a folder `.work/step-<N>/`. These names are fixed, because
 | `tests.md` | test-writer | Starts with `## Interface`: each package path and the exact exported signatures the tests use. Then each test → the acceptance line it covers. |
 | `impl.md` | implementer | Files changed, decisions and why, and an **Untested internals** list: internal logic with edge cases the tests don't reach |
 | `questions.md` | any agent | Blockers. **If this file exists, the step is blocked.** |
+| `test-bugs.md` | implementer | Tests it believes contradict the step (name, file:line, the acceptance line). Triggers a test-fix round instead of a block. |
+| `test-fixes.md` | test-writer | Per test-fix round: each claim FIXED (what changed) or REJECTED (why, citing the acceptance line) |
 | `mutation.json` | orchestrator | Latest Gremlins report (earlier runs: `mutation-r<N>.json`) |
 | `equivalent.json` | test-writer | Mutants that can't change behaviour, each with a reason (see below) |
 | `verify.json` | orchestrator | Saved from the verifier's final message (see below) |

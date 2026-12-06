@@ -47,11 +47,15 @@ Append to `.work/step-<N>/impl.md`:
   runs and makes tests flaky (D-45).
 
 ## If you're stuck
-If a test or Interface signature contradicts the step or a decision, a test
-looks wrong, or passing would need a dependency or a protected file: don't
-work around it. Write the exact conflict (test name, file:line, D-number) to
-`.work/step-<N>/questions.md` and stop. Code bent to fit a wrong test passes
-the gates and ships the wrong behaviour.
+If a test contradicts the step or a decision, don't bend the code to fit it:
+make every other test pass, then list each wrong test (name, file:line, the
+acceptance line or D-number it contradicts) in `.work/step-<N>/test-bugs.md`.
+The test-writer owns the tests and will fix or defend each one; if it
+defends one (`test-fixes.md` says REJECTED), your code must change. If an
+Interface signature contradicts the step, or passing would need a dependency
+or a protected file, write the conflict to `.work/step-<N>/questions.md` and
+stop. Code bent to fit a wrong test passes the gates and ships the wrong
+behaviour.
 
 ## Done means
 - [ ] `./scripts/run_tests.sh` and the step's acceptance command both exit 0
