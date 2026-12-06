@@ -112,60 +112,36 @@ func spill(cols []value.Kind, row []value.Value) (spilledRow, []byte, error) {
 	return s, cell, nil
 }
 
-// store writes the chain of every spilled value to h, owned by the row whose
-// home is rid, and returns the encoded inline row pointing at them.
-func (s spilledRow) store(h *Heap, rid RID) ([]byte, error) {
+// chains assigns ids, in order, to the chains of s's spilled values, and
+// returns the chains and the encoded inline row pointing at them. ids holds
+// exactly chainPages ids.
+func (s spilledRow) chains(ids []PageID) ([]chain, []byte) {
+	var out []chain
 	for _, i := range s.long {
 		v := s.orig[i].S
-		first, err := h.writeChain(v[InlineTextSize:], rid)
-		if err != nil {
-			return nil, err
-		}
-		s.row[i] = value.Text(textRef(v, first))
+		n := tailPages(len(v))
+		out = append(out, chain{pages: slices.Clone(ids[:n]), tail: v[InlineTextSize:]})
+		s.row[i] = value.Text(textRef(v, ids[0]))
+		ids = ids[n:]
 	}
-	return EncodeRow(s.cols, s.row)
+	// spill encoded the same row with other page ids, so this can't fail.
+	row, _ := EncodeRow(s.cols, s.row)
+	return out, row
 }
 
-// chainPages is how many overflow pages store writes for s.
+// tailPages is how many overflow pages the tail of an n-byte spilled value
+// takes.
+func tailPages(n int) int {
+	return (n - InlineTextSize + OverflowDataSize - 1) / OverflowDataSize
+}
+
+// chainPages is how many overflow pages the chains of s take.
 func (s spilledRow) chainPages() int {
 	n := 0
 	for _, i := range s.long {
-		n += (len(s.orig[i].S) - InlineTextSize + OverflowDataSize - 1) / OverflowDataSize
+		n += tailPages(len(s.orig[i].S))
 	}
 	return n
-}
-
-// writeChain stores tail in overflow pages taken from allocate, each linked
-// to the next and stamped with owner, and returns the first page's id. tail is
-// never empty.
-func (h *Heap) writeChain(tail string, owner RID) (PageID, error) {
-	var first PageID
-	var prev *Handle
-	defer func() {
-		if prev != nil {
-			prev.Release()
-		}
-	}()
-	for i := 0; i < len(tail); i += OverflowDataSize {
-		hd, err := h.allocate()
-		if err != nil {
-			return 0, err
-		}
-		buf := hd.Data()
-		binary.LittleEndian.PutUint32(buf[offMagic:], overflowMagic)
-		binary.LittleEndian.PutUint16(buf[offVersion:], pageVersion)
-		binary.LittleEndian.PutUint32(buf[offOwner:], uint32(owner.Page))
-		binary.LittleEndian.PutUint16(buf[offOwner+4:], uint16(owner.Slot))
-		copy(buf[pageHeaderSize:], tail[i:min(i+OverflowDataSize, len(tail))])
-		if prev == nil {
-			first = hd.ID()
-		} else {
-			binary.LittleEndian.PutUint32(prev.Data()[offNext:], uint32(hd.ID()))
-			prev.Release()
-		}
-		prev = hd
-	}
-	return first, nil
 }
 
 // owned returns, ascending, the overflow pages owned by the row whose home is
@@ -188,22 +164,6 @@ func (h *Heap) owned(rid RID) ([]PageID, error) {
 		}
 	}
 	return ids, nil
-}
-
-// release turns pages ids, which no live row references, into free pages
-// and adds them to the free-page list.
-func (h *Heap) release(ids []PageID) error {
-	for _, id := range ids {
-		hd, err := h.pool.Fetch(h.file, id)
-		if err != nil {
-			return err
-		}
-		binary.LittleEndian.PutUint32(hd.Data()[offMagic:], freeMagic)
-		hd.Release()
-		i, _ := slices.BinarySearch(h.free, id)
-		h.free = slices.Insert(h.free, i, id)
-	}
-	return nil
 }
 
 // readChain returns n tail bytes from the chain starting at page id, and the

@@ -19,12 +19,24 @@ const (
 )
 
 // Change is one planned change to a heap (D-09): where the row will be once
-// the change is made, and the pages it takes.
+// the change is made, the pages it takes, and everything Apply writes, so
+// that a heap which never planned it can replay it (D-28).
 type Change struct {
-	kind  ChangeKind
-	rid   RID
-	data  RID
+	kind   ChangeKind
+	rid    RID
+	data   RID
+	pages  []PageID
+	row    []byte   // insert, update: the row's inline EncodeRow bytes
+	clear  RID      // a data slot the change tombstones, if clears
+	clears bool     // the row's old data slot is freed (moved, back home, deleted)
+	chains []chain  // the new overflow chains, in allocation order
+	frees  []PageID // the overflow pages that become free pages
+}
+
+// chain is one spilled value's tail and the overflow pages that hold it.
+type chain struct {
 	pages []PageID
+	tail  string
 }
 
 // Kind returns what the change does.
@@ -59,6 +71,7 @@ func (c Change) Pages() []PageID {
 // such a row's cells and chains are still the ones in the pool.
 type Batch struct {
 	heap    *Heap
+	planned int              // successful plans, the Applies Commit expects
 	count   int              // the file's NumPages at Begin
 	virtual int              // pages taken beyond the end of the file
 	free    []PageID         // free pages not taken yet, ascending
@@ -73,11 +86,12 @@ type shown struct {
 	slotted bool
 }
 
-// Begin opens a batch on h. A heap has at most one open batch; while it is
-// open, Insert, Update and Delete are refused. Nothing is read or written.
+// Begin opens a batch on h. A heap has at most one batch: while it has one
+// (open, or committed with Applies pending), Begin, Insert, Update and Delete
+// are refused. Nothing is read or written.
 func (h *Heap) Begin() (*Batch, error) {
-	if h.batch != nil {
-		return nil, &dberr.ExecError{Msg: "heap begin: a batch is already open"}
+	if err := h.writable("begin"); err != nil {
+		return nil, err
 	}
 	count, err := h.pool.NumPages(h.file)
 	if err != nil {
@@ -106,10 +120,10 @@ func (b *Batch) PlanInsert(cols []value.Kind, row []value.Value) (Change, error)
 		return Change{}, fmt.Errorf("plan insert: %w", err)
 	}
 	rid, pages := b.take(id, found, len(cell))
-	for range s.chainPages() {
-		pages = append(pages, b.allocate())
-	}
-	return Change{kind: ChangeInsert, rid: rid, data: rid, pages: pages}, nil
+	ids := b.chainIDs(s)
+	chains, cell := s.chains(ids)
+	b.planned++
+	return Change{kind: ChangeInsert, rid: rid, data: rid, pages: append(pages, ids...), row: cell, chains: chains}, nil
 }
 
 // PlanUpdate plans Update(cols, rid, row), placing the row exactly where
@@ -153,10 +167,8 @@ func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Chang
 		}
 	}
 	// Nothing below fails: each cell was checked to fit.
-	var pages []PageID
-	for range s.chainPages() {
-		pages = append(pages, b.allocate())
-	}
+	pages := b.chainIDs(s)
+	chains, cell := s.chains(pages)
 	dst := rid
 	switch {
 	case stay:
@@ -170,12 +182,14 @@ func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Chang
 		pages = append(pages, fresh...)
 		_ = home.Update(rid.Slot, make([]byte, fwdSize))
 	}
-	if loc != rid && dst != loc {
+	clears := loc != rid && dst != loc
+	if clears {
 		_ = dpg.Delete(loc.Slot)
 	}
 	b.release(old)
 	b.changed[rid] = true
-	return Change{kind: ChangeUpdate, rid: rid, data: dst, pages: pages}, nil
+	b.planned++
+	return Change{kind: ChangeUpdate, rid: rid, data: dst, pages: pages, row: cell, clear: loc, clears: clears, chains: chains, frees: old}, nil
 }
 
 // PlanDelete plans Delete(rid): it frees, for later changes of the batch,
@@ -197,7 +211,8 @@ func (b *Batch) PlanDelete(rid RID) (Change, error) {
 	}
 	b.release(old)
 	b.changed[rid] = true
-	return Change{kind: ChangeDelete, rid: rid, data: rid}, nil
+	b.planned++
+	return Change{kind: ChangeDelete, rid: rid, data: rid, clear: loc, clears: loc != rid, frees: old}, nil
 }
 
 // open refuses a plan on a batch that has ended.
@@ -267,8 +282,31 @@ func (b *Batch) release(ids []PageID) {
 	}
 }
 
+// chainIDs takes, in order, the overflow pages the chains of s need.
+func (b *Batch) chainIDs(s spilledRow) []PageID {
+	var ids []PageID
+	for range s.chainPages() {
+		ids = append(ids, b.allocate())
+	}
+	return ids
+}
+
+// Commit ends planning: it drops the batch's reservations, and the heap then
+// expects one Apply per successful plan, in plan order, before it accepts
+// Begin, Insert, Update or Delete again. Committing a batch that has already
+// ended yields a *dberr.ExecError. Nothing is read or written.
+func (b *Batch) Commit() error {
+	if b.heap.batch != b {
+		return &dberr.ExecError{Msg: "batch commit: batch is not open"}
+	}
+	b.heap.batch = nil
+	b.heap.pending = b.planned
+	return nil
+}
+
 // Abort ends the batch and drops every reservation. It is idempotent, and
-// aborting a batch that has already ended leaves a newer batch open.
+// aborting a batch that has already ended (committed or aborted) does
+// nothing: a newer batch stays open, a committed batch's Changes still apply.
 func (b *Batch) Abort() {
 	if b.heap.batch == b {
 		b.heap.batch = nil

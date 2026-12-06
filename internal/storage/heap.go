@@ -24,10 +24,11 @@ type RID struct {
 // overflow chains are kept, ascending, in free, and every page allocation
 // takes the lowest of them before growing the file.
 type Heap struct {
-	pool  *Pool
-	file  FileID
-	free  []PageID
-	batch *Batch // the open batch, if any (see Begin)
+	pool    *Pool
+	file    FileID
+	free    []PageID
+	batch   *Batch // the open batch, if any (see Begin)
+	pending int    // Applies a committed batch still expects (see Commit)
 }
 
 // NewHeap creates an empty heap in a new file of p.
@@ -42,95 +43,48 @@ func (h *Heap) File() FileID {
 
 // Insert encodes row, spilling every TEXT value longer than InlineTextSize
 // into overflow pages (D-22), and stores the inline part on the lowest
-// slotted page that has a deleted slot (D-17) and room for it (see target);
+// slotted page that has a deleted slot (D-17) and room for it (see pick);
 // failing that on the last slotted page, so rows otherwise go in write order
 // (D-15); failing that on a new page, allocated before the overflow pages.
-// The inline part is stored first, so its RID can own the chains, then
-// rewritten in place to point at them (its length doesn't change). Nothing
-// changes if the row is invalid or its inline part exceeds MaxRowSize, or
-// while a batch is open.
+// Nothing changes if the row is invalid or its inline part exceeds
+// MaxRowSize, or while the heap has a batch. It is a one-change batch:
+// Begin, PlanInsert, Commit and Apply.
 func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
-	if err := h.writable("insert"); err != nil {
-		return RID{}, err
-	}
-	s, cell, err := spill(cols, row)
-	if err != nil {
-		return RID{}, fmt.Errorf("heap insert: %w", err)
-	}
-	rid, err := h.insertCell(cell)
-	if err != nil {
-		return RID{}, err
-	}
-	cell, err = s.store(h, rid)
-	if err != nil {
-		return RID{}, err
-	}
-	err = h.withPage(rid.Page, func(pg SlottedPage) error {
-		return pg.Update(rid.Slot, cell)
+	c, err := h.direct("insert", func(b *Batch) (Change, error) {
+		return b.PlanInsert(cols, row)
 	})
-	return rid, err
+	if err != nil {
+		return RID{}, err
+	}
+	return c.rid, nil
 }
 
-// writable refuses a direct write while a batch is open (see Begin).
+// direct makes one change as a batch of its own (D-09): Begin, plan,
+// Commit, Apply. A failed plan aborts the batch, so nothing changes.
+func (h *Heap) direct(op string, plan func(*Batch) (Change, error)) (Change, error) {
+	b, err := h.Begin()
+	if err != nil {
+		return Change{}, fmt.Errorf("heap %s: %w", op, err)
+	}
+	c, err := plan(b)
+	if err != nil {
+		b.Abort()
+		return Change{}, fmt.Errorf("heap %s: %w", op, err)
+	}
+	_ = b.Commit() // b is open, so Commit can't fail
+	if err := h.Apply(c); err != nil {
+		return Change{}, fmt.Errorf("heap %s: %w", op, err)
+	}
+	return c, nil
+}
+
+// writable refuses a write while the heap has a batch: one that is open, or
+// one that is committed with Applies pending (see Commit).
 func (h *Heap) writable(op string) error {
-	if h.batch != nil {
-		return &dberr.ExecError{Msg: fmt.Sprintf("heap %s: a batch is open", op)}
+	if h.batch != nil || h.pending > 0 {
+		return &dberr.ExecError{Msg: fmt.Sprintf("heap %s: the heap has a batch", op)}
 	}
 	return nil
-}
-
-// allocate returns a page for the heap, pinned: the lowest free page, or
-// else a new page appended to the file.
-func (h *Heap) allocate() (*Handle, error) {
-	if len(h.free) == 0 {
-		return h.pool.Allocate(h.file)
-	}
-	hd, err := h.pool.Fetch(h.file, h.free[0])
-	if err != nil {
-		return nil, err
-	}
-	h.free = h.free[1:]
-	return hd, nil
-}
-
-// insertCell stores cell on the page target picks.
-func (h *Heap) insertCell(cell []byte) (RID, error) {
-	id, err := h.target(len(cell))
-	if err != nil {
-		return RID{}, err
-	}
-	return h.insertAt(id, cell)
-}
-
-// insertAt stores cell on slotted page id.
-func (h *Heap) insertAt(id PageID, cell []byte) (RID, error) {
-	var rid RID
-	err := h.withPage(id, func(pg SlottedPage) error {
-		s, err := pg.Insert(cell)
-		rid = RID{Page: id, Slot: s}
-		return err
-	})
-	return rid, err
-}
-
-// target returns the page an n-byte cell goes on: the page pick chooses,
-// else a new, empty slotted page from allocate.
-func (h *Heap) target(n int) (PageID, error) {
-	count, err := h.pool.NumPages(h.file)
-	if err != nil {
-		return 0, err
-	}
-	id, found, err := pick(n, count, h.directory)
-	if err != nil || found {
-		return id, err
-	}
-	hd, err := h.allocate()
-	if err != nil {
-		return 0, err
-	}
-	defer hd.Release()
-	_, err = InitSlottedPage(hd.Data())
-	return hd.ID(), err
 }
 
 // pick chooses the page among 0..count-1 that an n-byte cell goes on: the
@@ -162,17 +116,6 @@ func pick(n, count int, view func(PageID) (SlottedPage, bool, error)) (PageID, b
 	return 0, false, nil
 }
 
-// directory is pick's view of page id in the pool.
-func (h *Heap) directory(id PageID) (SlottedPage, bool, error) {
-	var d SlottedPage
-	ok := false
-	err := h.withSlotted(id, func(pg SlottedPage) error {
-		d, ok = directory(pg), true
-		return nil
-	})
-	return d, ok, err
-}
-
 // directory returns a page holding a copy of p's header and slot directory
 // and no cell bytes: enough for fits, freeSlot and Insert's choice of slot.
 func directory(p SlottedPage) SlottedPage {
@@ -181,23 +124,9 @@ func directory(p SlottedPage) SlottedPage {
 	return SlottedPage{buf: buf}
 }
 
-// withPage runs fn on page id, pinned for the duration of the call. A page
-// that is not a slotted page yields a *dberr.ExecError.
-func (h *Heap) withPage(id PageID, fn func(SlottedPage) error) error {
-	hd, err := h.pool.Fetch(h.file, id)
-	if err != nil {
-		return err
-	}
-	defer hd.Release()
-	pg, err := LoadSlottedPage(hd.Data())
-	if err != nil {
-		return err
-	}
-	return fn(pg)
-}
-
-// withSlotted is withPage, except that fn is not run on an overflow or free
-// page.
+// withSlotted runs fn on slotted page id, pinned for the duration of the
+// call; fn is not run on an overflow or free page. Any other page yields a
+// *dberr.ExecError.
 func (h *Heap) withSlotted(id PageID, fn func(SlottedPage) error) error {
 	hd, err := h.pool.Fetch(h.file, id)
 	if err != nil {

@@ -635,6 +635,7 @@ fix budget: 5
 models: default
 
 ## Step 18: Applying a planned change at its reserved slots and pages, so the WAL can replay it
+status: done
 depends: 17
 decisions: D-09, D-28, D-16, D-17, D-22, D-40, D-46
 mode: single

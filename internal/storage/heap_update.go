@@ -3,7 +3,6 @@ package storage
 import (
 	"encoding/binary"
 	"fmt"
-	"slices"
 
 	"lusql/internal/dberr"
 	"lusql/internal/value"
@@ -143,84 +142,12 @@ func (h *Heap) Locate(rid RID) (RID, error) {
 // applies to the inline part. Every check happens before anything is written,
 // overflow pages included, so on error nothing changes. A spilled value equal
 // to the old row's value in the same column keeps its chain; the old row's
-// other overflow pages are freed once the new row is in place. While a batch
-// is open, Update is refused.
+// other overflow pages are freed once the new row is in place. While the heap
+// has a batch, Update is refused. It is a one-change batch: Begin,
+// PlanUpdate, Commit and Apply.
 func (h *Heap) Update(cols []value.Kind, rid RID, row []value.Value) error {
-	if err := h.writable("update"); err != nil {
-		return err
-	}
-	s, _, err := spill(cols, row)
-	if err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	loc, data, err := h.resolve(rid)
-	if err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	kept, err := s.reuse(h, data)
-	if err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	old, err := h.owned(rid)
-	if err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	old = slices.DeleteFunc(old, func(id PageID) bool { return slices.Contains(kept, id) })
-	cell, err := s.store(h, rid)
-	if err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	if err := h.update(rid, loc, cell); err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	if err := h.release(old); err != nil {
-		return fmt.Errorf("heap update: %w", err)
-	}
-	return nil
-}
-
-// update stores cell as the row whose home is rid and whose data is at loc.
-func (h *Heap) update(rid, loc RID, cell []byte) error {
-	home := false
-	err := h.withPage(rid.Page, func(pg SlottedPage) error {
-		if !pg.canReplace(rid.Slot, len(cell)) {
-			return nil
-		}
-		home = true
-		return pg.Update(rid.Slot, cell)
+	_, err := h.direct("update", func(b *Batch) (Change, error) {
+		return b.PlanUpdate(cols, rid, row)
 	})
-	if err != nil {
-		return err
-	}
-	if home {
-		if loc != rid {
-			return h.tombstone(loc)
-		}
-		return nil
-	}
-	moved := fwdCell(tagMoved, rid, cell)
-	if loc != rid {
-		stay := false
-		err := h.withPage(loc.Page, func(pg SlottedPage) error {
-			if !pg.canReplace(loc.Slot, len(moved)) {
-				return nil
-			}
-			stay = true
-			return pg.Update(loc.Slot, moved)
-		})
-		if err != nil || stay {
-			return err
-		}
-	}
-	dst, err := h.insertCell(moved)
-	if err != nil {
-		return err
-	}
-	err = h.withPage(rid.Page, func(pg SlottedPage) error {
-		return pg.Update(rid.Slot, fwdCell(tagStub, dst, nil))
-	})
-	if err != nil || loc == rid {
-		return err
-	}
-	return h.tombstone(loc)
+	return err
 }
