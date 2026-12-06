@@ -40,3 +40,10 @@ Retrospective after step 13: lessons updated to d42d4260: added ['L5'], removed 
 
 ## 2026-12-06 12:20
 Evals: test-writer: 6/6 pass (prompt or lessons changed); implementer: 3/3 pass (prompt or lessons changed).
+
+## 2026-12-06 12:28
+Lessons update d42d4260 was kept: penalty 2.20 per step over steps 13–15 with it, vs 3.10 over steps 11–13 before (lower is better).
+- **For you:** lesson L1 (test-writer) has been kept through 3 evaluations. Consider moving it into .claude/agents/test-writer.md: For every size or capacity check, test exact limit, limit+1 and limit-1 in round 0, incl. derived limits (n == free + old cell length), a page filled to exactly 0 free bytes, and same-size updates on pages of the smallest rows.
+- **For you:** lesson L2 (test-writer) has been kept through 3 evaluations. Consider moving it into .claude/agents/test-writer.md: For byte-level decode/page code, pass slices with cap == len and Init over buffers pre-filled with non-zero bytes (0x01, 0xFF), so out-of-bounds slicing and stale directory bytes fail instead of reading zeros.
+- **For you:** lesson L3 (test-writer) has been kept through 3 evaluations. Consider moving it into .claude/agents/test-writer.md: In round 0, find what the spec leaves open (outcome at exactly a size limit, 0 columns, whether generated ids count up) and write questions.md then. Never claim a mutant equivalent when it only differs on such undefined behaviour.
+- **For you:** lesson L4 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: State the outcome at exactly each capacity limit, at limit±1 and for degenerate input; the start value and order of every generated id; and what every existing operation does with a new page or id kind. One acceptance line each.
