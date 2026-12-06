@@ -157,6 +157,12 @@ go), and `**Input:**` last (the exact task message, in a ````text fence).
   A `questions.md` stop is not drafted: it's the honest exit, and in steps
   7–18 it was almost always a gap in the plan. The journal flags it
   instead; write a case by hand if the agent didn't need to ask.
+- **Leftovers are pruned**: every run, `--eval` and `--dry-run` (report
+  only) delete eval refs and fixture folders whose case id no longer appears
+  in `cases.md` or `pending.md`, so discarding a draft is just deleting its
+  text. Kept with a warning: a ref that alone keeps some case's `Base:`
+  reachable, and a role's unused fixture folders while one of its cases has
+  `Fixtures:` but no folder (a renamed case: rename the ref or folder too).
 - **Hand-written cases must pin `Base:`** to the commit whose situation they
   describe. Unpinned cases run against today's repo and go stale as the
   code grows (this happened; see Lessons from setup).
@@ -177,7 +183,10 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
 - Retry a blocked step: fix the cause (prompt, plan, case), delete its
   `status: blocked` line in PLAN.md, commit, run it again. Old attempts are
   kept under timestamped branch and `.work/` names.
-- Push `main` only; `agent/step-*` branches are local working history.
+- Push `main` and the eval refs only, with `--prune` so refs deleted locally
+  leave GitHub too: `git push --prune origin main
+  'refs/lusql-evals/*:refs/lusql-evals/*'`. `agent/step-*` branches are
+  local working history.
 - Commit signing is off for this repo (`commit.gpgsign false` in
   `.git/config`). Interactive sessions show the diff, and once the user
   approves, commit and run the follow-up check themselves.
@@ -216,9 +225,6 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   verifier's task (tests must not sort query results).
 - **Hand-written pending cases** (3–5 per role in `pending.md`) need a
   `Base:` and a full Input; write them once Phase 3 code exists.
-- **Deleted eval refs are still on GitHub.** The 2026-12-06 cleanup removed
-  10 `refs/lusql-evals/…` locally; a plain push doesn't delete them remotely
-  (`git push origin --delete <ref>`), which is harmless.
 - **Prompts are at the linter's limit** (test-writer and planner ~698/700
   words): the next addition needs a cut.
 - Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,

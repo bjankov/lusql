@@ -1245,6 +1245,72 @@ def draft_case(n, reason, log):
     return written + [f]
 
 
+def _is_ancestor(sha, tip):
+    try:
+        git("merge-base", "--is-ancestor", sha, tip)
+        return True
+    except RuntimeError:  # not an ancestor (exit 1) or unknown commit
+        return False
+
+
+def prune_eval_leftovers(dry_run=False, log=print):
+    """Delete eval refs and fixture folders that no case names any more.
+
+    draft_case saves both under the case's id, and nothing removes them when you
+    discard a draft or a case. Two exceptions, kept with a warning, protect a case
+    you renamed: a ref that is the only one keeping some case's Base reachable, and
+    fixture folders of a role where a case has Fixtures but no folder of its own.
+    Push eval refs with --prune so GitHub loses them too (docs/HARNESS.md).
+    Returns what was (or, with dry_run, would be) removed.
+    """
+    cases = {r: parse_cases(r) + parse_cases(r, "pending.md") for r in ROLES}
+    ids = {r: {c.id for c in cs} for r, cs in cases.items()}
+    removed = []
+
+    prefix = "refs/lusql-evals/"
+    refs = git("for-each-ref", "--format=%(refname)", prefix).split()
+    def named(ref):
+        role, _, case_id = ref[len(prefix):].partition("/")
+        return case_id in ids.get(role, set())
+    tips = ["HEAD"] + [r for r in refs if named(r)]
+    bases = {c.base for cs in cases.values() for c in cs if c.base}
+    for ref in (r for r in refs if not named(r)):
+        needed = [b for b in bases if not any(_is_ancestor(b, t) for t in tips) and _is_ancestor(b, ref)]
+        if needed:
+            tips.append(ref)
+            log(f"kept {ref}: no case has that id, but it is the only ref keeping Base "
+                f"{needed[0][:8]} alive; rename it after the case (git update-ref)")
+            continue
+        if not dry_run:
+            git("update-ref", "-d", ref)
+        removed.append(ref)
+
+    stale = []
+    for role in ROLES:
+        fx_root = cases_file(role).parent / "fixtures"
+        if not fx_root.is_dir():
+            continue
+        orphans = sorted(d for d in fx_root.iterdir() if d.is_dir() and d.name not in ids[role])
+        lost = [c.id for c in cases[role] if c.fixtures and not (fx_root / c.id).is_dir()]
+        if orphans and lost:
+            log(f"kept unused fixture folders in {fx_root.relative_to(ROOT)}: case {lost[0]} has "
+                f"Fixtures but no folder; rename its folder to the case id")
+            continue
+        stale += orphans
+    if stale and not dry_run:
+        for d in stale:
+            git("rm", "-r", "-q", "--ignore-unmatch", "--", str(d.relative_to(ROOT)))
+            shutil.rmtree(d, ignore_errors=True)  # untracked leftovers, if any
+        if git("diff", "--cached", "--name-only"):
+            git("commit", "-q", "-m", "evals: remove fixture folders no case uses\n\n"
+                + "\n".join(str(d.relative_to(ROOT)) for d in stale))
+    removed += [str(d.relative_to(ROOT)) for d in stale]
+
+    for item in removed:
+        log(("would remove " if dry_run else "removed ") + f"unused eval leftover {item}")
+    return removed
+
+
 def promotion_candidates(records, lessons):
     """Lessons kept through PROMOTE_AFTER evaluations, not yet suggested."""
     kept = [r for r in records if r.get("event") == "evaluation" and r.get("kept")]
@@ -1869,6 +1935,7 @@ def main():
         home, problems = preflight(run_baseline=False)
         if problems:
             sys.exit("Not starting:\n  " + "\n  ".join(problems))
+        prune_eval_leftovers()
         roles = args.eval or eval_roles()
         unknown = [r for r in roles if r not in eval_roles()]
         if unknown:
@@ -1909,6 +1976,7 @@ def main():
             todo, why = stale_cases(role, state)
             if todo:
                 print(f"Evals: {role}: {len(todo)} case(s) will run before the first step ({why})")
+        prune_eval_leftovers(dry_run=True, log=lambda m: print("Evals:", m))
         pending = [r for r in ROLES if parse_cases(r, "pending.md")]
         if pending:
             print("Evals: cases drafted from failures wait for you in "
@@ -1919,6 +1987,7 @@ def main():
     if problems:
         sys.exit("Not starting:\n  " + "\n  ".join(problems))
 
+    prune_eval_leftovers()
     WORK.mkdir(exist_ok=True)
     if not args.skip_evals:
         problems = asyncio.run(check_agent_evals())
