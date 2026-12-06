@@ -3,6 +3,7 @@ package storage
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 
 	"lusql/internal/dberr"
 	"lusql/internal/value"
@@ -136,22 +137,35 @@ func (h *Heap) Locate(rid RID) (RID, error) {
 // home when it fits there, else stays on its data page if it fits, else moves
 // to a new data slot. Long TEXT values spill as in Insert, and MaxRowSize
 // applies to the inline part. Every check happens before anything is written,
-// overflow pages included, so on error nothing changes. The old row's
-// overflow pages stay unreferenced.
+// overflow pages included, so on error nothing changes. A spilled value equal
+// to the old row's value in the same column keeps its chain; the old row's
+// other overflow pages are freed once the new row is in place.
 func (h *Heap) Update(cols []value.Kind, rid RID, row []value.Value) error {
 	s, _, err := spill(cols, row)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
-	loc, _, err := h.resolve(rid)
+	loc, data, err := h.resolve(rid)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
-	cell, err := s.store(h)
+	kept, err := s.reuse(h, data)
+	if err != nil {
+		return fmt.Errorf("heap update: %w", err)
+	}
+	old, err := h.owned(rid)
+	if err != nil {
+		return fmt.Errorf("heap update: %w", err)
+	}
+	old = slices.DeleteFunc(old, func(id PageID) bool { return slices.Contains(kept, id) })
+	cell, err := s.store(h, rid)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
 	if err := h.update(rid, loc, cell); err != nil {
+		return fmt.Errorf("heap update: %w", err)
+	}
+	if err := h.release(old); err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
 	return nil

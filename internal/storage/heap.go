@@ -19,10 +19,13 @@ type RID struct {
 // Heap stores a table's rows in write order in the slotted pages of one pool
 // file (D-15), with the tails of long TEXT values in overflow pages of the
 // same file (D-22). Rows are encoded with EncodeRow (D-21); the heap itself does
-// not know the schema, so every call takes the column kinds.
+// not know the schema, so every call takes the column kinds. Pages freed from
+// overflow chains are kept, ascending, in free, and every page allocation
+// takes the lowest of them before growing the file.
 type Heap struct {
 	pool *Pool
 	file FileID
+	free []PageID
 }
 
 // NewHeap creates an empty heap in a new file of p.
@@ -40,22 +43,40 @@ func (h *Heap) File() FileID {
 // slotted page that has a deleted slot (D-17) and room for it (see target);
 // failing that on the last slotted page, so rows otherwise go in write order
 // (D-15); failing that on a new page, allocated before the overflow pages.
-// Nothing changes if the row is invalid or its inline part exceeds
-// MaxRowSize.
+// The inline part is stored first, so its RID can own the chains, then
+// rewritten in place to point at them (its length doesn't change). Nothing
+// changes if the row is invalid or its inline part exceeds MaxRowSize.
 func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 	s, cell, err := spill(cols, row)
 	if err != nil {
 		return RID{}, fmt.Errorf("heap insert: %w", err)
 	}
-	id, err := h.target(len(cell))
+	rid, err := h.insertCell(cell)
 	if err != nil {
 		return RID{}, err
 	}
-	cell, err = s.store(h)
+	cell, err = s.store(h, rid)
 	if err != nil {
 		return RID{}, err
 	}
-	return h.insertAt(id, cell)
+	err = h.withPage(rid.Page, func(pg SlottedPage) error {
+		return pg.Update(rid.Slot, cell)
+	})
+	return rid, err
+}
+
+// allocate returns a page for the heap, pinned: the lowest free page, or
+// else a new page appended to the file.
+func (h *Heap) allocate() (*Handle, error) {
+	if len(h.free) == 0 {
+		return h.pool.Allocate(h.file)
+	}
+	hd, err := h.pool.Fetch(h.file, h.free[0])
+	if err != nil {
+		return nil, err
+	}
+	h.free = h.free[1:]
+	return hd, nil
 }
 
 // insertCell stores cell on the page target picks.
@@ -80,8 +101,9 @@ func (h *Heap) insertAt(id PageID, cell []byte) (RID, error) {
 
 // target returns the page an n-byte cell goes on: the lowest slotted page
 // that has a deleted slot and room for it, else the last slotted page if it
-// has room, else a new, empty slotted page. A page has room if the cell fits
-// while keeping the page's stub reserve. Overflow pages are skipped.
+// has room, else a new, empty slotted page from allocate. A page has room if
+// the cell fits while keeping the page's stub reserve. Overflow and free pages
+// are skipped.
 func (h *Heap) target(n int) (PageID, error) {
 	count, err := h.pool.NumPages(h.file)
 	if err != nil {
@@ -116,7 +138,7 @@ func (h *Heap) target(n int) (PageID, error) {
 			return PageID(last), nil
 		}
 	}
-	hd, err := h.pool.Allocate(h.file)
+	hd, err := h.allocate()
 	if err != nil {
 		return 0, err
 	}
@@ -140,14 +162,15 @@ func (h *Heap) withPage(id PageID, fn func(SlottedPage) error) error {
 	return fn(pg)
 }
 
-// withSlotted is withPage, except that fn is not run on an overflow page.
+// withSlotted is withPage, except that fn is not run on an overflow or free
+// page.
 func (h *Heap) withSlotted(id PageID, fn func(SlottedPage) error) error {
 	hd, err := h.pool.Fetch(h.file, id)
 	if err != nil {
 		return err
 	}
 	defer hd.Release()
-	if isOverflowPage(hd.Data()) {
+	if isOverflowPage(hd.Data()) || isFreePage(hd.Data()) {
 		return nil
 	}
 	pg, err := LoadSlottedPage(hd.Data())
@@ -169,7 +192,7 @@ func (h *Heap) Get(cols []value.Kind, rid RID) ([]value.Value, error) {
 }
 
 // Scan returns a cursor over every row in ascending RID order; a forwarded
-// row comes once, at its home RID, and overflow pages are skipped. The cursor holds no pins between calls.
+// row comes once, at its home RID, and overflow and free pages are skipped. The cursor holds no pins between calls.
 func (h *Heap) Scan(cols []value.Kind) *HeapCursor {
 	return &HeapCursor{heap: h, cols: cols}
 }

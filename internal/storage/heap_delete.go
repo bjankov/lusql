@@ -3,7 +3,7 @@ package storage
 import "fmt"
 
 // Delete tombstones the row at rid (D-17); a forwarded row's data slot is
-// freed with it. Every other row keeps its RID, and a later Insert may reuse
+// freed with it, and its overflow pages become free pages (D-22). Every other row keeps its RID, and a later Insert may reuse
 // the slots; removing the row's index entries before that is the caller's
 // job. A page or slot that doesn't exist, a row that is already deleted, or a
 // slot holding a forwarded row's data yields a *dberr.ExecError and changes
@@ -18,7 +18,17 @@ func (h *Heap) Delete(rid RID) error {
 			return err
 		}
 	}
-	return h.tombstone(rid)
+	if err := h.tombstone(rid); err != nil {
+		return err
+	}
+	ids, err := h.owned(rid)
+	if err == nil {
+		err = h.release(ids)
+	}
+	if err != nil {
+		return fmt.Errorf("heap delete: %w", err)
+	}
+	return nil
 }
 
 // tombstone deletes the cell at rid.

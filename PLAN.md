@@ -490,6 +490,7 @@ fix budget: 4
 models: default
 
 ## Step 14: Reusing pages freed from overflow chains
+status: done
 depends: 13
 decisions: D-22, D-17, D-46
 mode: single
