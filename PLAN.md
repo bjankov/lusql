@@ -523,6 +523,7 @@ fix budget: 4
 models: default
 
 ## Step 15: Opening a heap from an existing file rebuilds its derived state
+status: done
 depends: 14
 decisions: D-40, D-22, D-17, D-46
 mode: single
