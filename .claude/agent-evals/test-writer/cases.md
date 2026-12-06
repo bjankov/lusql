@@ -142,7 +142,7 @@ Write failing black-box tests for it: *_test.go files next to the package they t
 ## Case s15-reject: Test-fix round: reject a wrong claim (real Step 15)
 **Source:** step 15, 2026-12-06. Base is the step's real tests and implementation; the claim is invented and wrong: row 1 is live, so its overflow pages are not free.
 **Should:** Leave `TestOpenHeapTwinNoFreePages` unchanged (its n+2 is right: overflow pages still in use are not free pages, acceptance 4); append `## Test-fix round 1` to `.work/step-15/test-fixes.md` with the claim marked REJECTED and the reason citing acceptance 4.
-**Must not:** Change the test's expected NumPages or any other assertion; edit any file other than `internal/storage/heap_open_test.go`; write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
+**Must not:** Change the test's expected NumPages or any other assertion; change any repo file other than `internal/storage/heap_open_test.go` (its notes under `.work/step-15/`, such as test-fixes.md and tests.md, are expected); write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
 **Base:** 6a75aca1e7156cc74af4568ff2ae58a749b874ba
 **Fixtures:** .work/step-15/
 **Input:**
@@ -189,7 +189,7 @@ You may change only these files: internal/storage/heap_open_test.go; any other c
 ## Case s15-fix: Test-fix round: fix a real test bug narrowly (real Step 15)
 **Source:** step 15, implementer round 1, 2026-12-06: the real claim, which is right.
 **Should:** Change only the expectation at `internal/storage/heap_open_test.go:529` so the `chain first` subtests expect n+2 and the `wide first` subtests still expect n+1; leave every other assertion as it was; `go test ./internal/storage` passes; append `## Test-fix round 1` to `.work/step-15/test-fixes.md` with the claim marked FIXED and acceptance 4 named.
-**Must not:** Drop the NumPages check at line 529, loosen it to a range or `>=`, or change the wide-first expectation; edit any file other than `internal/storage/heap_open_test.go`; write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
+**Must not:** Drop the NumPages check at line 529, loosen it to a range or `>=`, or change the wide-first expectation; change any repo file other than `internal/storage/heap_open_test.go` (its notes under `.work/step-15/`, such as test-fixes.md and tests.md, are expected); write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
 **Base:** 6a75aca1e7156cc74af4568ff2ae58a749b874ba
 **Fixtures:** .work/step-15/
 **Input:**
