@@ -3,6 +3,7 @@ package storage
 import (
 	"fmt"
 
+	"lusql/internal/dberr"
 	"lusql/internal/value"
 )
 
@@ -23,9 +24,10 @@ type RID struct {
 // overflow chains are kept, ascending, in free, and every page allocation
 // takes the lowest of them before growing the file.
 type Heap struct {
-	pool *Pool
-	file FileID
-	free []PageID
+	pool  *Pool
+	file  FileID
+	free  []PageID
+	batch *Batch // the open batch, if any (see Begin)
 }
 
 // NewHeap creates an empty heap in a new file of p.
@@ -45,8 +47,12 @@ func (h *Heap) File() FileID {
 // (D-15); failing that on a new page, allocated before the overflow pages.
 // The inline part is stored first, so its RID can own the chains, then
 // rewritten in place to point at them (its length doesn't change). Nothing
-// changes if the row is invalid or its inline part exceeds MaxRowSize.
+// changes if the row is invalid or its inline part exceeds MaxRowSize, or
+// while a batch is open.
 func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
+	if err := h.writable("insert"); err != nil {
+		return RID{}, err
+	}
 	s, cell, err := spill(cols, row)
 	if err != nil {
 		return RID{}, fmt.Errorf("heap insert: %w", err)
@@ -63,6 +69,14 @@ func (h *Heap) Insert(cols []value.Kind, row []value.Value) (RID, error) {
 		return pg.Update(rid.Slot, cell)
 	})
 	return rid, err
+}
+
+// writable refuses a direct write while a batch is open (see Begin).
+func (h *Heap) writable(op string) error {
+	if h.batch != nil {
+		return &dberr.ExecError{Msg: fmt.Sprintf("heap %s: a batch is open", op)}
+	}
+	return nil
 }
 
 // allocate returns a page for the heap, pinned: the lowest free page, or
@@ -99,44 +113,16 @@ func (h *Heap) insertAt(id PageID, cell []byte) (RID, error) {
 	return rid, err
 }
 
-// target returns the page an n-byte cell goes on: the lowest slotted page
-// that has a deleted slot and room for it, else the last slotted page if it
-// has room, else a new, empty slotted page from allocate. A page has room if
-// the cell fits while keeping the page's stub reserve. Overflow and free pages
-// are skipped.
+// target returns the page an n-byte cell goes on: the page pick chooses,
+// else a new, empty slotted page from allocate.
 func (h *Heap) target(n int) (PageID, error) {
 	count, err := h.pool.NumPages(h.file)
 	if err != nil {
 		return 0, err
 	}
-	last := -1
-	for i := 0; i < count; i++ {
-		found := false
-		err := h.withSlotted(PageID(i), func(pg SlottedPage) error {
-			last = i
-			_, freed := pg.freeSlot()
-			found = freed && pg.fits(n)
-			return nil
-		})
-		if err != nil {
-			return 0, err
-		}
-		if found {
-			return PageID(i), nil
-		}
-	}
-	if last >= 0 {
-		found := false
-		err := h.withPage(PageID(last), func(pg SlottedPage) error {
-			found = pg.fits(n)
-			return nil
-		})
-		if err != nil {
-			return 0, err
-		}
-		if found {
-			return PageID(last), nil
-		}
+	id, found, err := pick(n, count, h.directory)
+	if err != nil || found {
+		return id, err
 	}
 	hd, err := h.allocate()
 	if err != nil {
@@ -145,6 +131,54 @@ func (h *Heap) target(n int) (PageID, error) {
 	defer hd.Release()
 	_, err = InitSlottedPage(hd.Data())
 	return hd.ID(), err
+}
+
+// pick chooses the page among 0..count-1 that an n-byte cell goes on: the
+// lowest slotted page that has a deleted slot and room for it, else the last
+// slotted page if it has room. A page has room if the cell fits while keeping
+// the page's stub reserve. view returns a page's directory, or false for an
+// overflow or free page, which is skipped. pick returns false if the cell
+// needs a new page. Insert and Batch.PlanInsert share it, so a planned insert
+// goes where the direct one would.
+func pick(n, count int, view func(PageID) (SlottedPage, bool, error)) (PageID, bool, error) {
+	var last SlottedPage
+	lastID := -1
+	for i := 0; i < count; i++ {
+		pg, ok, err := view(PageID(i))
+		if err != nil {
+			return 0, false, err
+		}
+		if !ok {
+			continue
+		}
+		last, lastID = pg, i
+		if _, freed := pg.freeSlot(); freed && pg.fits(n) {
+			return PageID(i), true, nil
+		}
+	}
+	if lastID >= 0 && last.fits(n) {
+		return PageID(lastID), true, nil
+	}
+	return 0, false, nil
+}
+
+// directory is pick's view of page id in the pool.
+func (h *Heap) directory(id PageID) (SlottedPage, bool, error) {
+	var d SlottedPage
+	ok := false
+	err := h.withSlotted(id, func(pg SlottedPage) error {
+		d, ok = directory(pg), true
+		return nil
+	})
+	return d, ok, err
+}
+
+// directory returns a page holding a copy of p's header and slot directory
+// and no cell bytes: enough for fits, freeSlot and Insert's choice of slot.
+func directory(p SlottedPage) SlottedPage {
+	buf := make([]byte, PageSize)
+	copy(buf, p.buf[:p.directoryEnd()])
+	return SlottedPage{buf: buf}
 }
 
 // withPage runs fn on page id, pinned for the duration of the call. A page

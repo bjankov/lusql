@@ -139,8 +139,12 @@ func (h *Heap) Locate(rid RID) (RID, error) {
 // applies to the inline part. Every check happens before anything is written,
 // overflow pages included, so on error nothing changes. A spilled value equal
 // to the old row's value in the same column keeps its chain; the old row's
-// other overflow pages are freed once the new row is in place.
+// other overflow pages are freed once the new row is in place. While a batch
+// is open, Update is refused.
 func (h *Heap) Update(cols []value.Kind, rid RID, row []value.Value) error {
+	if err := h.writable("update"); err != nil {
+		return err
+	}
 	s, _, err := spill(cols, row)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)

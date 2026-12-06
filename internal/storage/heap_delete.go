@@ -7,8 +7,11 @@ import "fmt"
 // the slots; removing the row's index entries before that is the caller's
 // job. A page or slot that doesn't exist, a row that is already deleted, or a
 // slot holding a forwarded row's data yields a *dberr.ExecError and changes
-// nothing.
+// nothing, as does a Delete while a batch is open.
 func (h *Heap) Delete(rid RID) error {
+	if err := h.writable("delete"); err != nil {
+		return err
+	}
 	loc, _, err := h.resolve(rid)
 	if err != nil {
 		return fmt.Errorf("heap delete: %w", err)

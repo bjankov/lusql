@@ -126,6 +126,15 @@ func (s spilledRow) store(h *Heap, rid RID) ([]byte, error) {
 	return EncodeRow(s.cols, s.row)
 }
 
+// chainPages is how many overflow pages store writes for s.
+func (s spilledRow) chainPages() int {
+	n := 0
+	for _, i := range s.long {
+		n += (len(s.orig[i].S) - InlineTextSize + OverflowDataSize - 1) / OverflowDataSize
+	}
+	return n
+}
+
 // writeChain stores tail in overflow pages taken from allocate, each linked
 // to the next and stamped with owner, and returns the first page's id. tail is
 // never empty.

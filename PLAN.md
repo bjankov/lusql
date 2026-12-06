@@ -549,6 +549,7 @@ fix budget: 3
 models: default
 
 ## Step 16: Heap change planning: reserve slots and pages for a change without making it visible, release them on abort
+status: done
 depends: 15
 decisions: D-09, D-15, D-16, D-17, D-22, D-28, D-46
 mode: single
