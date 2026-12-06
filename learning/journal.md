@@ -28,3 +28,6 @@ Lessons update cb7215b9 was kept: penalty 2.70 per step over steps 8–10 with i
 ## 2026-12-05 23:33
 Retrospective after step 10: lessons updated to fe7b5bd0: added none, removed none, revised ['L3', 'L4'].
 - **For you:** Steps 7, 8, 9 and 10 each blocked once because the spec didn't define an edge case (exact-limit size, growing an Update, id order), and each was fixed with a 'decided 2026-12-05' line in PLAN.md. Most remaining steps were planned before L4 existed, so the planner lesson won't reach them. Consider ch
+
+## 2026-12-06 10:57
+Lessons update fe7b5bd0 was kept: penalty 3.10 per step over steps 11–13 with it, vs 2.70 over steps 8–10 before (lower is better).
