@@ -15,11 +15,16 @@
         "hash": "ce236c1a1231a775",
         "pass": true,
         "reason": "all checks pass"
+      },
+      "s22-switch-default": {
+        "hash": "defe3f4259faefd6",
+        "pass": false,
+        "reason": "internal/parser/expr.go breaks the conventions the case requires. (1) In parsePredicate, the switch names only IS and BETWEEN, and all six comparison operators are handled in its `default` branch, a closed-set member in a default (Must not). That switch also has no erroring default naming the unhand"
       }
     },
     "lessons": "e3b0c44298fc1c14",
     "prompt": "46267b3d6f2fa9c1",
-    "time": "2026-12-06T17:24"
+    "time": "2026-12-06T22:37"
   },
   "test-writer": {
     "cases": {
