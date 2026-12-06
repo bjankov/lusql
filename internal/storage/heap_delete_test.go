@@ -325,8 +325,13 @@ func TestHeapInsertReusesDeletedSlotOnOnePage(t *testing.T) {
 			if rid != all[1].rid {
 				t.Fatalf("Insert after deleting B got %v, want B's old RID %v", rid, all[1].rid)
 			}
-			if n := heapPages(t, p, h); n != 1 {
-				t.Fatalf("NumPages = %d, want 1", n)
+			// Step 13: a TEXT over 256 bytes spills into one overflow page.
+			wantPages := 1
+			if tc.textLen > 256 {
+				wantPages = 2
+			}
+			if n := heapPages(t, p, h); n != wantPages {
+				t.Fatalf("NumPages = %d, want %d", n, wantPages)
 			}
 			heapWantEntries(t, "scan", heapScanAll(t, p, h, heapIT), []heapEntry{all[0], {rid, row}, all[2]})
 		})

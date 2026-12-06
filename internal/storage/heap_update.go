@@ -134,17 +134,20 @@ func (h *Heap) Locate(rid RID) (RID, error) {
 // its home slot when it fits there; otherwise the home slot becomes a stub
 // pointing at a data slot placed by Insert's rule. A forwarded row moves back
 // home when it fits there, else stays on its data page if it fits, else moves
-// to a new data slot. Every check happens before anything is written, so on
-// error nothing changes.
+// to a new data slot. Long TEXT values spill as in Insert, and MaxRowSize
+// applies to the inline part. Every check happens before anything is written,
+// overflow pages included, so on error nothing changes. The old row's
+// overflow pages stay unreferenced.
 func (h *Heap) Update(cols []value.Kind, rid RID, row []value.Value) error {
-	cell, err := EncodeRow(cols, row)
+	s, _, err := spill(cols, row)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
-	if len(cell) > MaxRowSize {
-		return &dberr.ExecError{Msg: fmt.Sprintf("heap update: row is %d bytes, max %d", len(cell), MaxRowSize)}
-	}
 	loc, _, err := h.resolve(rid)
+	if err != nil {
+		return fmt.Errorf("heap update: %w", err)
+	}
+	cell, err := s.store(h)
 	if err != nil {
 		return fmt.Errorf("heap update: %w", err)
 	}
