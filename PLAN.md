@@ -550,10 +550,151 @@ models: default
 
 ## Step 16: Heap change planning: reserve slots and pages for a change without making it visible, release them on abort
 depends: 15
-decisions: D-09, D-16, D-17, D-22, D-28
-notes: decided 2026-12-05: Phase 2 adds the D-09 reserve/apply split here rather than leaving it to Phase 4, so the executor gets a heap that can compute final RIDs, forwarding targets and overflow page ids before COMMIT. Detail this step after Step 15 lands.
+decisions: D-09, D-15, D-16, D-17, D-22, D-28, D-46
+mode: single
+goal: Let a batch compute where each planned insert will go, meaning its final RID and the pages it will take, without changing any page, and drop every reservation on Abort.
+notes: decided 2026-12-05: Phase 2 adds the D-09 reserve/apply split here rather than leaving it to Phase 4, so the executor gets a heap that can compute final RIDs, forwarding targets and overflow page ids before COMMIT. Decided 2026-12-06 (plan shape): a Batch, from Heap.Begin, holds the planning state of one statement on one heap and owns its reservations; each plan returns a Change value. Decided 2026-12-06 (Change): Change is opaque. RID() is the row's home RID: the new row's RID for an insert, the rid argument for an update or delete (Step 17). Data() is where the row's data will be once the change is made: RID() unless the change forwards the row, and RID() for every insert and every delete. Pages() lists the pages the change takes, from the free-page list or from beyond the end of the file, in allocation order: a new slotted page comes first (Step 13), and which free page each overflow page takes stays unpinned (Step 14). It returns a fresh slice. Kind() is ChangeInsert, ChangeUpdate or ChangeDelete. Decided 2026-12-06 (visibility): planning writes nothing (D-09: "no page has changed"). No page bytes change, no page is allocated and NumPages is unchanged. A page beyond the end of the file gets a virtual id (NumPages, NumPages+1, … in plan order), and free pages are taken lowest first (Step 14). Get, Locate and Scan see the heap as it was before Begin. Decided 2026-12-06 (sequential planning): each planned change is placed exactly where the same direct call would place it if every earlier change in the batch had already been made directly. For inserts alone, that means later planned inserts see the space and slots earlier planned inserts reserved. Decided 2026-12-06: a heap has at most one open batch, so Begin on a heap with an open batch returns a *dberr.ExecError. Insert, Update and Delete called while a batch is open return a *dberr.ExecError and change nothing. Decided 2026-12-06: a plan that fails reserves nothing and leaves the batch open; the caller aborts (D-09 step 2). Decided 2026-12-06: Abort is idempotent, so `defer b.Abort()` is safe; plans on an aborted batch return a *dberr.ExecError. The batch keeps only ids and sizes, never row images (D-09, D-32). The row bytes travel in the Change, which the executor writes to its log. ChangeUpdate and ChangeDelete are declared here so the closed set is defined once; Step 17 plans them.
+files: internal/storage/batch.go, internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/heap_delete.go, internal/storage/overflow.go
+interface:
+- internal/storage: type ChangeKind int
+- internal/storage: const ( ChangeInsert ChangeKind = iota; ChangeUpdate; ChangeDelete )
+- internal/storage: type Change struct { /* unexported fields */ }
+- internal/storage: func (c Change) Kind() ChangeKind
+- internal/storage: func (c Change) RID() RID
+- internal/storage: func (c Change) Data() RID
+- internal/storage: func (c Change) Pages() []PageID
+- internal/storage: type Batch struct { /* unexported fields */ }
+- internal/storage: func (h *Heap) Begin() (*Batch, error)
+- internal/storage: func (b *Batch) PlanInsert(cols []value.Kind, row []value.Value) (Change, error)
+- internal/storage: func (b *Batch) Abort()
+acceptance:
+- WHEN Begin is called on a new heap and three one-INTEGER rows are planned with PlanInsert, the Changes SHALL have Kind() == ChangeInsert, RID() {0,0}, {0,1} and {0,2}, Data() == RID(), and Pages() equal to [0], then len 0, then len 0; NumPages SHALL stay 0
+- WHEN the first row planned on a new heap has one TEXT value needing k overflow pages (k = 1 for length 257, k = 2 for 256+OverflowDataSize+1), RID() SHALL be {0,0} and Pages() SHALL have 1+k distinct ids: first 0, then the ids 1..k in some order
+- WHEN heaps A and B are built by the same calls (inserts, deletes, updates, spilled values, freed chains), and A then plans a sequence of inserts in one batch while B makes the same Insert calls directly, then each PlanInsert SHALL fail exactly when B's Insert fails, with the same error type. Each successful Change SHALL have RID() equal to the RID B's Insert returned, and the ids in its Pages() that are >= B's NumPages before the call SHALL be exactly the ids from that value up to, but not including, B's NumPages after the call
+- WHEN that sequence crosses a capacity limit, the previous line SHALL still hold. The cases: planned rows that fill page 0 until the next one lands on page 1 (RID().Page == 1, and Pages() == [1] when page 1 is new); rows that encode to MaxRowSize-1 and MaxRowSize bytes; a deleted slot on an earlier page reused by one planned insert, and the next planned insert of the same size not getting that slot again; and TEXT values of length 255, 256, 257, 256+OverflowDataSize and 256+OverflowDataSize+1
+- WHEN the heap has free pages (from deleting a spilled row) and a planned insert needs a new slotted page, its RID().Page and Pages()[0] SHALL be the lowest free page id. WHEN F pages are free and planned inserts need F overflow pages in total, every id in their Pages() SHALL be < NumPages and no id SHALL appear in two Changes; the next page any planned insert needs SHALL be NumPages, and the one after that NumPages+1
+- WHEN a batch on a heap with no free pages plans inserts that need new pages, the ids >= NumPages across all Changes' Pages(), in plan order, SHALL be NumPages, NumPages+1, … with no gap and no repeat, and NumPages SHALL stay unchanged
+- WHEN inserts have been planned and the batch is still open, the bytes of every page (read with Fetch) SHALL equal their bytes before Begin. After a FlushFile run before Begin, IsDirty SHALL stay false for every page. Get and Locate on every RID, and Scan, SHALL return what they returned before Begin, and Get and Locate on a planned insert's RID() SHALL return a *dberr.ExecError
+- WHEN PlanInsert gets a non-NULL value of the wrong kind, it SHALL return a *dberr.TypeError. WHEN it gets the wrong number of values, a row of MaxRowSize+1 bytes, or a row whose inline part still exceeds MaxRowSize after spilling (16 TEXT columns of 1000 bytes), it SHALL return a *dberr.ExecError. In every case the batch SHALL stay open, and the next PlanInsert SHALL return the same Change it would have returned without the failed call (the RID, and the same Pages())
+- WHEN Begin is called on a heap whose batch is open, it SHALL return a *dberr.ExecError, and the open batch's next PlanInsert SHALL be unaffected
+- WHEN Insert, Update or Delete is called on a heap whose batch is open, it SHALL return a *dberr.ExecError, no page bytes and no NumPages SHALL change, and the batch's next PlanInsert SHALL be unaffected
+- WHEN a batch is aborted, every page's bytes and NumPages SHALL be as they were before Begin. Every later Insert, Update and Delete SHALL return the same results as on a twin that never began the batch, and a new batch planning the same inserts SHALL get Changes with the same Kind, RID, Data and Pages
+- WHEN PlanInsert is called on an aborted batch, it SHALL return a *dberr.ExecError; WHEN Abort is called a second time, nothing SHALL change; WHEN Begin is called after Abort, it SHALL succeed
+- WHEN Begin and Abort run with nothing planned on a 0-page heap, NumPages SHALL stay 0, and the first Insert afterwards SHALL return RID{0, 0} with NumPages 1
+- WHEN the caller changes the slice Pages() returned, a later Pages() call on the same Change SHALL return the original ids
+- WHEN any Begin, PlanInsert or Abort returns, success or error, and after every Get, Locate, Next or Close while a batch is open, Pinned SHALL be 0
+- WHEN a seeded random run of at least 2000 operations alternates batches of 1–50 planned inserts with runs of direct Inserts, Updates and Deletes (TEXT lengths 0 to 256+3*OverflowDataSize, including failing calls), all made on heap A and twin B, then for each batch: A begins, plans the inserts and checks each Change against B's direct Inserts by the rules above; A aborts and makes the same Inserts directly. After every batch, A and B SHALL agree on every Get, Locate, Scan and NumPages
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- PlanUpdate and PlanDelete (Step 17)
+- Commit and Apply (Step 18); the Change's byte encoding (Step 19)
+- The WAL, LSNs, CRCs and COMMIT records (Phase 7, D-28); the executor's in-memory log (Phase 4)
+- Using a batch after OpenHeap reopens its file, or after DropFile (undefined; reservations are never persisted)
+- Concurrent writers (D-41: one writer per statement); no race test with an open batch is required
+- Which free page an overflow chain takes; tests SHALL compare overflow page ids only as sets and counts (Step 14)
+fix budget: 3
+models: default
 
-## Step 17: Applying a planned change at its reserved slots and pages, so the WAL can replay it
+## Step 17: Heap change planning for updates and deletes, seeing earlier planned changes
 depends: 16
-decisions: D-09, D-28, D-16, D-22
-notes: detail together with Step 16, after Step 15 lands.
+decisions: D-09, D-15, D-16, D-17, D-22, D-28, D-46
+mode: single
+goal: Let a batch plan updates and deletes by RID, placing every planned change as if the batch's earlier changes had already been made.
+notes: decided 2026-12-06 (sequential planning, now in full): each planned change is placed exactly where the same direct call would place it if every earlier change in the batch had been made directly. A planned delete's slots, the bytes a planned update frees on a page (a shrink, or a forward that leaves a stub), a forwarded row's old data slot, and the overflow pages a planned update or delete drops are all usable by later changes in the same batch. Within a batch this reuses only data slots and overflow pages, which are never indexed. A home slot is reused only by an insert after a delete, which no D-03 statement mixes, and the D-09 apply order removes index entries first anyway (D-17). An update that keeps a spilled value unchanged keeps its chain, as in Step 13, and the chain is not in Pages(). Decided 2026-12-06 (one change per RID): PlanUpdate and PlanDelete accept only rows that existed before Begin, and each RID is the target of at most one change per batch. A RID that is the RID() of an earlier Change in the batch (an update, a delete, or an insert, including one that reused a slot a planned delete freed) returns a *dberr.ExecError. D-09 collects target RIDs once. A second change to the same row would need the first one's row image, which D-09 forbids buffering. This rule also lets the executor Get the old row before applying each change, for index upkeep. For a delete, Data() == RID() and Pages() is empty. Step 16's rules on visibility, failed plans, Abort and blocked direct calls apply unchanged.
+files: internal/storage/batch.go, internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/heap_delete.go, internal/storage/overflow.go
+interface:
+- internal/storage: func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Change, error)
+- internal/storage: func (b *Batch) PlanDelete(rid RID) (Change, error)
+acceptance:
+- WHEN PlanUpdate or PlanDelete succeeds, the Change SHALL have Kind() ChangeUpdate or ChangeDelete and RID() == rid; a delete's Change SHALL have Data() == rid and Pages() of len 0
+- WHEN heaps A and B are built by the same calls, and A then plans a mixed sequence of inserts, updates and deletes in one batch while B makes the same calls directly, then each plan SHALL fail exactly when B's call fails, with the same error type. For each successful Change: an insert's RID() SHALL equal the RID B's Insert returned; for an insert or update, Data() SHALL equal B.Locate(RID()) right after B's call; and the ids in Pages() that are >= B's NumPages before the call SHALL be exactly the ids from that value up to, but not including, B's NumPages after the call
+- WHEN that mixed sequence crosses a capacity limit, the previous line SHALL still hold. The cases: an update to exactly the largest size that stays home, on a page where earlier planned inserts reserved part of the space, and to one byte more (it forwards); an update to MaxRowSize bytes on a packed page (it forwards); a forwarded row updated so that it returns home, stays on its data page, or moves to a new data slot; a one-column TEXT NULL row (smaller than a stub) on a packed page updated to 200 bytes; spilled values of length 256, 257, 256+OverflowDataSize and 256+OverflowDataSize+1; and an update that keeps an unchanged spilled value
+- WHEN a batch on a one-page heap plans PlanDelete of the row in slot s and then PlanInsert of a row of the same size, the insert's RID() SHALL be {0, s} and its Pages() SHALL be empty
+- WHEN a batch plans PlanDelete of a row whose value used k overflow pages and then PlanInsert of a row needing k overflow pages, all k ids in the insert's Pages() SHALL be < NumPages; WHEN the row needs k+1, exactly one id SHALL be >= NumPages, and it SHALL equal NumPages
+- WHEN a batch plans an update that moves a forwarded row back home, and then an update that forwards another row, the second row's Data() SHALL equal B.Locate for the same direct calls, including when that is the first row's old data slot
+- WHEN a batch plans an update that drops a spilled value of k pages (replacing it with a value of at most 256 bytes) and then an insert needing k overflow pages, the insert's Pages() SHALL all be < NumPages
+- WHEN Scan runs and, for each row it returns, PlanUpdate grows that row enough to forward it, the scan SHALL return every original row exactly once, at its RID with its original values, and then end
+- WHEN updates and deletes have been planned and the batch is still open, the bytes of every page, NumPages, and every Get, Locate and Scan result SHALL be as before Begin, and IsDirty SHALL stay false for every page after a FlushFile run before Begin
+- WHEN PlanUpdate gets a non-NULL value of the wrong kind (*dberr.TypeError), the wrong number of values, a row of MaxRowSize+1 bytes, or an inline part over MaxRowSize after spilling (*dberr.ExecError); or when PlanUpdate or PlanDelete names a deleted RID, a page >= NumPages, a slot >= the page's slot count, a forwarded row's data slot, or RID{p, 0} for an overflow or free page p (*dberr.ExecError), the batch SHALL stay open and the next plan SHALL return the same Change it would have returned without the failed call
+- WHEN PlanUpdate or PlanDelete names a RID that is the RID() of an earlier Change in the same batch (an update, a delete, an insert, or an insert that reused a slot freed by an earlier planned delete), it SHALL return a *dberr.ExecError and reserve nothing; a plan naming a different existing row SHALL still succeed
+- WHEN PlanUpdate or PlanDelete names the old data slot of a forwarded row whose planned update moved it home, or a slot freed by an earlier planned delete, it SHALL return a *dberr.ExecError
+- WHEN PlanUpdate or PlanDelete is called on an aborted batch, it SHALL return a *dberr.ExecError. WHEN a batch of updates and deletes is aborted, every page's bytes and NumPages SHALL be as before Begin, and later direct calls SHALL return the same results as on a twin that never began the batch
+- WHEN rows inserted with cols [INTEGER, TEXT] are planned for update after AddColumn(c BOOLEAN), with three values and the new kinds, the plan SHALL succeed with the same Data() as B's direct Update; WHEN the new kinds are used with only two values, it SHALL return a *dberr.ExecError
+- WHEN any PlanUpdate or PlanDelete returns, success or error, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 3000 inserts, updates and deletes runs in batches of 1–50 calls (TEXT lengths 0 to 256+3*OverflowDataSize, including failing calls; updates and deletes name only rows that existed before their batch, each at most once), then for each batch: heap A begins, plans the calls and checks each Change against twin B's direct calls by the rules above; A aborts and makes the same calls directly. After every batch, A and B SHALL agree on every Get, Locate, Scan and NumPages
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Commit and Apply (Step 18); the byte encoding (Step 19)
+- Index maintenance and reading the old row before applying (Phase 4/6)
+- Two changes to one row in a batch (rejected above; never needed by D-09)
+- Which free page an overflow chain takes; tests SHALL compare overflow page ids only as sets and counts (Step 14)
+- The WAL and pageLSN (Phase 7, D-28)
+fix budget: 5
+models: default
+
+## Step 18: Applying a planned change at its reserved slots and pages, so the WAL can replay it
+depends: 17
+decisions: D-09, D-28, D-16, D-17, D-22, D-40, D-46
+mode: single
+goal: Make each committed Change at exactly its planned slots and pages, using only what the Change carries, so that a heap which never planned it can replay it.
+notes: decided 2026-12-06 (lifecycle): Commit ends planning. It drops the batch's reservations, and the heap then expects n Applies, where n is the number of successful plans. A heap "has a batch" while a batch is open (begun, not committed, not aborted) or committed with Applies still pending (fewer than n have succeeded). While it has a batch, Begin, Insert, Update and Delete return a *dberr.ExecError. An Apply while a batch is open returns a *dberr.ExecError. An Apply while a committed batch has Applies pending counts toward n. **Replay mode** is an Apply call when the heap has no batch: none open, and none committed with Applies still pending. Get, Locate and Scan see each change as soon as it is applied. Decided 2026-12-06: Apply is a Heap method that uses only the Change and the pages. Each page it writes gets content computed from the Change alone, never from reservations and never by reading another page to decide what to write. So Apply is one code path for statements and for replay (D-09), and Phase 7 can gate each page by its pageLSN (D-28). Decided 2026-12-06 (idempotence before pageLSN): in replay mode, applying the Change that was just applied again leaves the heap unchanged ("set" semantics). Decided 2026-12-06: Apply checks every page it needs before writing any, and on error nothing changes. An out-of-order Apply that can be detected (it needs a page id > NumPages, or inserts at a slot > the page's slot count) returns a *dberr.ExecError; other orders are undefined until Phase 7. Apply keeps the in-memory free-page list in step: pages it takes leave the list, and pages it frees join it (D-40), so later allocations match a heap that made the calls directly. A Change carries what a D-28 record needs: the kind, the home RID, the inline cell, the data slot when the row is forwarded, the slot to clear when its data moves or returns home, each new chain's page ids and tail bytes, the ids of the pages it frees, and the pages it allocates. Decided 2026-12-06 (direct calls stay): Insert, Update and Delete keep their behaviour exactly, and no existing test changes. Implementing each as a one-change batch (Begin, plan, Commit, Apply) is recommended but is the implementer's choice. Abort after Commit does nothing (Step 16: Abort is idempotent).
+files: internal/storage/apply.go, internal/storage/batch.go, internal/storage/heap.go, internal/storage/heap_update.go, internal/storage/heap_delete.go, internal/storage/overflow.go
+interface:
+- internal/storage: func (b *Batch) Commit() error
+- internal/storage: func (h *Heap) Apply(c Change) error
+acceptance:
+- WHEN a batch has been planned and committed, the bytes of every page, NumPages, and every Get, Locate and Scan result SHALL be unchanged until the first Apply
+- WHEN heap A applies its committed Changes in plan order while twin B makes the same calls directly, then after A's i-th Apply every Get, Locate and Scan result and NumPages SHALL equal B's after its i-th call, for i from 1 to the last. For each insert or update, Get(c.RID()) SHALL return the planned row and Locate(c.RID()) SHALL equal c.Data(); after a delete, Get(c.RID()) SHALL return a *dberr.ExecError
+- WHEN a batch has been fully applied, NumPages SHALL equal its value before Begin plus the number of ids >= that value across all the batch's Changes' Pages()
+- WHEN heap C was built by the same calls as A before the batch, never began a batch, and is given A's Change values through Apply alone, in plan order (replay mode), then after each Apply C SHALL agree with A on every Get, Locate, Scan and NumPages. The same SHALL hold when C was reopened with OpenHeap before the first Apply
+- WHEN A and C have applied the same batch, the same further direct Inserts, Updates and Deletes on A and C, including inserts that need free pages and new slotted pages, SHALL return the same RIDs and errors, and NumPages SHALL stay equal (the free-page list is kept in step)
+- WHEN, in replay mode, the Change that was just applied is applied again, Apply SHALL return nil, every Get, Locate, Scan and NumPages result SHALL be unchanged, and later direct calls SHALL return the same RIDs and NumPages as on a twin that applied it once. This holds for an insert, an in-place update, a forwarding update with a new chain, an update returning home, and a delete of a forwarded spilled row
+- WHEN a Change needs a new page whose id is > NumPages (because the earlier Change that allocates page NumPages hasn't been applied), or inserts at a slot > its page's slot count, Apply SHALL return a *dberr.ExecError, every page's bytes and NumPages SHALL be unchanged, and applying the missing Change first and then this one SHALL succeed
+- WHEN Apply is called while a batch is open (begun, not committed or aborted), it SHALL return a *dberr.ExecError, nothing SHALL change, and the batch SHALL stay usable
+- WHEN Commit is called on a batch that is already committed or aborted, it SHALL return a *dberr.ExecError; WHEN Abort is called after Commit, nothing SHALL change and the batch's Changes SHALL still apply
+- WHEN a batch with n successful plans is committed, Begin, Insert, Update and Delete SHALL return a *dberr.ExecError and change nothing until the n-th Apply has succeeded, and SHALL work after it. WHEN n is 0 (nothing planned, or only failed plans), they SHALL work immediately after Commit
+- WHEN an Apply fails while a committed batch has Applies pending, it SHALL NOT count toward n
+- WHEN FlushFile runs after Commit and a Change is then applied, IsDirty SHALL be true for RID().Page, for Data().Page, for the page of any slot the change clears, for every page in Pages(), and for every page it frees
+- WHEN any Insert, Update or Delete runs, success or error, its result and the heap afterwards (Get, Locate, Scan, NumPages, and the RIDs of later Inserts) SHALL equal those of a twin that does Begin, the matching plan, Commit and Apply. Every earlier storage test SHALL pass unchanged
+- WHEN any Commit or Apply returns, success or error, Pinned SHALL be 0
+- WHEN a seeded random sequence of at least 3000 inserts, updates and deletes runs in batches of 1–50 calls (TEXT lengths 0 to 256+3*OverflowDataSize, with failing plans, and about one batch in ten aborted instead of committed), and the committed batches are applied on A, made directly on B, and replayed on C from A's Change values in replay mode (with C reopened with OpenHeap every few batches), then after every batch A, B and C SHALL agree on every Get, Locate, Scan and NumPages
+- WHEN, after that random sequence, every row of A is deleted through a batch, and S is the number of pages that load as slotted pages and F = NumPages - S, inserting spilled rows needing exactly F overflow pages in total SHALL leave NumPages unchanged, and one more overflow page SHALL grow it by exactly 1 (no page is leaked or shared)
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- Encoding a Change as bytes (Step 19)
+- The WAL itself: record framing, LSN, CRC, COMMIT records, fsync and truncation (Phase 7, D-28/D-29); the in-memory log (Phase 4)
+- pageLSN gating, and replay onto pages that hold a later state than the Change expects (Phase 7). Tests SHALL NOT apply a Change after a later one, except the missing-predecessor line above
+- Applying Changes from an aborted batch, another batch's Changes interleaved, or a Change on a heap other than its own or an identically built twin (undefined)
+- Updating indexes as each change is applied (Phase 4/6, D-09 step 4)
+- Recovery after an Apply fails mid-batch: the heap stays waiting for Applies (Phase 7 restarts and replays)
+fix budget: 4
+models: default
+
+## Step 19: Encoding a Change as bytes for the log
+depends: 18
+decisions: D-09, D-28, D-22, D-21, D-46
+mode: single
+goal: Turn a Change into self-contained bytes, and back, so that the log can store it and a heap can replay it.
+notes: decided 2026-12-06: the encoding is defined now, so that Phase 4's in-memory log stores the same bytes Track A will write (D-09: "the same code path"). It carries everything Step 18 lists for a Change, including the full tail bytes of every new overflow chain (D-28: "including any forwarding or overflow pages"). A kept chain is referenced, not copied. It carries no table, LSN or CRC, because Phase 7's WAL record wraps those. Little-endian throughout (D-21). The layout is the implementer's choice. Decoding validates lengths and the kind, and never trusts a length beyond the data. Replay mode is as defined in Step 18: an Apply call when the heap has no batch, none open and none committed with Applies still pending.
+files: internal/storage/change.go
+interface:
+- internal/storage: func (c Change) Encode() []byte
+- internal/storage: func DecodeChange(data []byte) (Change, error)
+acceptance:
+- WHEN a Change of each kind (an insert, an insert spilling a value onto a new slotted page, an in-place update, a forwarding update with a new chain, an update that returns home, an update keeping an unchanged spilled value, and deletes of plain and forwarded spilled rows) is encoded and decoded, the result SHALL have the same Kind(), RID(), Data() and Pages()
+- WHEN heap A applies DecodeChange(c.Encode()) in place of each committed c, and heap C, built by the same calls, applies the same decoded Changes in replay mode, every Get, Locate, Scan and NumPages result on both SHALL equal those of a twin that applied the original Changes
+- WHEN a decoded Change is encoded again, the bytes SHALL equal the original encoding; WHEN Encode is called twice on one Change, it SHALL return identical bytes
+- WHEN the caller changes the bytes Encode returned, the Change SHALL be unaffected: a second Encode SHALL return the original bytes, and applying the Change SHALL give the planned result. WHEN the caller changes the input of DecodeChange after decoding, the decoded Change SHALL be unaffected
+- WHEN an insert of a row with a 1 MiB TEXT value is encoded, decoded and applied in replay mode on a twin, Get SHALL return the value byte for byte, and len(Encode()) SHALL be at least the value's length minus InlineTextSize (the tail travels in the bytes)
+- WHEN DecodeChange gets nil, any proper prefix of a valid encoding (every length from 0 to len-1, for an insert, a forwarding update with a new chain, and a delete of a forwarded spilled row), or a valid encoding plus one trailing byte, it SHALL return a *dberr.ExecError and SHALL NOT panic
+- WHEN the byte(s) that hold a valid encoding's kind are set to a value that isn't ChangeInsert, ChangeUpdate or ChangeDelete, DecodeChange SHALL return a *dberr.ExecError
+- WHEN DecodeChange gets 10000 seeded random byte strings of lengths 0–512, it SHALL return either a Change or a *dberr.ExecError, and SHALL NOT panic
+- WHEN Encode or DecodeChange returns, Pinned SHALL be unchanged
+- WHEN a seeded random sequence of at least 2000 inserts, updates and deletes runs in batches of 1–50 calls (TEXT lengths 0 to 256+3*OverflowDataSize, including failing and aborted batches), and heap C replays each committed batch in replay mode from DecodeChange(c.Encode()) (reopened with OpenHeap every few batches), then after every batch C SHALL agree with A (which applied the original Changes) on every Get, Locate, Scan and NumPages
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- WAL record framing, LSN, CRC and the table id (Phase 7, D-28); the in-memory log (Phase 4)
+- Detecting corruption inside a well-formed encoding (the D-28 record CRC covers it in Phase 7)
+- Compatibility between encoding versions (none planned before Phase 7)
+fix budget: 3
+models: default
