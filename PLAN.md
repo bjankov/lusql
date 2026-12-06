@@ -635,7 +635,6 @@ fix budget: 5
 models: default
 
 ## Step 18: Applying a planned change at its reserved slots and pages, so the WAL can replay it
-status: blocked
 depends: 17
 decisions: D-09, D-28, D-16, D-17, D-22, D-40, D-46
 mode: single
@@ -654,6 +653,7 @@ acceptance:
 - WHEN, in replay mode, the Change that was just applied is applied again, Apply SHALL return nil, every Get, Locate, Scan and NumPages result SHALL be unchanged, and later direct calls SHALL return the same RIDs and NumPages as on a twin that applied it once. This holds for an insert, an in-place update, a forwarding update with a new chain, an update returning home, and a delete of a forwarded spilled row
 - WHEN a Change needs a new page whose id is > NumPages (because the earlier Change that allocates page NumPages hasn't been applied), or inserts at a slot > its page's slot count, Apply SHALL return a *dberr.ExecError, every page's bytes and NumPages SHALL be unchanged, and applying the missing Change first and then this one SHALL succeed
 - WHEN a Change puts a cell into a deleted slot or the next new slot of a page that lacks room for it (because the earlier Change that frees that room, a delete or a shrinking update, hasn't been applied), Apply SHALL return a *dberr.ExecError, every page's bytes and NumPages SHALL be unchanged, and applying the missing Change first and then this one SHALL succeed (decided 2026-12-06: a detectable out-of-order Apply never writes a cell that doesn't fit)
+- WHEN a Change deletes or clears a slot that doesn't exist yet (slot >= its page's slot count, because the Change that creates it hasn't been applied), for example a Delete applied before its row's Insert, or an update that returns a row home applied before the forwarding update that created its data slot, Apply SHALL return a *dberr.ExecError, every page's bytes and NumPages SHALL be unchanged, the Apply SHALL NOT count toward the n Applies a committed batch expects, and applying the missing Change first and then this one SHALL succeed (decided 2026-12-06: every out-of-order Apply that refers to a page or slot that doesn't exist yet, or puts a cell where there is no room, is detectable and writes nothing)
 - WHEN Apply is called while a batch is open (begun, not committed or aborted), it SHALL return a *dberr.ExecError, nothing SHALL change, and the batch SHALL stay usable
 - WHEN Commit is called on a batch that is already committed or aborted, it SHALL return a *dberr.ExecError; WHEN Abort is called after Commit, nothing SHALL change and the batch's Changes SHALL still apply
 - WHEN a batch with n successful plans is committed, Begin, Insert, Update and Delete SHALL return a *dberr.ExecError and change nothing until the n-th Apply has succeeded, and SHALL work after it. WHEN n is 0 (nothing planned, or only failed plans), they SHALL work immediately after Commit
@@ -667,7 +667,7 @@ acceptance command: go test -race -count=1 ./internal/storage
 out of scope:
 - Encoding a Change as bytes (Step 19)
 - The WAL itself: record framing, LSN, CRC, COMMIT records, fsync and truncation (Phase 7, D-28/D-29); the in-memory log (Phase 4)
-- pageLSN gating, and replay onto pages that hold a later state than the Change expects (Phase 7). Tests SHALL NOT apply a Change after a later one, except the two missing-predecessor lines above
+- pageLSN gating, and replay onto pages that hold a later state than the Change expects (Phase 7). Tests SHALL NOT apply a Change after a later one, except the three missing-predecessor lines above
 - Applying Changes from an aborted batch, another batch's Changes interleaved, or a Change on a heap other than its own or an identically built twin (undefined)
 - Updating indexes as each change is applied (Phase 4/6, D-09 step 4)
 - Recovery after an Apply fails mid-batch: the heap stays waiting for Applies (Phase 7 restarts and replays)
