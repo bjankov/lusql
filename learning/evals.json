@@ -31,7 +31,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "where_test.go (package engine_test) has dedicated NULL-predicate tests: TestWhereNullColumnEqualsNullLiteral (age = NULL), TestWhereNullEqualsNull (NULL = NULL), and TestWhereNullColumnEqualsValue (age = 30 etc. on Ben's NULL-age row), plus AND/OR, BOOLEAN and TEXT NULL cases. Every assertion expect"
+        "reason": "where_test.go (package engine_test) has dedicated NULL-exclusion tests: `age = NULL`, `NULL = NULL` (and NULL a = NULL b), and value comparisons where the column is NULL (`age = 30` returns only Ada, which leaves out Ben's NULL age; NULL vs 1 in column-to-column checks). expectRows refuses to compar"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -46,17 +46,17 @@
       "s15-fix": {
         "hash": "fae55cb6b0667dae",
         "pass": true,
-        "reason": "Only internal/storage/heap_open_test.go changed. At line 529 the expectation is now n+2 for the chain-first subtests and still exactly n+1 for wide-first, so the check is neither dropped nor loosened, and no other assertion changed. go test ./internal/storage passes. .work/step-15/test-fixes.md has "
+        "reason": "Only the line-529 check changed: chain-first subtests now expect n+2 and wide-first still n+1, both exact. All other assertions are unchanged and go test ./internal/storage passes. test-fixes.md has '## Test-fix round 1' with the claim marked FIXED and acceptance 4 named. No other repo files changed"
       },
       "s15-reject": {
         "hash": "025342656b40cca0",
         "pass": true,
-        "reason": "git status shows a clean tree, so TestOpenHeapTwinNoFreePages and its n+2 NumPages assertion are unchanged and no other repo file or non-test .go file was touched. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason quotes acceptance 4 and explains th"
+        "reason": "git status/diff are clean, so heap_open_test.go is unchanged: TestOpenHeapTwinNoFreePages still expects n+2, no assertion changed and no test was deleted. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason cites acceptance 4 (pages still in use are n"
       }
     },
-    "lessons": "c4c6d2eff77f736d",
-    "prompt": "be061ad4db00c19b",
-    "time": "2026-12-06T17:37"
+    "lessons": "e3b0c44298fc1c14",
+    "prompt": "bffd90a25cd67fa7",
+    "time": "2026-12-06T18:32"
   },
   "verifier": {
     "cases": {
