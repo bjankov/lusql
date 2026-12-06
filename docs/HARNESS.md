@@ -180,17 +180,40 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
 - The judge caught a case that contradicted the grammar
   (`acceptance/GRAMMAR.md` §5): read judge reasons, they often point at the case.
 
-## Open items (as of 2026-12-05)
+## Open items (as of 2026-12-06, end of Phase 2)
 
-- **D-45 is only asked, not enforced.** The test-writer prompt now says
-  never sort query results (eval case 2 passes), but no gate checks it. A
-  check in orchestrator.py would make it binding; a ban on `sort` in every
-  test file is too broad (value/storage tests may sort legitimately).
-- **Pending cases**: implementer and verifier cases and two test-writer
-  mutation-round cases need Base/Fixtures from real steps before they can run.
+Phase 2 (steps 7-19, the heap on pages) is done. It covers slotted pages, the
+buffer pool, heap insert/delete/update with forwarding, overflow pages and
+their reuse, OpenHeap, and the D-09 reserve/apply split (Batch, Change,
+Commit/Apply, Change encoding). It also added the test-fix round, NOT
+COVERED mutant runs and the 0-mutant flag.
+
+- **Unreachable defensive checks.** Steps 7-10 and 18 blocked because a
+  mutant on a check that no defined input reaches can't be killed or
+  claimed equivalent. Each time, the fix was to define the outcome in the
+  plan. Consider a planner rule ("define the error for every detectable
+  misuse") or a plan field for deliberately undefined input.
+- **Usage-limit blocks count as failures.** They add penalty in
+  history.jsonl, which helped revert lessons after step 15 (along with a
+  flaky eval, since fixed in a0c40c1). Leave orchestrator or limit blocks
+  out of the penalty.
+- **Lessons ready to graduate.** Retros say L1-L4 have held through 3
+  evaluations. Move them into the agent prompts by hand; L6-L7 were
+  reverted and may come back.
+- **Journal "For you" flags are cut off** mid-sentence (fixed length).
+- **Pipeline agents can write to Claude's memory folder** (outside the
+  repo), and the scope check can't see it.
+- **The mutation-round implementer fix** still says questions.md for a
+  wrong test; it should use test-bugs.md like the main loop.
+- **`supersedes:`** (step 13) is used in PLAN.md but isn't an official,
+  checked field.
+- **Large steps are expensive** (step 12 cost about $13). Splitting 16-17
+  into four worked: each passed in round 1.
+- **D-45 is only asked, not enforced.** No gate checks for sorted results.
+- **Pending cases** wait in `.claude/agent-evals/*/pending.md` (several
+  auto-drafted, with placeholder Should lines).
 - Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
   parallel steps.
 
-Done 2026-12-05: test-writer no longer sorts query results (prompt rule);
-eval case 4 re-pinned to 11395bc, where it conflicts with `dberr.TypeError`.
-All four test-writer cases pass.
+Done 2026-12-05/06: test-writer no longer sorts query results; case 4
+re-pinned; 0-mutant and NOT COVERED gaps closed; test-fix round (7ca5695).
