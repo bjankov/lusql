@@ -33,3 +33,4 @@
 {"event": "promotion", "ids": ["L2"], "time": "2026-12-06T12:28"}
 {"event": "promotion", "ids": ["L3"], "time": "2026-12-06T12:28"}
 {"event": "promotion", "ids": ["L4"], "time": "2026-12-06T12:28"}
+{"event": "retro", "after_step": 15, "result": "updated", "max_id": 7, "time": "2026-12-06T12:42"}
