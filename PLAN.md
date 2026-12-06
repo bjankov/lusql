@@ -706,6 +706,7 @@ fix budget: 3
 models: default
 
 ## Step 20: Tokenizer with positions
+status: done
 depends: none
 decisions: D-44, D-46, D-03, D-06
 mode: single
