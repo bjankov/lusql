@@ -22,11 +22,6 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   non-nil `Expr` along with the error. *Fine for now:* every caller checks
   the error first. *Close it:* same as above; a nil-vs-zero mistake would
   only show if a caller used the expression despite the error.
-- **Step 24 · `internal/parser/insert.go` `parseInsert`**: without a column
-  list, `ast.Insert.Columns` is `nil`, not an empty slice; the tests accept
-  either. *Fine for now:* nothing reads it yet. *Close it:* in Phase 4, the
-  binder should test `len(Columns) == 0`, never `Columns == nil`, so the
-  choice can't matter.
 - **Step 24 · `internal/parser/expr.go` `literal`**: assumes a KindString
   token holds both quotes before stripping them. *Fine for now:* only the
   tokenizer makes KindString tokens, and an unterminated string comes out
@@ -54,24 +49,26 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   `[` are only kept Illegal because `` ` `` and `{` fall outside a–z.
   Covered only indirectly by the illegal-character tests. *Close it:* a
   test that `@`, `[`, `` ` `` and `{` each give one Illegal token.
-- **Step 22 · `internal/parser/expr.go`**: an error at end of input reached
-  through `ParseExpr` has Msg `unexpected ""`; only its position is tested.
-  *Close it:* when Phase 4 golden files pin message wording, give EOF a
-  clearer message (e.g. "unexpected end of input").
-
 ## Planning notes
 
-- **Non-printable bytes in error messages** (retro after Step 21): Step 21
-  blocked because its notes didn't say how NUL or invalid UTF-8 bytes appear
-  in a ParseError message (decided in 72a73d9: escaped, as Go's `%q` writes
-  them). When planning Phase 4, any step that copies user input into a
-  message (BindError and similar) should say the same up front.
-- **Duplicate SET column is a BindError** (decided 2026-12-07, as in
-  PostgreSQL): `UPDATE t SET a = 1, a = 2` parses (Step 25) but the Phase 4
-  binder rejects it (GRAMMAR §4 row added in 97281e7). Phase 4's binder
-  step needs an acceptance line for it.
 - **Index names** (planner, Phase 3 planning): before planning Phase 6,
   decide whether index names share one namespace with tables or are
   per-table, and whether a second index on the same column with the other
   method is allowed. GRAMMAR §4 only says "index already exists" is an
   ExecError.
+- **Phase 4 → Phase 5/6 supersedes** (Phase 4 planning, 2026-12-07):
+  Phase 5 must supersede Step 32's JOIN line (`joins are not supported
+  yet`) and Step 38's battery line (line 215 becomes `bind error: column
+  "name" is ambiguous`; the join lines succeed). Phase 6 must supersede
+  Step 30's CREATE INDEX line and Step 38's `.plan` lines for battery
+  162 and 164.
+- **Result rows in memory vs D-32** (decided 2026-12-07): `Execute`
+  returns every SELECT row in `Result.Rows`, and Sort is in memory. When
+  planning Phase 7, decide how a large SELECT or ORDER BY stays within the
+  memory bound (or state it as a limitation of the large-data demo).
+- **Table identity in the log** (Phase 4 planning): `wal.Record` names the
+  heap by `storage.FileID`, which isn't stable across restarts. Phase 7's
+  catalog must persist the table-to-file mapping before replay can use it.
+- **A failing Apply after COMMIT** (Phase 4 planning): the heap stays
+  waiting for Applies (Step 18), so later writes to that table fail. It
+  can't happen in memory; Phase 7's recovery must handle it.
