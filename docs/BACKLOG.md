@@ -1,0 +1,45 @@
+# Backlog
+
+Things that work today but are worth another look later: when a later step
+touches the same code, or when there's spare time. Not part of PLAN.md, and
+pipeline agents don't read this file. Delete an item once it's done or no
+longer matters.
+
+Each item: where it is, what's untested or rough, why it's fine for now,
+and what would close it.
+
+## Untested internals
+
+From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
+
+- **Step 23 · `internal/parser/select.go`**: `selectColumn`, `tableRef`,
+  `join` and `orderBy` return zero-value structs alongside an error.
+  *Fine for now:* every caller checks the error first, so the zero values
+  are never used. *Close it:* nothing to test while that holds; recheck if
+  a caller ever uses a result before checking its error.
+- **Step 23 · `internal/parser/expr.go` `columnRef`**: its error path now
+  returns `ast.ColumnRef{}` instead of `nil`, so `operand` passes a
+  non-nil `Expr` along with the error. *Fine for now:* every caller checks
+  the error first. *Close it:* same as above; a nil-vs-zero mistake would
+  only show if a caller used the expression despite the error.
+- **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
+  multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
+  byte. Only the random test reaches it, and it checks general rules, not
+  exact tokens. *Close it:* a test with the exact token list for `"\xc3"`
+  and `"a\xc3b"`.
+- **Step 20 · `isWordStart`**: folds ASCII case with `c|0x20`, so `@` and
+  `[` are only kept Illegal because `` ` `` and `{` fall outside a–z.
+  Covered only indirectly by the illegal-character tests. *Close it:* a
+  test that `@`, `[`, `` ` `` and `{` each give one Illegal token.
+- **Step 22 · `internal/parser/expr.go`**: an error at end of input reached
+  through `ParseExpr` has Msg `unexpected ""`; only its position is tested.
+  *Close it:* when Phase 4 golden files pin message wording, give EOF a
+  clearer message (e.g. "unexpected end of input").
+
+## Planning notes
+
+- **Non-printable bytes in error messages** (retro after Step 21): Step 21
+  blocked because its notes didn't say how NUL or invalid UTF-8 bytes appear
+  in a ParseError message (decided in 72a73d9: escaped, as Go's `%q` writes
+  them). When planning Phase 4, any step that copies user input into a
+  message (BindError and similar) should say the same up front.
