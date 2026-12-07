@@ -61,6 +61,15 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   catches TypeErrors first. *Close it:* in Phase 7, when file I/O can
   fail with an `os` error, wrap it in an ExecError and test that a failed
   write reports one.
+- **Step 33 · `internal/engine/sort.go` `sortOp`**: two paths are
+  untested. The comparison-error path can't be reached today, because
+  every sort key is one column and a column never mixes kinds. The
+  operator's re-Open (resetting rows, next and sorted) isn't reached
+  either, because each SELECT builds a fresh operator. The equivalence
+  claims for lines 77 and 80 rest on the first point. *Close it:* in
+  Phase 5, when a nested-loop join re-opens its inner input (D-08), test
+  a sorted inner input read twice. If ORDER BY ever takes expressions
+  that can mix kinds, test that the TypeError comes back.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
