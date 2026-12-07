@@ -1197,6 +1197,7 @@ fix budget: 4
 models: default
 
 ## Step 32: SELECT column lists and single-table name resolution
+status: done
 depends: 31
 decisions: D-08, D-13, D-03, D-46
 mode: single

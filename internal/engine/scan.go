@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"lusql/internal/ast"
 	"lusql/internal/storage"
 	"lusql/internal/value"
 )
@@ -32,36 +31,4 @@ func (s *seqScan) Next() ([]value.Value, bool, error) {
 // Close ends the scan.
 func (s *seqScan) Close() {
 	s.cur.Close()
-}
-
-// selectStar runs SELECT * FROM <table>: a seqScan over the table's heap,
-// with the column names in declared order. Any other SELECT shape is a later
-// step's. The caller holds the read lock.
-func (e *Engine) selectStar(s ast.Select) Result {
-	if !s.Star || s.From.Alias != "" || len(s.Joins) > 0 || s.Where != nil || len(s.OrderBy) > 0 {
-		return Result{Tag: TagSelect, Err: notSupported("this SELECT")}
-	}
-	t, heap, err := e.table(s.From.Name)
-	if err != nil {
-		return Result{Tag: TagSelect, Err: err}
-	}
-	names := make([]string, len(t.Columns))
-	for i, col := range t.Columns {
-		names[i] = col.Name
-	}
-	scan := &seqScan{heap: heap, cols: kinds(t)}
-	scan.Open()
-	defer scan.Close()
-	rows := [][]value.Value{}
-	for {
-		row, ok, err := scan.Next()
-		if err != nil {
-			return Result{Tag: TagSelect, Err: err}
-		}
-		if !ok {
-			break
-		}
-		rows = append(rows, row)
-	}
-	return Result{Tag: TagSelect, Columns: names, Rows: rows, Count: len(rows)}
 }

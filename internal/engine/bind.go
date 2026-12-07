@@ -1,0 +1,75 @@
+package engine
+
+import (
+	"fmt"
+
+	"lusql/internal/ast"
+	"lusql/internal/catalog"
+	"lusql/internal/dberr"
+	"lusql/internal/storage"
+)
+
+// boundSelect is a single-table SELECT resolved against the catalog: the
+// table, its heap, and for each output column its bare name and its index in
+// the table's rows.
+type boundSelect struct {
+	table     catalog.Table
+	heap      *storage.Heap
+	names     []string
+	positions []int
+}
+
+// bindSelect resolves s against the catalog as it is now (D-13). The order
+// is fixed: any JOIN is an ExecError before anything is bound (Phase 4),
+// then the FROM table, then the select list left to right, so the leftmost
+// wrong item is the one reported. The caller holds the read lock.
+func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
+	if len(s.Joins) > 0 {
+		return boundSelect{}, &dberr.ExecError{Msg: "joins are not supported yet"}
+	}
+	t, heap, err := e.table(s.From.Name)
+	if err != nil {
+		return boundSelect{}, err
+	}
+	b := boundSelect{table: t, heap: heap}
+	if s.Star {
+		for i, col := range t.Columns {
+			b.names = append(b.names, col.Name)
+			b.positions = append(b.positions, i)
+		}
+		return b, nil
+	}
+	// Once a table has an alias, only the alias qualifies its columns
+	// (GRAMMAR §3).
+	scope := s.From.Name
+	if s.From.Alias != "" {
+		scope = s.From.Alias
+	}
+	for _, ref := range s.Columns {
+		idx, err := bindColumn(t, scope, ref)
+		if err != nil {
+			return boundSelect{}, err
+		}
+		b.names = append(b.names, t.Columns[idx].Name)
+		b.positions = append(b.positions, idx)
+	}
+	return b, nil
+}
+
+// bindColumn returns the index in t of the column ref names, where scope is
+// the name t is known by. A qualifier other than scope, or a column t lacks,
+// yields a *dberr.BindError naming the reference as written, lowercase.
+func bindColumn(t catalog.Table, scope string, ref ast.ColumnRef) (int, error) {
+	written := ref.Column
+	if ref.Table != "" {
+		if ref.Table != scope {
+			return 0, &dberr.BindError{Msg: fmt.Sprintf("unknown table or alias %q", ref.Table)}
+		}
+		written = ref.Table + "." + ref.Column
+	}
+	idx, err := t.ColumnIndex(ref.Column)
+	if err != nil {
+		return 0, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", written)}
+	}
+	return idx, nil
+}

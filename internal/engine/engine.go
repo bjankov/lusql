@@ -128,7 +128,7 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Select:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
-		return e.selectStar(s)
+		return e.selectRows(s)
 	case ast.Plan:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
