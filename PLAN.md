@@ -1058,22 +1058,49 @@ in `Result`, and multiset comparison of unordered results (below).
   list left to right, then the rows in order (within a row, the count before
   the values, and the values left to right). SELECT checks the JOIN test
   first (Phase 4 only), then FROM, the select list, WHERE, and ORDER BY.
-  Expressions are checked depth-first, left to right.
-
+  Expressions are checked depth-first, left to right. UPDATE checks the
+  table, then its assignments left to right (each: the column exists, it
+  isn't assigned twice, the value's type), then WHERE. DELETE checks the
+  table, then WHERE. UPDATE and DELETE have no alias, so a WHERE column is
+  qualified only by the table's name (decided 2026-12-07).
+- **Type rules (decided 2026-12-07; Step 35; also UPDATE and DELETE
+  WHERE).** A column has its declared type, and a literal has its kind. The
+  NULL literal is compatible with every type, including where a BOOLEAN is
+  required. A comparison needs operands of the same type unless either is
+  NULL, and yields BOOLEAN. IS [NOT] NULL takes any type and yields
+  BOOLEAN. `x BETWEEN a AND b` is checked as `x >= a` then `x <= b` (a and
+  b are never compared with each other, so `NULL BETWEEN 1 AND 'x'` is
+  well-typed) and yields BOOLEAN. The operands of AND and OR, and the WHERE
+  expression itself, must be BOOLEAN or NULL. Binding and type checking
+  are one depth-first, left-to-right pass, all before any row is read. Each
+  operand is checked fully, then its type against its parent (AND, OR,
+  WHERE), before the next operand. A comparison's mismatch is found after
+  both operands. BETWEEN checks x, then a and x against a, then b and x
+  against b. value.Compare's own TypeError (`cannot compare kind …`) never
+  reaches a user.
 
 - **Output format (decided by the user 2026-12-07; Step 39).** Each
   statement prints its own lines, with no blank lines between statements.
   A SELECT prints an aligned table: a header row, a separator of dashes
-  joined by `-+-`, then the rows. Cells are joined by ` | ` and all
-  left-aligned; a column's width is the longest of its header and values,
-  counted in runes; no line ends in spaces. NULL prints as `NULL`, booleans
-  as `true`/`false`, TEXT exactly as stored. After the rows comes
-  `(N rows)`, or `(1 row)` for one. DDL prints `CREATE TABLE`,
+  joined by `-+-`, then the rows. Cells are joined by ` | ` and
+  left-aligned, padded on the right to their column's width, except that
+  the last cell of a line is never padded (decided by the user 2026-12-07
+  (trailing spaces)). A column's width is the longest of its header and
+  values, counted in runes (`utf8.RuneCountInString`, so an invalid byte
+  counts as one). NULL prints as `NULL`, booleans as `true`/`false`, TEXT
+  exactly as stored, so a line ends in a space only when its last value is
+  empty or ends in one. After the rows comes
+  `(N rows)`, or `(1 row)` for one, with N = len(Rows). DDL prints `CREATE TABLE`,
   `DROP TABLE` or `ALTER TABLE`; DML prints `INSERT n`, `UPDATE n` or
   `DELETE n`; an error prints one line, `err.Error()`; `.exit;` prints
   nothing. Golden scripts are `internal/cli/testdata/*.sql` with `.out`
   files written by hand by the test-writer from the spec (no `-update`
   flag), compared byte for byte and never sorted.
+  (Decided 2026-12-07.) `internal/cli: func Format(r engine.Result) (string, error)`
+  returns a Result's lines, each ending in `\n` (`""` for `.exit;`).
+  `.plan` prints its Plan lines and nothing else. A successful CREATE INDEX
+  prints `CREATE INDEX` (Phase 6). A Tag or value Kind outside the
+  constants is an error.
 - **`.plan` format (decided by the user 2026-12-07; Step 38).** One node
   per line, each child indented two spaces more than its parent. Phase 4
   nodes: `Project u.name, u.age`, `Sort u.age ASC, u.name DESC`,
@@ -1082,7 +1109,19 @@ in `Result`, and multiset comparison of unordered results (below).
   SQL form: literals as SQL literals; parentheses only around an OR that is
   an operand of AND, and around any comparison, IS, BETWEEN, AND or OR that
   is an operand of a comparison, IS or BETWEEN. Phase 5 adds join nodes and
-  Phase 6 index-scan nodes without changing these.
+  Phase 6 index-scan nodes without changing these. Decided 2026-12-07:
+  `SELECT *` expands to every column, qualified. Sort keys always print
+  `ASC` or `DESC`. SeqScan prints the alias after the table name when
+  there is one. Literals print as integers in decimal; TEXT in single
+  quotes with `'` doubled and nothing else escaped (a newline in a literal
+  stays inside that Plan element); `TRUE`, `FALSE` and `NULL` in upper
+  case. Operators and keywords print in upper case with one space around
+  each: `=`, `<>`, `<`, `<=`, `>`, `>=`, `AND`, `OR`, `IS NULL`,
+  `IS NOT NULL`, `BETWEEN … AND …`. The node chain is Project, then Sort
+  (only with ORDER BY), then Filter (only with WHERE), then SeqScan. A
+  `.plan` Result has Tag TagPlan, Count 0 and Columns and Rows of length 0.
+  It binds and type-checks like its SELECT, gives the same Err with Plan of
+  length 0, and never opens a scan.
 - **Results (decided by the user 2026-12-07).** `Execute` returns
   `[]Result` with every row held in memory (Step 30's interface). A big
   SELECT's memory use is Phase 7's question (D-32).
@@ -1254,22 +1293,203 @@ fix budget: 3
 models: default
 
 ## Step 34: WHERE evaluation with three-valued logic
-goal: Filter a single-table SELECT's rows by a well-typed WHERE: comparisons on each type, AND/OR truth tables over TRUE/FALSE/UNKNOWN (observed through `(x) IS NULL` and `(x) = FALSE`), IS [NOT] NULL, inclusive BETWEEN with its NULL behaviour, a BOOLEAN column or literal on its own, `WHERE NULL` (0 rows), and value equality on spilled TEXT (equal prefixes, different tails); battery lines 71–102 return exact sets. Mistyped expressions are Step 35's.
+depends: 33
+decisions: D-08, D-05, D-03, D-45, D-46
+mode: single
+goal: Filter a single-table SELECT's rows by a well-typed WHERE with SQL three-valued logic, as a Volcano Filter between the scan and the Sort.
+notes: (Semantics, GRAMMAR §3) A comparison with a NULL operand is UNKNOWN, `NULL = NULL` included. Otherwise it uses value.Compare, the only ordering (D-05): integers numerically, TEXT byte by byte (a spilled value by its whole value), FALSE before TRUE. AND is FALSE if either side is FALSE, else UNKNOWN if either is UNKNOWN, else TRUE. OR is TRUE if either side is TRUE, else UNKNOWN if either is UNKNOWN, else FALSE. IS [NOT] NULL is never UNKNOWN. `x BETWEEN a AND b` is `x >= a AND x <= b`: both ends included, that expression's NULL behaviour, and no swapping of a and b. A NULL literal or a NULL BOOLEAN value used as a condition is UNKNOWN. A row passes WHERE only if the result is TRUE. Tests observe UNKNOWN as distinct from FALSE through `(x) IS NULL` and `(x) = FALSE`. (Binding) WHERE columns bind like select-list columns (Step 32's rules and messages): after the select list and before ORDER BY, depth-first, left to right. (Operators) SeqScan → Filter → Sort → Project, so ORDER BY sorts only the rows that pass. Every type switch over ast.Expr ends in D-07's panic default. (Scope) Only expressions that the Phase 4 conventions' type rules accept; mistyped ones are Step 35's. PLAN.md's Phase 4 result-order rule applies.
+files: internal/engine/expr.go, internal/engine/filter.go, internal/engine/bind.go, internal/engine/select.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery lines 71, 74–78 and 81–86 run on the battery fixture (lines 39 and 42), the rows SHALL be, as multisets: 71 → Columns [name, age] and [Cy, 40]; 74 → Ada, Zoe; 75 → Cy; 76 → Ada, Zoe; 77 → Ada, Zoe; 78 → Ada, Cy, Zoe; 81 → Ada; 82 → Ben, Cy, Zoe; 83 → Ada, Ben; 84 → Ada, Ben, Cy; 85 → Zoe; 86 → Cy, Zoe (whole rows for SELECT *). Ben (age NULL) SHALL match none of 74–78
+- WHEN battery lines 89–92, 95, 96, 99, 100 and 102 run, the rows SHALL be: 89 → Ada; 90 → Ada, Ben, Cy (UNKNOWN OR TRUE); 91 → Ada, Cy (AND binds tighter); 92 → Ada; 95 → Zoe; 96 → Columns of users, 0 rows, Err nil; 99 → Ben; 100 → Ada, Cy, Zoe; 102 → Columns [name, age], Ada and Zoe in positions 1–2 (either order), then Cy
+- WHEN battery lines 53–58 have run, line 59 SHALL return only [2, 'y', TRUE]; `WHERE c` (a BOOLEAN column alone) the same; `WHERE c = FALSE` only [3, 'z', FALSE]; `WHERE c < TRUE` only the FALSE row; `WHERE c IS NULL` only the pre-ALTER row [1, 'x', NULL]. Battery lines 194–196 SHALL give 0 rows, and after line 197, line 198 SHALL give Columns [name] and the one row Text("L'Aquila")
+- WHEN an INTEGER column holds math.MinInt64, -1, 0, 1, math.MaxInt64 and NULL: `a >= -9223372036854775808` SHALL return the five non-NULL rows; `a < -9223372036854775808` and `a > 9223372036854775807` none; `a <> 0` four; `a = -1` one. WHEN a TEXT column holds '', 'B', 'a', 'ab', 'é' and NULL: `b < 'a'` SHALL return '' and 'B'; `b > 'ab'` only 'é'; `b = ''` only ''; `b >= ''` the five non-NULL rows
+- WHEN operands are in other positions, `30 = age` SHALL return the rows of `age = 30`, and `40 > age` those of `age < 40`. Column against column on t(a INTEGER, b INTEGER) SHALL follow each operator and exclude rows with NULL on either side. Literal against literal: `1 = 1`, `'a' < 'b'` and `TRUE` SHALL return every row; `1 = 2` and `FALSE` none
+- WHEN a comparison has a NULL operand (`age = NULL`, `NULL = age`, `age <> NULL`, `NULL = NULL`, `NULL < 1`), it SHALL return 0 rows, and `(age = NULL) IS NULL` every row. `WHERE NULL` SHALL return 0 rows, `WHERE NULL IS NULL` every row, `WHERE NULL IS NOT NULL` none, `WHERE (NULL AND FALSE) = FALSE` every row and `WHERE NULL OR TRUE` every row
+- WHEN t(p BOOLEAN, q BOOLEAN) holds the nine combinations of TRUE, FALSE and NULL, then for x each of `p`, `p AND q` and `p OR q`, the rows passing `WHERE x`, `WHERE (x) = FALSE` and `WHERE (x) IS NULL` SHALL be exactly the TRUE, FALSE and UNKNOWN cells of SQL's truth table for x, and each row SHALL be in exactly one of the three
+- WHEN IS [NOT] NULL tests an INTEGER, TEXT or BOOLEAN column, IS NULL SHALL return exactly the NULL rows and IS NOT NULL exactly the others. Text('') SHALL be NOT NULL, and `b = ''` SHALL NOT match NULL rows. `(a = 1) IS NOT NULL` SHALL return the rows where a is not NULL. After ALTER ADD COLUMN c, `c IS NULL` SHALL match every pre-ALTER row
+- WHEN BETWEEN runs on the fixture: `age BETWEEN 30 AND 40` (and battery line 159 `20 AND 40`) SHALL return Ada, Cy, Zoe; `BETWEEN 30 AND 30` Ada, Zoe; `BETWEEN 31 AND 39` and `BETWEEN 40 AND 30` none; `name BETWEEN 'B' AND 'Cy'` Ben, Cy. With a NULL bound, `age BETWEEN NULL AND 35` SHALL return none, its `= FALSE` form Cy and its `IS NULL` form Ada, Ben, Zoe; `age BETWEEN 35 AND NULL` none, `= FALSE` Ada, Zoe, `IS NULL` Ben, Cy. Column bounds `a BETWEEN b AND c` SHALL follow the same rule
+- WHEN WHERE names columns, `SELECT * FROM users u WHERE u.age = 30` SHALL work; `… FROM users u WHERE users.age = 30` SHALL give `bind error: unknown table or alias "users"`; `WHERE nope = 1` SHALL give `bind error: column "nope" does not exist`, also on an empty table. The leftmost error SHALL win: `SELECT nope FROM users WHERE x.a = 1` → column "nope"; `WHERE nope1 = 1 OR nope2 = 2` → "nope1"; `WHERE 1 = x.a` → `unknown table or alias "x"`; `WHERE nope = 1 ORDER BY x.a` → column "nope"
+- WHEN two TEXT values of 300 and 100000 bytes share their first 256 bytes and differ after them, `b = '<first value>'` SHALL return only that row, and a third row holding an identical copy of it SHALL also match. `<` and `>` SHALL order them by the whole value, and `b = '<their common 256-byte prefix>'` SHALL match neither
+- WHEN 1000 rows of t(id INTEGER, k INTEGER, s TEXT, f BOOLEAN), with NULLs in k, s and f and some s spilled, span several pages, then for 300 seeded random well-typed WHERE expressions up to depth 3 built from every form (each comparison operator, AND, OR, IS [NOT] NULL, BETWEEN, parentheses, columns and literals of each type, the NULL literal), `SELECT id FROM t WHERE x` SHALL return exactly the ids for which the test's own three-valued evaluation of x is TRUE, and `… ORDER BY id` SHALL return them in ascending order
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Mistyped WHERE expressions and their TypeErrors (Step 35): tests SHALL NOT assert outcomes for an expression the Phase 4 conventions' type rules reject
+- WHERE in UPDATE and DELETE (Steps 36–37), `.plan` (Step 38), ON and joins (Phase 5), index scans (Phase 6)
+fix budget: 3
+models: default
 
 ## Step 35: Type checks before execution
-goal: Reject mistyped expressions with the pinned TypeErrors before any row is read, even on empty tables and in branches that never run (comparisons, BETWEEN, non-BOOLEAN WHERE/AND/OR operands); NULL is compatible with every type, a comparison yields BOOLEAN, and the first error in source order wins (BindError vs TypeError, left to right). value.Compare's `cannot compare kind 1 with kind 2` must never reach a user.
+depends: 34
+decisions: D-04, D-05, D-46
+mode: single
+goal: Reject every mistyped WHERE with the pinned TypeError while binding, before any row is read.
+notes: The rules and the order are the Phase 4 conventions' type rules and error order (decided 2026-12-07: BETWEEN is checked as its rewrite, and binding and typing are one pass in source order). TypeError messages are the pinned `cannot compare <LEFT> with <RIGHT>` (Kind.String names, the left operand's type first; for BETWEEN, x's type) and `argument of <WHERE|AND|OR> must be BOOLEAN, not <TYPE>`. Checking is part of binding: it happens before the scan opens, so a table's contents never change the outcome. After this step, value.Compare can never fail inside Filter, and its `cannot compare kind …` text must never reach a user. The JOIN check still comes first (Phase 4 only). This step's checker is the one Steps 36–37 use for UPDATE and DELETE WHERE.
+files: internal/engine/typecheck.go, internal/engine/bind.go, internal/engine/expr.go, internal/engine/select.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery line 214 runs on the fixture, and on an empty users table, Err SHALL be a *dberr.TypeError with Error() `type error: cannot compare INTEGER with TEXT`, Tag TagSelect, and Rows len 0
+- WHEN a comparison's operands have different non-NULL types, then for each of the six operators and each ordered pair of INTEGER, TEXT and BOOLEAN, Error() SHALL be `type error: cannot compare <LEFT> with <RIGHT>`, for column against literal, literal against column, column against column and literal against literal (`WHERE 1 = 'x'` → INTEGER with TEXT; `WHERE 'x' = 1` → TEXT with INTEGER; `WHERE c < 1` → BOOLEAN with INTEGER)
+- WHEN NULL meets any type, Err SHALL be nil: `age = NULL`, `NULL = name`, `NULL <> c`, `NULL = NULL`, `age BETWEEN NULL AND 5`, `NULL BETWEEN 'a' AND 'b'`, `NULL BETWEEN 1 AND 'x'` (a and b are never compared with each other), `WHERE NULL`, `NULL AND c`, `c OR NULL`, `(NULL) IS NULL`
+- WHEN a comparison, IS [NOT] NULL or BETWEEN is an operand, it SHALL have type BOOLEAN: `(age = 30) = TRUE`, `(age IS NULL) = FALSE`, `(age BETWEEN 1 AND 2) <> c`, `c = (name IS NOT NULL)` → Err nil; `(age = 30) = 1` → `cannot compare BOOLEAN with INTEGER`; `'x' < (age IS NULL)` → `cannot compare TEXT with BOOLEAN`; `(age = 30) BETWEEN 1 AND 2` → `cannot compare BOOLEAN with INTEGER`
+- WHEN BETWEEN's bounds don't match x, `age BETWEEN 'a' AND 5` and `age BETWEEN 1 AND 'z'` SHALL give `cannot compare INTEGER with TEXT`, `name BETWEEN 1 AND 2` `cannot compare TEXT with INTEGER`, and `c BETWEEN FALSE AND 1` `cannot compare BOOLEAN with INTEGER`
+- WHEN WHERE, AND or OR gets a non-BOOLEAN operand, `WHERE age`, `WHERE 1` and `WHERE (age)` SHALL give `type error: argument of WHERE must be BOOLEAN, not INTEGER`; `WHERE name` and `WHERE 'x'` `… not TEXT`; `WHERE age IS NULL AND name` `argument of AND must be BOOLEAN, not TEXT`; `WHERE 1 OR c` `argument of OR must be BOOLEAN, not INTEGER`. `WHERE c AND c OR c` and `WHERE age IS NULL` SHALL give Err nil
+- WHEN a mistyped expression sits where it can never decide the result (`WHERE FALSE AND age > 'hi'`, `WHERE TRUE OR age > 'hi'`, `WHERE age IS NULL OR 1`, `WHERE NULL AND name`), it SHALL still give its TypeError. Every mistyped WHERE in this step SHALL give the same Err on an empty table as on the fixture, with Rows len 0 and Count 0
+- WHEN a WHERE holds several errors, the first in depth-first, left-to-right order SHALL be reported, each operand checked against its AND/OR before the next: `age > 'hi' AND nope = 1` → the TypeError; `nope = 1 AND age > 'hi'` → `bind error: column "nope" does not exist`; `1 AND age > 'hi'` → `argument of AND must be BOOLEAN, not INTEGER`; `age > 'hi' AND 1` → `cannot compare INTEGER with TEXT`; `'x' = nope` → the BindError; `age BETWEEN 'a' AND nope` → the TypeError; `name BETWEEN nope AND 1` → the BindError; `(age > 'hi') IS NULL` → the TypeError
+- WHEN clauses hold errors, the order SHALL be JOIN, FROM, select list, WHERE, ORDER BY: `SELECT nope FROM users WHERE age > 'hi'` → BindError; `SELECT * FROM users WHERE age > 'hi' ORDER BY nope` → TypeError; `SELECT * FROM users WHERE age ORDER BY nope` → the WHERE TypeError; `SELECT * FROM nope WHERE 1` → `bind error: table "nope" does not exist`; `SELECT name FROM users JOIN c ON 1 WHERE age > 'hi'` → `exec error: joins are not supported yet`
+- WHEN 2000 seeded random WHERE expressions up to depth 3, from every expression form, run over t(i INTEGER, s TEXT, b BOOLEAN), with literals of every kind including NULL and occasional unknown columns and qualifiers: Err SHALL be identical (nil, or the same type and Error()) on the empty table and on the table holding rows with NULLs in every column. It SHALL equal what the test's own checker following the Phase 4 conventions' type rules predicts. Every non-nil Err SHALL be a BindError or TypeError with one of the pinned messages, and no Error() SHALL contain "kind"
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- UPDATE SET and DELETE/UPDATE WHERE type checks (Steps 36–37, which reuse this checker); ON (Phase 5)
+- ORDER BY expressions (only columns exist, so Sort's compare-error path stays unreachable, see docs/BACKLOG.md)
+- `.plan` (Step 38)
+fix budget: 3
+models: default
 
 ## Step 36: UPDATE through the D-09 log
-goal: Update rows atomically through Step 31's D-09 path, with SET binding (the duplicate SET column BindError, GRAMMAR §4 row from 97281e7; unknown columns; type checks), a rows-matched count (even when values don't change; 0 when nothing matches), UNKNOWN WHERE rows untouched, a Halloween line (an UPDATE that forwards every row of a multi-page table while still matching its WHERE counts each row once), a partial-mutation line (the k-th matched row exceeding MaxRowSize changes nothing), SET on ALTER-padded rows, spilled values, and readers seeing all of an UPDATE or none.
+depends: 35
+decisions: D-09, D-42, D-41, D-16, D-22, D-18, D-04, D-13, D-46
+mode: single
+goal: Update the rows a WHERE matches atomically through Step 31's D-09 path, returning the number of rows matched.
+notes: (D-09) heap.Begin. Scan the table. For each row whose WHERE is TRUE (every row without WHERE), build the full new row in the current schema (the old values, SET columns replaced), call batch.PlanUpdate(cols, rid, row), and append its record to the log at once. On any error: batch.Abort and log.Discard, so no page changes. Otherwise use Step 31's commit path: log.Commit, batch.Commit, apply each record read back from the log, log.Truncate. Nothing is applied before COMMIT, so the scan sees only rows as they were before the statement, and each row is planned once (Halloween). The batch rejects a second plan on one RID with an ExecError that must never happen. A row whose new image exceeds MaxRowSize fails its plan with an ExecError. Its Error() starts with `exec error: `, and its text is not pinned. (Binding) As in the Phase 4 conventions' error order for UPDATE (decided 2026-12-07): the table, then each assignment (column exists, not assigned twice in any case, value type: INSERT's TypeError message, NULL fits every column), then WHERE (Step 35's checker; columns qualified only by the table name). All of this runs before any row is read. (Result) Tag TagUpdate, Count = rows matched, even when a value doesn't change (GRAMMAR §3). Messages are those in the conventions table. Runs under the write lock.
+files: internal/engine/update.go, internal/engine/engine.go, internal/engine/bind.go, internal/engine/apply.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery UPDATE lines run on the fixture, Tag SHALL be TagUpdate and Err nil, with: line 176 after line 175 → Count 1 and Dee's age 23; 178 → Count 0; 181 → Count 1 with Zoe's age still 30; 183 → Count 4 and every orders total 0; 184 → Count 1 and Zoe's row [1000, 'Zed', 31, NULL]. Every row not matched SHALL be unchanged (SELECT * multiset)
+- WHEN rows match without changing, `UPDATE users SET age = 30 WHERE age = 30` SHALL give Count 2. WHEN WHERE is UNKNOWN for a row, `SET city_id = 99 WHERE age > 20` SHALL give Count 3 and leave Ben's city_id 10. `WHERE FALSE` and `WHERE NULL` SHALL give Count 0 and change nothing. No WHERE SHALL match every row, and an empty table SHALL give Count 0 and Err nil
+- WHEN SET assigns values of every kind (Int(math.MinInt64), Int(math.MaxInt64), Text(""), Text("L'Aquila"), Bool(true), Bool(false), and NULL into INTEGER, TEXT and BOOLEAN columns), each SHALL read back == its literal; '' and NULL SHALL stay distinct; several assignments in any column order and case (`SET AGE = 1, name = 'q'`) SHALL all apply; and columns not in SET SHALL be unchanged
+- WHEN names are wrong, `UPDATE nope SET a = 1;` SHALL give `bind error: table "nope" does not exist`; an unknown SET column `bind error: column "nope" does not exist`; `SET age = 1, AGE = 2` `bind error: column "age" specified more than once`; an unknown WHERE column the column BindError; `WHERE u.id = 1` `bind error: unknown table or alias "u"`, while `WHERE users.id = 1` SHALL work. In each error case every row SHALL be unchanged
+- WHEN types mismatch, battery line 213 SHALL give `type error: column "age" is INTEGER but the value is TEXT` with every row unchanged, and SHALL give it on an empty table too; Int into BOOLEAN and Bool into TEXT SHALL give the same message form; `WHERE age > 'hi'` and `WHERE age` SHALL give Step 35's TypeErrors, also when no row exists; nothing SHALL change
+- WHEN an UPDATE has several errors, the first in the conventions' order SHALL win: `UPDATE nope SET nope = 'x';` → the table; `SET nope = 1, age = 'x'` → column "nope"; `SET age = 'x', nope = 1` → the TypeError; `SET age = 1, age = 'x'` → the repeat BindError; `SET age = 'x', age = 1` → the TypeError; `SET age = 'x' WHERE nope = 1` → the TypeError; `SET nope = 1 WHERE age > 'hi'` → the BindError
+- WHEN rows written before `ALTER TABLE t ADD COLUMN c BOOLEAN;` are updated, `SET c = TRUE WHERE a = 1` SHALL make that row read TRUE and leave the other old rows NULL; `SET a = 5` on an old row SHALL keep its c NULL; and `WHERE c IS NULL` SHALL match exactly the old rows not yet given a c (D-18)
+- WHEN rows hold spilled TEXT (100000 bytes), updating another column SHALL keep the spilled value whole. Setting it to another 100000-byte value, then to 'short', then to a 300-byte value SHALL read back each whole, and other rows' spilled values SHALL be unchanged. 20 such rounds over 50 rows SHALL end with exactly the last values
+- WHEN `UPDATE t SET b = '<1000 bytes>' WHERE a >= 0` runs on 400 rows of t(a INTEGER unique, b TEXT of 10 bytes) spanning several pages, so that most rows must move and leave a forwarding slot (D-16), Count SHALL be 400 and SELECT SHALL return each a exactly once with the new b. The same UPDATE again, and then `SET b = 'x'`, SHALL each give Count 400 with each a once (the Halloween problem)
+- WHEN an UPDATE matches several rows of a table whose rows differ in size (TEXT values of at most 256 bytes, so nothing spills), and exactly one matched row's new image has storage.EncodeRow length MaxRowSize+1 while the others fit, Err SHALL be a *dberr.ExecError whose Error() starts with `exec error: `, SELECT * SHALL return exactly the rows from before the statement, and the next valid UPDATE SHALL succeed. New images of exactly MaxRowSize and MaxRowSize-1 bytes SHALL be stored and read back (D-09: partial mutation on error)
+- WHEN 2 goroutines each run 25 `UPDATE t SET v = <k>;` (k unique per statement) on 300 rows with 100-byte TEXT spanning several pages, while 4 goroutines run SELECT * repeatedly, each UPDATE SHALL give Count 300, every SELECT SHALL return 300 rows that all share one v, and the race detector SHALL report nothing (D-41, D-42)
+- WHEN one Execute call runs `UPDATE t SET a = 1; UPDATE t SET a = 'x'; UPDATE t SET b = 2;` on t(a INTEGER, b INTEGER), the second SHALL fail and the first and third SHALL apply. WHEN t is dropped and created again with other columns, the same UPDATE text SHALL bind to the new schema (D-13)
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- DELETE (Step 37), `.plan` (Step 38)
+- Index maintenance during apply (Phase 6, D-09 step 4)
+- A failing Apply after COMMIT (Phase 7)
+- Expressions in SET (GRAMMAR §5: literals only)
+fix budget: 4
+models: default
 
 ## Step 37: DELETE through the D-09 log
-goal: Delete rows atomically through Step 31's D-09 path: a rows-matched count, DELETE without WHERE keeping the table, UNKNOWN WHERE rows kept, deleted slots reused by a later INSERT with exact survivors, spilled and forwarded rows, and readers seeing all or none; no DELETE error can occur after binding, so partial mutation is covered by the error lines (nothing deleted).
+depends: 36
+decisions: D-09, D-17, D-16, D-22, D-42, D-41, D-13, D-46
+mode: single
+goal: Delete the rows a WHERE matches atomically through Step 31's D-09 path, returning the number of rows matched.
+notes: (D-09) heap.Begin. Scan. For each row whose WHERE is TRUE (every row without WHERE), call batch.PlanDelete(rid) and append its record to the log at once. Abort and Discard on error, then Step 31's commit path. No row image is computed. Storage frees a deleted row's slots, both slots of a forwarded row, and its overflow pages, and later INSERTs reuse the slots (D-17, Steps 16–19). (Binding) As in the Phase 4 conventions' error order for DELETE (decided 2026-12-07): the table, then WHERE (Step 35's checker; columns qualified only by the table name), before any row is read. Once binding has succeeded, no DELETE error can occur except a storage invariant breaking, so partial mutation is covered by the error lines (nothing deleted). (Result) Tag TagDelete, Count = rows matched. DELETE without WHERE keeps the table and its schema. Runs under the write lock. PLAN.md's Phase 4 result-order rule applies: after deletes, scan order is not write order.
+files: internal/engine/delete.go, internal/engine/engine.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery DELETE lines run on the fixture, Tag SHALL be TagDelete and Err nil: line 177 after line 175 → Count 1 with Dee gone; 179 → Count 0; 187 → Count 1, after which battery line 188 SHALL return 0 rows; 226 → Count = the rows present, after which line 227 SHALL return the users Columns, 0 rows and Err nil
+- WHEN WHERE is UNKNOWN for a row, that row SHALL be kept: `DELETE FROM users WHERE age <> 30` → Count 1 (Cy), Ben kept; `WHERE age > 35 OR city_id = 10` → Count 3 (Ada, Ben, Cy), Zoe kept; `WHERE NULL` → Count 0; `WHERE age IS NULL` → Ben only; `WHERE age = 30` → both 30-year-olds (Count 2)
+- WHEN DELETE has no WHERE, Count SHALL be the number of rows, Table SHALL return the same schema, and SELECT * SHALL return the Columns and 0 rows. A later INSERT SHALL work, and SELECT SHALL return only the new rows. DELETE on an empty table, and a repeated DELETE of the same rows, SHALL give Count 0 and Err nil
+- WHEN a DELETE fails to bind, nothing SHALL be deleted: a missing table → `bind error: table "nope" does not exist` (also `DELETE FROM nope WHERE age > 'hi'`); an unknown WHERE column → the column BindError; `WHERE u.id = 1` → `bind error: unknown table or alias "u"` (while `WHERE users.id = 1` works); `WHERE age > 'hi'`, `WHERE age` and `WHERE FALSE AND age > 'hi'` → Step 35's TypeErrors, on the fixture and on an empty table
+- WHEN 1000 rows of t(id INTEGER, g INTEGER, s TEXT of 100 bytes), with g alternating 0 and 1, span several pages, `DELETE FROM t WHERE g = 0` SHALL give Count 500. After 500 new rows are inserted, SELECT * SHALL return exactly the 500 surviving rows and the 500 new ones (multiset, each id once). Five more such delete-and-insert rounds SHALL each leave exactly the expected rows (D-17 slot reuse)
+- WHEN rows hold 100000-byte TEXT values, deleting some SHALL leave the survivors' values whole. New 100000-byte values inserted afterwards SHALL read back whole, and deleting every row and inserting again SHALL work
+- WHEN rows have been forwarded by an UPDATE that grew them (as in Step 36's Halloween line), deleting half of them SHALL give that Count, and the survivors, forwarded ones included, SHALL read back unchanged. A later UPDATE without WHERE SHALL give Count = the survivors, and new INSERTs SHALL read back whole (D-16)
+- WHEN rows were deleted, every later statement SHALL treat them as gone: after `DELETE FROM t WHERE a = 1`, `UPDATE t SET b = 0 WHERE a = 1` and `DELETE FROM t WHERE a = 1` SHALL give Count 0, and `SELECT * FROM t WHERE a = 1` 0 rows. Inserting the same values again SHALL store them as new rows
+- WHEN rows written before `ALTER TABLE t ADD COLUMN c BOOLEAN;` exist, `DELETE FROM t WHERE c IS NULL` SHALL delete exactly those rows and keep the rows given a c (D-18)
+- WHEN 2 goroutines each run 25 rounds of inserting 10 rows of a new group and then `DELETE FROM t WHERE g = <that group>`, while 4 goroutines run SELECT * repeatedly on a table that starts with 300 rows, every SELECT's Count SHALL be 300 plus a multiple of 10, the final rows SHALL be exactly the original 300, and the race detector SHALL report nothing (D-41)
+- WHEN one Execute call runs `DELETE FROM t WHERE a = 1; DELETE FROM t WHERE a = 'x'; DELETE FROM t WHERE a = 2;`, the second SHALL fail and the first and third SHALL apply (D-42). WHEN t is dropped and created again, the same DELETE text SHALL bind to the new schema (D-13)
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Removing index entries before slot reuse (Phase 6, D-17)
+- Freeing empty pages back to the file, and compaction across pages (not in D-17)
+- `.plan` (Step 38)
+fix budget: 3
+models: default
 
 ## Step 38: `.plan` for single-table SELECTs, and the Phase 4 battery checkpoint
-goal: Bind a `.plan` SELECT without executing it and return Plan lines in the Phase 4 conventions' `.plan` format (Project/Sort/Filter/SeqScan, with the pinned expression printing); also the whole battery on a fresh engine, with each statement's error kind as Phase 4 defines it (joins and CREATE INDEX give ExecErrors, section 8 its GRAMMAR §4 kinds) and DML counts, and 10000 seeded random scripts that never panic and give only the four error kinds.
+depends: 35, 37
+decisions: D-12, D-08, D-13, D-41, D-46
+mode: single
+goal: Return a `.plan` SELECT's operator tree as Plan lines in the Phase 4 conventions' `.plan` format, without executing it.
+notes: `.plan` binds and type-checks its SELECT exactly as Steps 32–35 do, under the read lock, builds the same operator chain (Project, Sort when there is ORDER BY, Filter when there is WHERE, SeqScan), and prints it without opening it. The format, literal printing, parentheses and Result shape are in the Phase 4 conventions' `.plan` bullet (decided 2026-12-07: `*` expands to qualified columns; literals and the Result shape as written there). On error, the Result has Tag TagPlan, the SELECT's Err and Plan of len 0. The battery lines check the whole of Phase 4 on one fresh engine. Phase 5 supersedes lines 112–142, 166 and 215; Phase 6 supersedes 153, 154, 162 and 164 (docs/BACKLOG.md).
+files: internal/engine/plan.go, internal/engine/engine.go, internal/engine/select.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery lines 162–165 run on the fixture, each Result SHALL have Tag TagPlan, Err nil, Columns and Rows len 0, Count 0, and Plan exactly ["Project users.id, users.name, users.age, users.city_id", "  Filter <F>", "    SeqScan users"], with F = `users.id = 1000`, `users.name = 'Ada'`, `users.age >= 30` and `users.id > 2` respectively
+- WHEN the SELECT has no WHERE or ORDER BY, `.plan SELECT name, name FROM users;` SHALL give ["Project users.name, users.name", "  SeqScan users"]. `.plan select u.name from users u where age > 1 order by age desc, u.name;` SHALL give ["Project u.name", "  Sort u.age DESC, u.name ASC", "    Filter u.age > 1", "      SeqScan users u"]. ORDER BY without WHERE SHALL put Sort directly above SeqScan, and `SELECT *` on an aliased table SHALL qualify each column by the alias
+- WHEN literals and predicates are printed, on t(a INTEGER, b TEXT, c BOOLEAN), the Filter text SHALL be: `a = -9223372036854775808` → `t.a = -9223372036854775808`; `b = 'L''Aquila'` → `t.b = 'L''Aquila'`; `b = ''` → `t.b = ''`; `c = true` → `t.c = TRUE`; `c <> false` → `t.c <> FALSE`; `a = null` → `t.a = NULL`; `b is not null` → `t.b IS NOT NULL`; `a is null` → `t.a IS NULL`; `a between 1 and 2` → `t.a BETWEEN 1 AND 2`; `a <= 1`, `a >= 1`, `a < 1` with their operators; `(c)` → `t.c`; `WHERE (NULL)` → `NULL`
+- WHEN parentheses are printed, battery line 91's WHERE SHALL print `users.age = 40 OR users.age = 30 AND users.city_id = 10` and line 92's `(users.age = 40 OR users.age = 30) AND users.city_id = 10`. On t: `a = 1 AND (b = 'x' AND c)` → `t.a = 1 AND t.b = 'x' AND t.c`; `(a = 1 OR b = 'x') OR c` → `t.a = 1 OR t.b = 'x' OR t.c`; `a = 1 OR (b = 'x' AND c)` → `t.a = 1 OR t.b = 'x' AND t.c`; `(a = 1) = TRUE` → `(t.a = 1) = TRUE`; `(a IS NULL) IS NULL` → `(t.a IS NULL) IS NULL`; `c = (a BETWEEN 1 AND 2)` → `t.c = (t.a BETWEEN 1 AND 2)`; `c BETWEEN (a = 1) AND (a = 2 OR c)` → `t.c BETWEEN (t.a = 1) AND (t.a = 2 OR t.c)`; `(c AND c) IS NULL` → `(t.c AND t.c) IS NULL`
+- WHEN 500 seeded random well-typed WHERE expressions up to depth 3 are planned over t holding rows with NULLs, then running `SELECT * FROM t WHERE <the Filter line's text after "Filter ">` SHALL return the same multiset of rows as the original WHERE (the printing keeps the meaning)
+- WHEN `.plan` runs, nothing SHALL be executed or changed: the Plan for a table of 1000 rows SHALL equal the Plan for the same table empty, and SELECT * afterwards SHALL return the same rows
+- WHEN the SELECT is wrong, `.plan` SHALL give Tag TagPlan, Plan len 0 and the Err the SELECT gives: `.plan SELECT * FROM nope;` → the table BindError; `.plan SELECT nope FROM users;` → the column BindError; `.plan SELECT * FROM users WHERE age > 'hi';` → `type error: cannot compare INTEGER with TEXT`; battery line 166 → `exec error: joins are not supported yet`
+- WHEN Execute runs the whole of acceptance/battery.sql on a New engine, it SHALL return 94 Results, and sections 1–3 SHALL give: lines 39–41, 53 TagCreateTable; 42 INSERT Count 4, 43 Count 3, 44 Count 4; 54, 57, 58 Count 1; 55 TagAlterTable; 56 [[1, 'x', NULL]]; 59 [[2, 'y', TRUE]]; 60 and 61 TagDropTable with Err nil; 69 the four users; 70 Columns [age, name] and four rows; 71–102 the rows of Step 34's first two acceptance lines
+- WHEN that battery run reaches sections 4–7, it SHALL give: 112, 115, 119, 122, 126, 131, 135 and 139 → TagSelect with `exec error: joins are not supported yet`; 153 and 154 → `exec error: CREATE INDEX is not supported yet`; 156 → Zoe; 157 → Ada, Cy, Zoe; 158 → Ada, Zoe; 159 → Ada, Cy, Zoe; 160 → Cy, Zoe; 162–165 the Plans above; 166 → TagPlan with the joins ExecError; Counts 175 INSERT 1, 176 UPDATE 1, 177 DELETE 1, 178 UPDATE 0, 179 DELETE 0, 180 INSERT 1, 181 UPDATE 1, 182 INSERT 1, 183 UPDATE 4, 184 UPDATE 1, 187 DELETE 1, 195 INSERT 2, 197 INSERT 1; 185 → [[3, 'Cy', 40, 20]]; 186 → [[1000, 'Zed', 31, NULL]]; 188 and 196 → 0 rows; 198 → Columns [name], [[Text("L'Aquila")]]
+- WHEN that battery run reaches sections 8–9, it SHALL give: 207 and 209 Err nil; 208 `exec error: table "t" already exists`; 210 `bind error: table "nope" does not exist`; 211 `exec error: column "a" specified more than once in table "t"`; 212 `type error: unknown type "foo"`; 213 `type error: column "age" is INTEGER but the value is TEXT`; 214 `type error: cannot compare INTEGER with TEXT`; 215 `exec error: joins are not supported yet`; 216 `bind error: column "nope" does not exist`; 217 `bind error: table "nope" does not exist`; 218 TagNone with `parse error at 218:1: unexpected "SELET"`; 219 `bind error: INSERT row 1 has 2 values, expected 4`; 220 `type error: column "id" is INTEGER but the value is TEXT`; 226 DELETE Count 5; 227 the users Columns and 0 rows. SELECT * FROM cities SHALL then return 4 rows and orders 4 rows, all with total 0
+- WHEN 10000 seeded random scripts of 1–8 statements, built from every GRAMMAR §2 form (both meta-commands included) over the fixture's table and column names plus unknown ones, literals of every kind and random WHERE expressions, each run on a fresh engine holding battery lines 39–44: Execute SHALL NOT panic; it SHALL return one Result per parse Result up to and including the first `.exit;`; each Tag SHALL match its statement's kind (TagNone only with a ParseError); every non-nil Err SHALL be exactly one of the four dberr kinds with that kind's prefix, and every non-ParseError message SHALL match a form in the Phase 4 conventions table; and every SELECT Result SHALL have Count == len(Rows) and len(Columns) values per row
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Join nodes and index-scan nodes (Phases 5–6, which supersede the battery lines named in the notes)
+- Output text and the CLI (Steps 39–40)
+- Row-too-large ExecError text (not pinned; the random generator never builds such rows)
+fix budget: 3
+models: default
 
 ## Step 39: Output format and the first golden files
-goal: `internal/cli: func Format(r engine.Result) string` gives the output format in the Phase 4 conventions (aligned table, count and tag lines, error lines, plan lines), checked by the first golden files in `internal/cli/testdata`.
+depends: 38
+decisions: D-45, D-46
+mode: single
+goal: Format each engine Result as text in the Phase 4 conventions' output format, checked by the first golden files in internal/cli/testdata.
+notes: Format follows the Phase 4 conventions' output-format bullet exactly (decided by the user 2026-12-07: the last cell of a line is never padded and values print exactly as stored; decided 2026-12-07: Format returns (string, error), every line ends in "\n", `CREATE INDEX` is pinned now, width in runes, and TEXT holding a newline or tab prints raw, so alignment may break). Tables: header, separator, rows, then `(N rows)` / `(1 row)` with N = len(Rows). Tags: `CREATE TABLE`, `DROP TABLE`, `ALTER TABLE`, `CREATE INDEX`, `INSERT n`, `UPDATE n`, `DELETE n` with n = Count. A Result with Err prints one line, err.Error(), whatever its Tag. `.plan` prints its Plan lines. `.exit;` gives "". The default of every switch over Tag and value Kind returns an error, and Format never panics. The golden tests run each `internal/cli/testdata/<name>.sql` through one engine.New().Execute call and concatenate Format over the Results. The test-writer writes each `.out` by hand from the spec, follows the conventions' golden rules (each query returns at most one row, or uses ORDER BY with no ties among the printed rows), and never uses `-update` or sorting. This package depends on internal/engine. internal/engine never imports it.
+files: internal/cli/format.go
+interface:
+- internal/cli: func Format(r engine.Result) (string, error)
+acceptance:
+- WHEN Format gets the Result of battery line 101 on the fixture, it SHALL return exactly "id   | name | age  | city_id\n-----+------+------+--------\n1    | Ada  | 30   | 10\n2    | Ben  | NULL | 10\n3    | Cy   | 40   | 20\n1000 | Zoe  | 30   | NULL\n(4 rows)\n" and a nil error
+- WHEN a SELECT returns one row, the last line SHALL be `(1 row)`; two rows `(2 rows)`. WHEN it returns no rows, Format SHALL return the header, the separator and `(0 rows)` (`SELECT a FROM t;` on an empty t(a INTEGER) → "a\n-\n(0 rows)\n")
+- WHEN widths differ, each column SHALL be as wide as its longest header or value counted in runes: Columns [a, b] with the row ['xxxx', 'y'] → "a    | b\n-----+--\nxxxx | y\n(1 row)\n"; 'é', 'Zürich' and '日本' SHALL count 1, 6 and 2; a header longer than every value SHALL set the width; and the last cell of a line SHALL never be padded
+- WHEN values of each kind are printed, NULL SHALL print `NULL`, Bool(true) and Bool(false) `true` and `false`, Int(math.MinInt64) `-9223372036854775808`, and TEXT exactly as stored (`L'Aquila` with one quote; '' as nothing; a value ending in a space keeps it; a tab is printed raw)
+- WHEN the Result is a statement tag, Format SHALL return "CREATE TABLE\n", "DROP TABLE\n" (also for DROP TABLE IF EXISTS on a missing table), "ALTER TABLE\n", "CREATE INDEX\n" for Tag TagCreateIndex with Err nil, "INSERT 4\n", "UPDATE 0\n" and "DELETE 1\n" (n = Count), and "" for TagExit
+- WHEN a Result has an Err, Format SHALL return err.Error() followed by "\n" and nothing else, for each of the four kinds and for Tags TagNone, TagSelect, TagPlan, TagInsert and TagCreateTable (a ParseError gives "parse error at 3:1: unexpected \"SELET\"\n")
+- WHEN the Result is a `.plan`, Format SHALL return each Plan line followed by "\n", indentation kept, with no count line (battery line 162 → three lines)
+- WHEN a Result has a Tag outside the engine's constants (engine.Tag(99)), or a row value whose Kind is outside value's constants, Format SHALL return a non-nil error and SHALL NOT panic
+- WHEN each internal/cli/testdata/*.sql is run through one Execute call on a New engine and Format is concatenated over its Results, the text SHALL equal its .out byte for byte. The files together SHALL cover every tag line, aligned tables with NULL, booleans, multi-byte TEXT and 0/1/several rows, a WHERE with three-valued logic, ORDER BY ASC and DESC, UPDATE and DELETE counts, an error of each of the four kinds (a ParseError with its script-relative position), a `.plan`, and a `.exit;` mid-file after which nothing is printed
+acceptance command: go test -count=1 ./internal/cli
+out of scope:
+- Reading input, prompts and the REPL (Step 40)
+- The battery golden file (Step 40)
+- Escaping control characters in TEXT (printed raw)
+fix budget: 3
+models: default
 
 ## Step 40: The CLI: script mode, REPL and `.exit;`/EOF
-goal: `internal/cli: func Run(e *engine.Engine, in io.Reader, out io.Writer, interactive bool) error` plus a thin `cmd/lusql/main.go`: `lusql [file]` runs script mode for a file or piped stdin and the REPL on a terminal (prompts `lusql> ` and `   ...> `, buffering until the last token is `;`); errors go to stdout; exit code 0 except for I/O failures; `.exit;` and EOF both end normally, and EOF with an incomplete buffer reports `unterminated statement`; with a Phase 4 battery golden file (sections 1–3 and 6–9, ORDER BY added where a query returns several rows).
+depends: 39
+decisions: D-44, D-45, D-46, D-43
+mode: single
+goal: Run SQL from a file, piped stdin or a terminal through one engine, printing each statement's Format output, with a thin cmd/lusql/main.go.
+notes: (Script mode, interactive == false; decided 2026-12-07) Run reads all of in, calls Execute once, and writes Format of each Result in order, so ParseError positions are relative to the whole script. `.exit;` ends the output, because Execute stops there. Trailing text gives the parser's `unterminated statement`. (REPL, interactive == true; decided 2026-12-07) Before reading each line, Run writes `lusql> ` when its buffer is empty and `   ...> ` otherwise. It appends the line and "\n" to the buffer. When the buffer's last token (tokenizer.Tokenize; comments are skipped) is `;`, it calls Execute on the buffer, writes the output and empties the buffer, so positions are relative to that buffer. A buffer holding only whitespace or comments is dropped silently. Lines may be any length (no 64 KiB bufio.Scanner limit). At EOF, a non-empty buffer is executed and its output written. Nothing else is printed at the end. After a TagExit Result, Run stops reading and returns nil. (Errors) SQL errors are written to out like any other output. Run returns a non-nil error only when reading in, writing out or Format fails. (main; decided 2026-12-07) `lusql [file]`: with a file, script mode on that file. Without one, the REPL if stdin's mode has os.ModeCharDevice (standard library only; /dev/null therefore counts as a terminal), else script mode on stdin. Exit codes: 0 normally, SQL errors included; 1 when the file can't be opened or Run returns an error, with one line on stderr; 2 with `usage: lusql [file]` on stderr when there is more than one argument. main does nothing else. (Tests) main is tested by building and running the binary from cmd/lusql/main_test.go (package main_test). The battery golden file (decided 2026-12-07) is a copy of acceptance/battery.sql sections 1–3 and 6–9 without line 215, with ORDER BY added where a query returns several rows, written by the test-writer as internal/cli/testdata/battery.sql with its .out.
+files: internal/cli/run.go, cmd/lusql/main.go
+interface:
+- internal/cli: func Run(e *engine.Engine, in io.Reader, out io.Writer, interactive bool) error
+acceptance:
+- WHEN Run gets each internal/cli/testdata/*.sql from Step 39 in script mode on a New engine, it SHALL write exactly its .out and return nil
+- WHEN Run gets internal/cli/testdata/battery.sql in script mode, it SHALL write exactly battery.out: every statement's output in order, the SELET ParseError at its line in that file, and the section 8 errors with the Phase 4 messages
+- WHEN script input ends early, `CREATE TABLE t (a INTEGER);\nSELECT * FROM t` SHALL give "CREATE TABLE\nparse error at 2:1: unterminated statement\n"; "" and input of only comments SHALL give no output; each SHALL return nil. WHEN the script holds `.exit;`, nothing after it SHALL be printed or run (Table shows no later CREATE), and Run SHALL return nil
+- WHEN the REPL gets "CREATE TABLE t (a INTEGER);\nSELECT *\nFROM t;\n", out SHALL be exactly "lusql> CREATE TABLE\nlusql>    ...> a\n-\n(0 rows)\nlusql> " and Run SHALL return nil
+- WHEN a REPL statement spans lines, it SHALL run only once its buffer ends in `;`: a string literal holding "\n" and `;` across two lines SHALL be stored whole; a line ending in `-- ;` SHALL keep buffering; `SELECT 1 FROM t; SELECT` SHALL wait for the rest and then print both Results; and two statements on one line SHALL print both Results before the next prompt
+- WHEN a REPL line is empty, only spaces or only a comment, with an empty buffer, Run SHALL write nothing but the next `lusql> `. WHEN it comes in the middle of a statement, the prompt SHALL stay `   ...> `
+- WHEN a REPL statement has a parse error, its position SHALL be relative to its buffer: after earlier statements, "SELET * FROM t;\n" SHALL print `parse error at 1:1: unexpected "SELET"`, and "SELECT *\nFRM t;\n" `parse error at 2:1: unexpected "FRM"`. Later lines SHALL still run
+- WHEN the REPL reads `.exit;`, Run SHALL write no Result for it, run nothing after it on that line or later lines, and return nil. WHEN input ends with an empty buffer, Run SHALL return nil with nothing after the last prompt. WHEN it ends inside a statement ("SELECT *\nFROM t"), Run SHALL print `parse error at 1:1: unterminated statement` and return nil. A last line without "\n" ("SELECT * FROM t;") SHALL run
+- WHEN a line holds 1 MiB (an INSERT of a 1 MiB TEXT literal), both modes SHALL store it, and SELECT SHALL read it back whole
+- WHEN reading in fails (a reader returning an error after some data), or writing out fails, Run SHALL return a non-nil error in both modes
+- WHEN the lusql binary runs with a file argument, or with that file on piped stdin, its stdout SHALL equal Run's script-mode output with no prompts, its stderr SHALL be empty, and it SHALL exit 0, also when the script has SQL errors. A missing file SHALL exit 1 with empty stdout and a non-empty stderr. Two arguments SHALL exit 2 with `usage: lusql [file]` on stderr
+acceptance command: go test -count=1 ./internal/cli ./cmd/lusql
+out of scope:
+- Line editing, history and signals (Ctrl-C) in the REPL
+- A data-directory argument and persistence (Phase 7)
+- Joins, indexes and their golden files (Phases 5–6)
+fix budget: 3
+models: default
