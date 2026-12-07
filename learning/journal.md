@@ -91,3 +91,6 @@ Retrospective after step 25: lessons unchanged.
 
 ## 2026-12-07 18:54
 Evals: verifier: 2/2 pass (requested).
+
+## 2026-12-07 19:18
+Retrospective after step 30: lessons unchanged.
