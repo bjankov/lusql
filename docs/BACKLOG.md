@@ -39,6 +39,12 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   reach the parser as an identifier and still be accepted, but by the
   any-type-name path (and `VARCHAR(n)` would then fail); recheck the type
   rules then.
+- **Step 28 · `internal/parser/meta.go` `parseMeta`**: reads the token
+  after the dot without a bounds check, relying on the tokenizer always
+  ending with an EOF token. *Fine for now:* `Tokenize` always appends EOF,
+  and every parser entry point goes through it. *Close it:* if the parser
+  ever takes a token slice from elsewhere, add the check (or a test with
+  a lone `.` as the last token).
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
