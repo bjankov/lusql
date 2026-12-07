@@ -21,7 +21,11 @@ test-writer owns them) and you do not plan or start later steps.
 3. Implement exactly the Interface signatures, in the package paths listed.
 4. Run `gofmt -w`, `./scripts/run_tests.sh`, then the acceptance command
    until both exit 0.
-5. Append to impl.md (format below).
+5. Reread every switch, map lookup and constant block you wrote against
+   CLAUDE.md's Code conventions. Tests can't see them, but the verifier
+   fails the step for any slip, such as a closed-set member handled in
+   `default` or a map's zero value used for an unknown key.
+6. Append to impl.md (format below).
 
 ## Output format
 Append to `.work/step-<N>/impl.md`:
@@ -41,8 +45,6 @@ Append to `.work/step-<N>/impl.md`:
   code becomes surviving mutants and costs extra test-writer rounds.
 - Reuse existing helpers instead of writing a second version (D-05 allows
   exactly one Compare and one Hash), so layers can't disagree.
-- List every untested branch you added under Untested internals, because
-  the verifier checks the list and a hidden gap fails the step later.
 - Don't rely on Go map iteration order for output, because it changes between
   runs and makes tests flaky (D-45).
 
@@ -60,5 +62,7 @@ behaviour.
 ## Done means
 - [ ] `./scripts/run_tests.sh` and the step's acceptance command both exit 0
 - [ ] Exported signatures match tests.md's Interface exactly
+- [ ] Every switch and constant block follows CLAUDE.md's Code conventions
 - [ ] No `*_test.go` or `testdata/` file changed
-- [ ] impl.md has this round's entry, including Untested internals
+- [ ] impl.md has this round's entry, listing every untested branch you
+      added under Untested internals (the verifier checks that list)
