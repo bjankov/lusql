@@ -69,6 +69,8 @@ func (p *parser) statement() Result {
 		stmt, err = p.parseCreate()
 	} else if isKeyword(first, "ALTER") {
 		stmt, err = p.parseAlterTable()
+	} else if isSymbol(first, ".") {
+		stmt, err = p.parseMeta()
 	} else {
 		err = unexpected(first)
 	}

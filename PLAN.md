@@ -968,6 +968,7 @@ fix budget: 3
 models: default
 
 ## Step 28: Meta-commands .plan and .exit, with the whole battery and the GRAMMAR §5 list
+status: done
 depends: 25, 26, 27
 decisions: D-03, D-06, D-07, D-44, D-46
 mode: single
