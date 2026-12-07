@@ -1126,6 +1126,7 @@ fix budget: 3
 models: default
 
 ## Step 30: Engine with Execute, and DDL through it
+status: done
 depends: 5, 6, 28, 29
 decisions: D-43, D-13, D-41, D-42, D-04, D-07, D-44, D-46
 mode: single
