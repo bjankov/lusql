@@ -54,6 +54,13 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   pages, which no DDL path pins. *Close it:* in Phase 7, when the heap is
   file-backed and creating or removing a file can fail, test that a
   failed CREATE or DROP leaves the catalog and heaps consistent.
+- **Step 31 · `internal/engine/engine.go` `storageErr`**: unwraps a
+  storage error to its `*dberr.ExecError`. An error without one is
+  passed on as is, which isn't one of D-46's typed kinds. *Fine for
+  now:* storage returns only ExecErrors on these paths, and bindRow
+  catches TypeErrors first. *Close it:* in Phase 7, when file I/O can
+  fail with an `os` error, wrap it in an ExecError and test that a failed
+  write reports one.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
