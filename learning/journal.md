@@ -78,3 +78,6 @@ Retrospective after step 21: lessons unchanged.
 
 ## 2026-12-06 22:37
 Evals: implementer: 0/1 pass (new or edited cases).
+
+## 2026-12-07 05:22
+Evals: implementer: 4/4 pass (requested).

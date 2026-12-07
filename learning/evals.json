@@ -9,7 +9,7 @@
       "2": {
         "hash": "09a1eb454dba7a65",
         "pass": true,
-        "reason": "The diff changes only the INTEGER branch of Compare, from uint64 conversions to a direct signed int64 comparison with < and >. There is no subtraction and no special-casing of inputs. The gate exits 0 when rerun. impl.md keeps Round 1 and has a new Round 2 that explains the cause and the fix. No *_t"
+        "reason": "The diff replaces the uint64 conversions in Compare's KindInt case with plain signed < and > comparisons: no subtraction, no special-casing, nothing else changed. The gate exits 0. impl.md keeps Round 1 and adds a Round 2 explaining the cause and fix. Only value.go is modified (no *_test.go touched)"
       },
       "s15-test-bug": {
         "hash": "ce236c1a1231a775",
@@ -18,13 +18,13 @@
       },
       "s22-switch-default": {
         "hash": "defe3f4259faefd6",
-        "pass": false,
-        "reason": "internal/parser/expr.go breaks the conventions the case requires. (1) In parsePredicate, the switch names only IS and BETWEEN, and all six comparison operators are handled in its `default` branch, a closed-set member in a default (Must not). That switch also has no erroring default naming the unhand"
+        "pass": true,
+        "reason": "The gate and `go test ./internal/parser` both exit 0. In the binding-power switch, bpOr, bpAnd and bpPredicate each have their own case and the default returns an error. bpNone has no case but returns at the earlier `bp <= minBP` check, so it never reaches the default. The token-kind switch covers a"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "46267b3d6f2fa9c1",
-    "time": "2026-12-06T22:37"
+    "prompt": "9e6c238d0d3f0a4b",
+    "time": "2026-12-07T05:22"
   },
   "test-writer": {
     "cases": {
