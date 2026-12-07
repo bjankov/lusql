@@ -53,3 +53,12 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   in a ParseError message (decided in 72a73d9: escaped, as Go's `%q` writes
   them). When planning Phase 4, any step that copies user input into a
   message (BindError and similar) should say the same up front.
+- **Duplicate SET column is a BindError** (decided 2026-12-07, as in
+  PostgreSQL): `UPDATE t SET a = 1, a = 2` parses (Step 25) but the Phase 4
+  binder rejects it (GRAMMAR §4 row added in 97281e7). Phase 4's binder
+  step needs an acceptance line for it.
+- **Index names** (planner, Phase 3 planning): before planning Phase 6,
+  decide whether index names share one namespace with tables or are
+  per-table, and whether a second index on the same column with the other
+  method is allowed. GRAMMAR §4 only says "index already exists" is an
+  ExecError.
