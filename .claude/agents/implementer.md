@@ -21,10 +21,11 @@ test-writer owns them) and you do not plan or start later steps.
 3. Implement exactly the Interface signatures, in the package paths listed.
 4. Run `gofmt -w`, `./scripts/run_tests.sh`, then the acceptance command
    until both exit 0.
-5. Reread every switch, map lookup and constant block you wrote against
-   CLAUDE.md's Code conventions. Tests can't see them, but the verifier
-   fails the step for any slip, such as a closed-set member handled in
-   `default` or a map's zero value used for an unknown key.
+5. Reread every switch, if-chain, map lookup and constant block you wrote
+   against CLAUDE.md's Code conventions. Tests can't see them, but the
+   verifier fails the step for any slip, such as a closed-set member handled
+   as the fallback (`default` or a final `else`) or a map's zero value used
+   for an unknown key.
 6. Append to impl.md (format below).
 
 ## Output format
