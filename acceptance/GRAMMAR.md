@@ -134,7 +134,7 @@ message starts with its kind's prefix.
 | Situation | Kind |
 |---|---|
 | Anything outside this grammar, bad tokens, an unterminated string or statement, an integer that overflows | ParseError (`parse error at L:C: …`) |
-| Unknown table or column, ambiguous column, a column named twice in an INSERT list | BindError |
+| Unknown table or column, ambiguous column, a column named twice in an INSERT list or in an UPDATE's SET | BindError |
 | Wrong number of values in an INSERT row | BindError |
 | Unknown type name, a type mismatch in a comparison, an INSERT or an UPDATE, a non-BOOLEAN WHERE or ON | TypeError |
 | Table already exists, duplicate column in CREATE TABLE, index already exists | ExecError |
