@@ -65,6 +65,10 @@ func (p *parser) statement() Result {
 		stmt, err = p.parseUpdate()
 	} else if isKeyword(first, "DELETE") {
 		stmt, err = p.parseDelete()
+	} else if isKeyword(first, "CREATE") {
+		stmt, err = p.parseCreateTable()
+	} else if isKeyword(first, "ALTER") {
+		stmt, err = p.parseAlterTable()
 	} else {
 		err = unexpected(first)
 	}

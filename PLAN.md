@@ -909,6 +909,7 @@ fix budget: 3
 models: default
 
 ## Step 26: Column definitions in CREATE TABLE and ALTER TABLE ADD COLUMN
+status: done
 depends: 21, 22
 decisions: D-03, D-04, D-06, D-07, D-46
 mode: single
