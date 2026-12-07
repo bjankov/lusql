@@ -40,6 +40,12 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   and every parser entry point goes through it. *Close it:* if the parser
   ever takes a token slice from elsewhere, add the check (or a test with
   a lone `.` as the last token).
+- **Step 29 · `internal/wal/log.go` `refuse`**: wrong-state errors print
+  the state as a number (`not allowed in state 2`), and tests check only
+  the error type, never the text. *Fine for now:* these errors are
+  engine bugs, not user errors, so users shouldn't see them. *Close it:*
+  if Step 31 ever surfaces a wal error to the user, give `state` a
+  `String()` method and test the message.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
