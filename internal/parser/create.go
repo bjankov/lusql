@@ -10,14 +10,22 @@ import (
 	"lusql/internal/tokenizer"
 )
 
-// parseCreateTable parses CREATE TABLE ident "(" column_def
-// { "," column_def } ")" ";" (GRAMMAR §2, §4). On error the parser is left
-// at the offending token.
-func (p *parser) parseCreateTable() (ast.Statement, error) {
+// parseCreate parses a statement starting with CREATE: CREATE TABLE or
+// CREATE INDEX. On error the parser is left at the offending token.
+func (p *parser) parseCreate() (ast.Statement, error) {
 	p.pos++ // CREATE
+	if isKeyword(p.peek(), "INDEX") {
+		return p.parseCreateIndex()
+	}
 	if err := p.expectKeyword("TABLE"); err != nil {
 		return nil, err
 	}
+	return p.parseCreateTable()
+}
+
+// parseCreateTable parses ident "(" column_def { "," column_def } ")" ";"
+// after CREATE TABLE (GRAMMAR §2, §4).
+func (p *parser) parseCreateTable() (ast.Statement, error) {
 	name := p.peek()
 	if name.Kind != tokenizer.KindIdent {
 		return nil, unexpected(name)

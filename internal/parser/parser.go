@@ -66,7 +66,7 @@ func (p *parser) statement() Result {
 	} else if isKeyword(first, "DELETE") {
 		stmt, err = p.parseDelete()
 	} else if isKeyword(first, "CREATE") {
-		stmt, err = p.parseCreateTable()
+		stmt, err = p.parseCreate()
 	} else if isKeyword(first, "ALTER") {
 		stmt, err = p.parseAlterTable()
 	} else {

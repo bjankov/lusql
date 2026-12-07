@@ -940,6 +940,7 @@ fix budget: 3
 models: default
 
 ## Step 27: CREATE INDEX … USING HASH | BTREE
+status: done
 depends: 26
 decisions: D-03, D-06, D-07, D-33, D-39, D-46
 mode: single
