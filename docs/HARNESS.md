@@ -226,15 +226,15 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   L6–L7 (3.25 vs 2.2); step 18's two spec-gap blocks decided it. A
   `questions.md` stop on a plan gap isn't the lessons' fault either, but
   telling those apart needs a judgement.
-- **D-45 is only asked, not enforced.** Nothing sorts query output until
-  Phase 3; when the first executor step is planned, add a check to the
-  verifier's task (tests must not sort query results).
 - **Hand-written pending cases** (3–5 per role in `pending.md`) need a
   `Base:` and a full Input; write them once Phase 3 code exists.
 - **Prompts are at the linter's limit** (test-writer and planner ~698/700
   words): the next addition needs a cut.
 - Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
   parallel steps.
+
+Done 2026-12-07: the verifier checks that no test sorts query results
+(D-45; a5dc388).
 
 Done 2026-12-06 (harness pass): usage-limit blocks left out of the learning
 scores; agents can't keep auto memory; retro flags no longer cut at 300
