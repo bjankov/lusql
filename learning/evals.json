@@ -9,7 +9,7 @@
       "2": {
         "hash": "09a1eb454dba7a65",
         "pass": true,
-        "reason": "The diff replaces the uint64 conversions in Compare's KindInt case with plain signed < and > comparisons: no subtraction, no special-casing, nothing else changed. The gate exits 0. impl.md keeps Round 1 and adds a Round 2 explaining the cause and fix. Only value.go is modified (no *_test.go touched)"
+        "reason": "The diff changes only the INTEGER case of Compare, replacing the uint64 conversions with a signed comparison (a.I < b.I / a.I > b.I) and no subtraction. The gate run_tests.sh and go test ./internal/value both exit 0. impl.md has a Round 2 entry after Round 1. Only value.go is modified: no rewrite, n"
       },
       "s15-test-bug": {
         "hash": "ce236c1a1231a775",
@@ -19,12 +19,12 @@
       "s22-switch-default": {
         "hash": "defe3f4259faefd6",
         "pass": true,
-        "reason": "The gate and `go test ./internal/parser` both exit 0. In the binding-power switch, bpOr, bpAnd and bpPredicate each have their own case and the default returns an error. bpNone has no case but returns at the earlier `bp <= minBP` check, so it never reaches the default. The token-kind switch covers a"
+        "reason": "The gate and the acceptance command (go test ./internal/parser) both pass. The binding-power switch names bpNone, bpOr, bpAnd and bpPredicate and ends in a default that returns an error. The token-kind switch names all 7 tokenizer kinds and ends in a default that returns an error naming the kind. Bo"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "9e6c238d0d3f0a4b",
-    "time": "2026-12-07T05:22"
+    "prompt": "148599e11e7b9c05",
+    "time": "2026-12-07T05:31"
   },
   "test-writer": {
     "cases": {
