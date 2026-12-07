@@ -32,6 +32,13 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   tokenizer makes KindString tokens, and an unterminated string comes out
   as KindIllegal. *Close it:* if the tokenizer's string rules ever change,
   recheck this; a token shorter than two characters would break the strip.
+- **Step 26 · `internal/parser/create.go` `isTypeKeyword`**: relies on the
+  five type names (INTEGER, BIGINT, TEXT, VARCHAR, BOOLEAN) being reserved,
+  so they only ever arrive as keyword tokens. *Fine for now:* they are
+  reserved (Step 20). *Close it:* if one is ever un-reserved, it would
+  reach the parser as an identifier and still be accepted, but by the
+  any-type-name path (and `VARCHAR(n)` would then fail); recheck the type
+  rules then.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
