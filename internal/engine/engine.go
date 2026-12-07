@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -11,6 +12,7 @@ import (
 	"lusql/internal/parser"
 	"lusql/internal/storage"
 	"lusql/internal/value"
+	"lusql/internal/wal"
 )
 
 // Tag names the kind of statement a Result belongs to. TagNone is for a
@@ -41,13 +43,15 @@ type Result struct {
 	Err     error
 }
 
-// Engine is one database: a catalog and one heap per table in an in-memory
-// pool, guarded by one engine-wide read/write lock (D-41).
+// Engine is one database: a catalog, one heap per table in an in-memory
+// pool and the statement log, guarded by one engine-wide read/write lock
+// (D-41).
 type Engine struct {
 	mu    sync.RWMutex
 	cat   *catalog.Catalog
 	pool  *storage.Pool
 	heaps map[string]*storage.Heap // keyed by lowercase table name
+	log   *wal.Log
 }
 
 // New returns an empty engine.
@@ -56,6 +60,7 @@ func New() *Engine {
 		cat:   catalog.New(),
 		pool:  storage.NewMemPool(),
 		heaps: map[string]*storage.Heap{},
+		log:   wal.NewMem(),
 	}
 }
 
@@ -110,7 +115,8 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Insert:
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return Result{Tag: TagInsert, Err: notSupported("INSERT")}
+		n, err := e.insert(s)
+		return Result{Tag: TagInsert, Count: n, Err: err}
 	case ast.Update:
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -122,7 +128,7 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Select:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
-		return Result{Tag: TagSelect, Err: notSupported("SELECT")}
+		return e.selectStar(s)
 	case ast.Plan:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
@@ -140,4 +146,37 @@ func (e *Engine) run(stmt ast.Statement) Result {
 // run yet.
 func notSupported(what string) error {
 	return &dberr.ExecError{Msg: what + " is not supported yet"}
+}
+
+// table returns the named table's schema and its heap. A missing table
+// yields the catalog's *dberr.BindError.
+func (e *Engine) table(name string) (catalog.Table, *storage.Heap, error) {
+	t, err := e.cat.Table(name)
+	if err != nil {
+		return catalog.Table{}, nil, err
+	}
+	heap, ok := e.heaps[t.Name]
+	if !ok {
+		return catalog.Table{}, nil, &dberr.ExecError{Msg: fmt.Sprintf("table %q has no heap", t.Name)}
+	}
+	return t, heap, nil
+}
+
+// kinds returns the column kinds of t in declared order.
+func kinds(t catalog.Table) []value.Kind {
+	ks := make([]value.Kind, len(t.Columns))
+	for i, col := range t.Columns {
+		ks[i] = col.Type
+	}
+	return ks
+}
+
+// storageErr unwraps a storage error to the *dberr.ExecError inside it, so
+// that Error() starts with the kind's prefix (Phase 4 conventions).
+func storageErr(err error) error {
+	var ee *dberr.ExecError
+	if errors.As(err, &ee) {
+		return ee
+	}
+	return err
 }

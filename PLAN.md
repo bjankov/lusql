@@ -1164,6 +1164,7 @@ fix budget: 3
 models: default
 
 ## Step 31: INSERT through the D-09 log, read back with SELECT *
+status: done
 depends: 30
 decisions: D-09, D-42, D-41, D-08, D-13, D-15, D-18, D-04, D-45, D-46
 mode: single
