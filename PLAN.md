@@ -847,6 +847,7 @@ fix budget: 3
 models: default
 
 ## Step 24: INSERT with literal rows
+status: done
 depends: 22
 decisions: D-03, D-05, D-06, D-07, D-46
 mode: single

@@ -146,31 +146,11 @@ func (p *parser) predicate(left ast.Expr) (ast.Expr, error) {
 // operand parses column_ref | literal | "(" expr ")".
 func (p *parser) operand() (ast.Expr, error) {
 	t := p.peek()
-	switch {
-	case t.Kind == tokenizer.KindIdent:
+	if t.Kind == tokenizer.KindIdent {
 		p.pos++
 		return p.columnRef(t)
-	case t.Kind == tokenizer.KindInt:
-		n, err := strconv.ParseInt(t.Text, 10, 64)
-		if err != nil {
-			return nil, &dberr.ParseError{Line: t.Line, Col: t.Col, Msg: fmt.Sprintf("integer %s out of range", t.Text)}
-		}
-		p.pos++
-		return ast.Literal{Value: value.Int(n)}, nil
-	case t.Kind == tokenizer.KindString:
-		p.pos++
-		s := strings.ReplaceAll(t.Text[1:len(t.Text)-1], "''", "'")
-		return ast.Literal{Value: value.Text(s)}, nil
-	case isKeyword(t, "TRUE"):
-		p.pos++
-		return ast.Literal{Value: value.Bool(true)}, nil
-	case isKeyword(t, "FALSE"):
-		p.pos++
-		return ast.Literal{Value: value.Bool(false)}, nil
-	case isKeyword(t, "NULL"):
-		p.pos++
-		return ast.Literal{Value: value.Null()}, nil
-	case isSymbol(t, "("):
+	}
+	if isSymbol(t, "(") {
 		p.pos++
 		e, err := p.expr(bindNone)
 		if err != nil {
@@ -181,8 +161,40 @@ func (p *parser) operand() (ast.Expr, error) {
 		}
 		p.pos++
 		return e, nil
+	}
+	v, err := p.literal()
+	if err != nil {
+		return nil, err
+	}
+	return ast.Literal{Value: v}, nil
+}
+
+// literal parses integer | string | TRUE | FALSE | NULL into a value built
+// with value.Int/Text/Bool/Null. Any other token is a ParseError at it.
+func (p *parser) literal() (value.Value, error) {
+	t := p.peek()
+	switch {
+	case t.Kind == tokenizer.KindInt:
+		n, err := strconv.ParseInt(t.Text, 10, 64)
+		if err != nil {
+			return value.Value{}, &dberr.ParseError{Line: t.Line, Col: t.Col, Msg: fmt.Sprintf("integer %s out of range", t.Text)}
+		}
+		p.pos++
+		return value.Int(n), nil
+	case t.Kind == tokenizer.KindString:
+		p.pos++
+		return value.Text(strings.ReplaceAll(t.Text[1:len(t.Text)-1], "''", "'")), nil
+	case isKeyword(t, "TRUE"):
+		p.pos++
+		return value.Bool(true), nil
+	case isKeyword(t, "FALSE"):
+		p.pos++
+		return value.Bool(false), nil
+	case isKeyword(t, "NULL"):
+		p.pos++
+		return value.Null(), nil
 	default:
-		return nil, unexpected(t)
+		return value.Value{}, unexpected(t)
 	}
 }
 

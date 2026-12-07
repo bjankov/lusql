@@ -59,6 +59,8 @@ func (p *parser) statement() Result {
 		stmt, err = p.parseDropTable()
 	} else if isKeyword(first, "SELECT") {
 		stmt, err = p.parseSelect()
+	} else if isKeyword(first, "INSERT") {
+		stmt, err = p.parseInsert()
 	} else {
 		err = unexpected(first)
 	}
