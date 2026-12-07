@@ -813,6 +813,7 @@ fix budget: 3
 models: default
 
 ## Step 23: SELECT with joins, WHERE and ORDER BY
+status: done
 depends: 22
 decisions: D-03, D-06, D-07, D-46
 mode: single

@@ -187,14 +187,14 @@ func (p *parser) operand() (ast.Expr, error) {
 }
 
 // columnRef finishes ident [ "." ident ] after the first identifier first.
-func (p *parser) columnRef(first tokenizer.Token) (ast.Expr, error) {
+func (p *parser) columnRef(first tokenizer.Token) (ast.ColumnRef, error) {
 	if !isSymbol(p.peek(), ".") {
 		return ast.ColumnRef{Column: strings.ToLower(first.Text)}, nil
 	}
 	p.pos++
 	c := p.peek()
 	if c.Kind != tokenizer.KindIdent {
-		return nil, unexpected(c)
+		return ast.ColumnRef{}, unexpected(c)
 	}
 	p.pos++
 	return ast.ColumnRef{Table: strings.ToLower(first.Text), Column: strings.ToLower(c.Text)}, nil
