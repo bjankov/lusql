@@ -22,6 +22,16 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   non-nil `Expr` along with the error. *Fine for now:* every caller checks
   the error first. *Close it:* same as above; a nil-vs-zero mistake would
   only show if a caller used the expression despite the error.
+- **Step 24 · `internal/parser/insert.go` `parseInsert`**: without a column
+  list, `ast.Insert.Columns` is `nil`, not an empty slice; the tests accept
+  either. *Fine for now:* nothing reads it yet. *Close it:* in Phase 4, the
+  binder should test `len(Columns) == 0`, never `Columns == nil`, so the
+  choice can't matter.
+- **Step 24 · `internal/parser/expr.go` `literal`**: assumes a KindString
+  token holds both quotes before stripping them. *Fine for now:* only the
+  tokenizer makes KindString tokens, and an unterminated string comes out
+  as KindIllegal. *Close it:* if the tokenizer's string rules ever change,
+  recheck this; a token shorter than two characters would break the strip.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
