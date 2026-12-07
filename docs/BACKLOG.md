@@ -46,6 +46,14 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   engine bugs, not user errors, so users shouldn't see them. *Close it:*
   if Step 31 ever surfaces a wal error to the user, give `state` a
   `String()` method and test the message.
+- **Step 30 · `internal/engine/ddl.go` `createTable`/`dropTable`**: the
+  rollback paths are untested. If `storage.NewHeap` fails, createTable
+  drops the catalog entry it just made. If `pool.DropFile` fails,
+  dropTable keeps both the heap and the catalog entry. *Fine for now:*
+  in memory, NewHeap never fails, and DropFile fails only on pinned
+  pages, which no DDL path pins. *Close it:* in Phase 7, when the heap is
+  file-backed and creating or removing a file can fail, test that a
+  failed CREATE or DROP leaves the catalog and heaps consistent.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
