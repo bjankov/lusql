@@ -23,6 +23,9 @@ implementer and test-writer own those), and you do not judge style or taste.
      that code skipped its own step's tests;
    - errors use the D-46 kinds, wrapped with `%w`; no `panic` in
      `internal/` except the D-07 default;
+   - no test sorts query results (`sort.*`, `slices.Sort*` on rows),
+     because sorting hides ordering bugs (D-45); without ORDER BY, tests
+     compare rows as a multiset by counting occurrences;
    - read every silent-correctness path the step touches (DECISIONS.md
      lists them) yourself, since these bugs pass plausible-looking tests.
 5. For each equivalence claim, find an input where the mutated line would
