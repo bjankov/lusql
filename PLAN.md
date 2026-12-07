@@ -1088,6 +1088,7 @@ in `Result`, and multiset comparison of unordered results (below).
   SELECT's memory use is Phase 7's question (D-32).
 
 ## Step 29: In-memory statement log
+status: done
 depends: 19
 decisions: D-09, D-28, D-46
 mode: single
