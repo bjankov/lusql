@@ -876,6 +876,7 @@ fix budget: 3
 models: default
 
 ## Step 25: UPDATE and DELETE
+status: done
 depends: 22
 decisions: D-03, D-05, D-06, D-07, D-46
 mode: single

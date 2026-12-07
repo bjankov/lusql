@@ -61,6 +61,10 @@ func (p *parser) statement() Result {
 		stmt, err = p.parseSelect()
 	} else if isKeyword(first, "INSERT") {
 		stmt, err = p.parseInsert()
+	} else if isKeyword(first, "UPDATE") {
+		stmt, err = p.parseUpdate()
+	} else if isKeyword(first, "DELETE") {
+		stmt, err = p.parseDelete()
 	} else {
 		err = unexpected(first)
 	}
