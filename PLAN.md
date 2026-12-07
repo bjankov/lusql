@@ -998,3 +998,273 @@ out of scope:
 - Message wording beyond the notes (Phase 4 golden files)
 fix budget: 4
 models: default
+
+## Phase 4 conventions
+
+Phase 4 (analyzer + executor, Steps 29–40). Every Phase 4 step follows this
+section; step notes point here as "the Phase 4 conventions". Decided by the
+user 2026-12-07: the output format, the `.plan` format, rows held in memory
+in `Result`, and multiset comparison of unordered results (below).
+
+- **Package layout.** `internal/wal` holds the in-memory log, built so
+  that Phase 7 can add a file-backed constructor without changing callers.
+  `internal/engine` holds the binder, the planner, the Volcano operators and
+  the DML/DDL paths as unexported code, tested through `Execute`.
+  `internal/cli` holds output formatting and the script/REPL loop.
+  `cmd/lusql/main.go` stays thin.
+- **Result order (D-45).** Without ORDER BY, row order is unspecified.
+  SeqScan returns rows in ascending home-RID order, which is *not* write
+  order once DELETE has freed slots (D-17), and Phase 6 index scans change
+  it again. Tests SHALL NOT rely on scan order. They compare the rows of a
+  query without ORDER BY as a multiset (the same rows with the same number
+  of occurrences, counted, never sorted). For a query with ORDER BY they
+  compare the rows in the order returned, and where rows tie on every ORDER
+  BY key, they check only that the tied rows occupy those positions. Golden
+  files contain only queries that return at most one row, or that use
+  ORDER BY with no ties among the printed rows.
+- **Errors (D-46).** Every non-nil `Result.Err` is exactly one of the
+  four `dberr` kinds, and `Err.Error()` starts with that kind's prefix
+  (`parse error at `, `bind error: `, `type error: `, `exec error: `),
+  never with added context. Storage errors such as `plan insert: exec error: …`
+  must be unwrapped. Names in messages are quoted as Go's `%q` writes them.
+  Identifiers and type names are always printable ASCII (Step 20), and no
+  message contains a literal value, so Step 21's escaping rule only shows up
+  in ParseErrors. ParseError messages are what the parser gives today (the
+  closed set `unexpected "<token>"`, `unterminated string`,
+  `unterminated statement`, `empty statement`, `integer <digits> out of range`,
+  `unknown meta-command "<name>"`). Phase 4 pins these messages:
+
+  | Kind | Msg (after the prefix) | Where |
+  |---|---|---|
+  | ExecError | `table "t" already exists` | CREATE TABLE (catalog, existing text) |
+  | ExecError | `column "a" specified more than once in table "t"` | CREATE TABLE (catalog, existing text) |
+  | ExecError | `column "c" of table "t" already exists` | ALTER (catalog, existing text) |
+  | ExecError | `CREATE INDEX is not supported yet` | Phase 4 only; Phase 6 supersedes |
+  | ExecError | `joins are not supported yet` | Phase 4 only; Phase 5 supersedes |
+  | ExecError | text not pinned; golden files never contain it | row too large (storage) |
+  | BindError | `table "nope" does not exist` | any statement (catalog, existing text) |
+  | BindError | `column "nope" does not exist` / `column "u.nope" does not exist` | any column reference |
+  | BindError | `unknown table or alias "x"` | a qualifier that isn't the FROM table's alias, or its name when it has no alias |
+  | BindError | `column "a" specified more than once` | INSERT column list, UPDATE SET |
+  | BindError | `INSERT row 2 has 3 values, expected 4` | INSERT (rows numbered from 1) |
+  | TypeError | `unknown type "foo"` | CREATE/ALTER (value.ParseType, existing text) |
+  | TypeError | `column "age" is INTEGER but the value is TEXT` | INSERT, UPDATE |
+  | TypeError | `cannot compare INTEGER with TEXT` | comparison, BETWEEN (left type first) |
+  | TypeError | `argument of WHERE must be BOOLEAN, not INTEGER` | WHERE (also `of AND`, `of OR`) |
+
+- **Error order.** When a statement has several errors, the first in
+  source order is reported. CREATE TABLE and ALTER resolve their type names
+  first, then consult the catalog. INSERT checks the table, then the column
+  list left to right, then the rows in order (within a row, the count before
+  the values, and the values left to right). SELECT checks the JOIN test
+  first (Phase 4 only), then FROM, the select list, WHERE, and ORDER BY.
+  Expressions are checked depth-first, left to right.
+
+
+- **Output format (decided by the user 2026-12-07; Step 39).** Each
+  statement prints its own lines, with no blank lines between statements.
+  A SELECT prints an aligned table: a header row, a separator of dashes
+  joined by `-+-`, then the rows. Cells are joined by ` | ` and all
+  left-aligned; a column's width is the longest of its header and values,
+  counted in runes; no line ends in spaces. NULL prints as `NULL`, booleans
+  as `true`/`false`, TEXT exactly as stored. After the rows comes
+  `(N rows)`, or `(1 row)` for one. DDL prints `CREATE TABLE`,
+  `DROP TABLE` or `ALTER TABLE`; DML prints `INSERT n`, `UPDATE n` or
+  `DELETE n`; an error prints one line, `err.Error()`; `.exit;` prints
+  nothing. Golden scripts are `internal/cli/testdata/*.sql` with `.out`
+  files written by hand by the test-writer from the spec (no `-update`
+  flag), compared byte for byte and never sorted.
+- **`.plan` format (decided by the user 2026-12-07; Step 38).** One node
+  per line, each child indented two spaces more than its parent. Phase 4
+  nodes: `Project u.name, u.age`, `Sort u.age ASC, u.name DESC`,
+  `Filter <expr>`, `SeqScan users [alias]`. Columns are always qualified by
+  the alias, or by the table name when there is none. Expressions print in
+  SQL form: literals as SQL literals; parentheses only around an OR that is
+  an operand of AND, and around any comparison, IS, BETWEEN, AND or OR that
+  is an operand of a comparison, IS or BETWEEN. Phase 5 adds join nodes and
+  Phase 6 index-scan nodes without changing these.
+- **Results (decided by the user 2026-12-07).** `Execute` returns
+  `[]Result` with every row held in memory (Step 30's interface). A big
+  SELECT's memory use is Phase 7's question (D-32).
+
+## Step 29: In-memory statement log
+depends: 19
+decisions: D-09, D-28, D-46
+mode: single
+goal: Provide the statement log that D-09 writes each planned change to, commits, reads back for applying and then truncates, in memory with the API Phase 7's WAL will keep.
+notes: A Record is one planned change: the heap file it belongs to and its bytes (storage.Change.Encode, Step 19). A Phase 7 D-28 record wraps these with an LSN and a CRC; Phase 4 has neither. The log has three states. It is **idle** when it holds no records. It is **open** once records have been appended and not yet committed. It is **committed** after Commit, until Truncate. Append is allowed when idle or open and makes the log open. Commit is allowed when idle or open: committing nothing is fine, because an UPDATE can match no rows. Discard is allowed when idle or open; it drops the uncommitted records and makes the log idle (D-09 step 2). Committed() is allowed only when committed, because only committed records are ever read back (D-28: replay stops at the last COMMIT). Truncate is allowed when committed or idle and makes the log idle (D-28: the log only ever holds the statement in flight). Every other call returns a *dberr.ExecError and changes nothing. A Cursor reads the committed records in Append order. It is invalidated by the next Truncate, so a stale cursor can never read a later statement's records. The log copies Data on Append and on each Next. It isn't safe for concurrent use, because the engine's write lock (D-41) serialises its users.
+files: internal/wal/log.go
+interface:
+- internal/wal: type Record struct { File storage.FileID; Data []byte }
+- internal/wal: type Log struct { /* unexported fields */ }
+- internal/wal: func NewMem() *Log
+- internal/wal: func (l *Log) Append(r Record) error
+- internal/wal: func (l *Log) Commit() error
+- internal/wal: func (l *Log) Discard() error
+- internal/wal: func (l *Log) Committed() (*Cursor, error)
+- internal/wal: func (l *Log) Truncate() error
+- internal/wal: type Cursor struct { /* unexported fields */ }
+- internal/wal: func (c *Cursor) Next() (Record, bool, error)
+acceptance:
+- WHEN records r1…rn are appended to a NewMem log and Commit is called, a cursor from Committed() SHALL return records with the same File and Data as r1…rn, in that order, and then ok == false with a nil error on that Next and on every later one
+- WHEN Commit is called on an idle log (nothing appended), it SHALL return nil, and the cursor from Committed() SHALL return ok == false at once
+- WHEN Discard is called on an open log, it SHALL return nil, and Committed() SHALL then return a *dberr.ExecError. WHEN record r' is then appended and committed, the cursor SHALL return only r'. Discard on an idle log SHALL return nil and change nothing
+- WHEN Truncate is called on a committed log, it SHALL return nil, and Committed() SHALL then return a *dberr.ExecError. The next Append/Commit cycle SHALL show only its own records. Truncate on an idle log SHALL return nil
+- WHEN the log is committed, Append, Commit and Discard SHALL each return a *dberr.ExecError, and a new cursor SHALL still return exactly the committed records (committed records are never dropped before Truncate)
+- WHEN Committed() is called on an idle or open log, it SHALL return a *dberr.ExecError. WHEN Truncate is called on an open log, it SHALL return a *dberr.ExecError, and after Commit the cursor SHALL return the records appended before it
+- WHEN Append gets a Record whose Data is nil or empty, it SHALL return a *dberr.ExecError and append nothing: the log stays idle if it was idle, and a later Commit's cursor SHALL NOT return it
+- WHEN the caller changes a Data slice after Append, or the Data a Next returned, a later cursor over the same committed records SHALL still return the original bytes
+- WHEN two cursors are taken from one committed log, each SHALL return every record independently. WHEN Truncate has run, Next on a cursor taken before it SHALL return a *dberr.ExecError, even after a later cycle has committed new records
+- WHEN 10000 records, one with 1 MiB of Data, are appended and committed, the cursor SHALL return all of them byte for byte in order. WHEN Data is storage.Change.Encode() of planned inserts, updates and deletes (Steps 16–19), storage.DecodeChange of each returned Data SHALL give a Change with the same Kind, RID, Data and Pages
+acceptance command: go test -count=1 ./internal/wal
+out of scope:
+- LSNs, CRCs, a file, fsync and replay at startup (Phase 7, D-28/D-29). Phase 7 adds a constructor rather than changing these methods
+- Using the log from the engine (Step 31)
+- Concurrent use (the engine lock serialises it, D-41)
+fix budget: 3
+models: default
+
+## Step 30: Engine with Execute, and DDL through it
+depends: 5, 6, 28, 29
+decisions: D-43, D-13, D-41, D-42, D-04, D-07, D-44, D-46
+mode: single
+goal: Give the engine its single Execute entry point, running each statement of a script in order, with CREATE TABLE, DROP TABLE [IF EXISTS] and ALTER TABLE ADD COLUMN working through it.
+notes: Execute parses the whole script (parser.ParseScript), then binds and runs one statement at a time against the catalog as earlier statements left it. Nothing is cached (D-13). It returns one Result per parse Result, in order, and an error doesn't stop the later statements (GRAMMAR §4). A statement that failed to parse gives Tag TagNone and its ParseError, unchanged. Tag is the statement's kind whenever it parsed, even if it then failed. At ast.Exit, Execute appends a Result with Tag TagExit and stops: later statements aren't run and give no Result (GRAMMAR §2: `.exit;` ends the session). Each statement takes the engine-wide lock (D-41): a read lock for SELECT and `.plan`, a write lock for everything else. The lock is per statement, not per script. Table is a read-only window on the catalog for tests (D-43) and takes the read lock. Every type switch over ast.Statement ends in D-07's panic default. Type names go through value.ParseType, so BIGINT and VARCHAR map to INTEGER and TEXT (D-04). Each table gets its own storage.Heap in one in-memory pool. DROP TABLE drops the table's heap file, and CREATE TABLE gives the new table a new, empty heap. (Errors) As in PLAN.md's Phase 4 conventions: each Err is one of the four dberr kinds, its Error() starts with the kind's prefix, and messages are the ones in PLAN.md's Phase 4 conventions table. CREATE TABLE and ALTER resolve every type name, left to right, before they consult the catalog. For CREATE INDEX, Phase 4 returns an ExecError. INSERT, SELECT, UPDATE, DELETE and `.plan` are Steps 31–38: the implementer may return any error for them for now. (Result) Columns, Rows and Plan are len 0, and Count is 0, for every statement in this step.
+files: internal/engine/engine.go, internal/engine/ddl.go
+interface:
+- internal/engine: type Engine struct { /* unexported fields */ }
+- internal/engine: func New() *Engine
+- internal/engine: func (e *Engine) Execute(sql string) []Result
+- internal/engine: func (e *Engine) Table(name string) (catalog.Table, error)
+- internal/engine: type Tag int
+- internal/engine: const ( TagNone Tag = iota; TagCreateTable; TagDropTable; TagAlterTable; TagCreateIndex; TagInsert; TagUpdate; TagDelete; TagSelect; TagPlan; TagExit )
+- internal/engine: type Result struct { Tag Tag; Columns []string; Rows [][]value.Value; Count int; Plan []string; Err error }
+acceptance:
+- WHEN Execute gets battery line 39, it SHALL return one Result with Tag TagCreateTable and Err nil, and Table("users") SHALL return the columns id, name, age and city_id with kinds INTEGER, TEXT, INTEGER and INTEGER. WHEN it gets `CREATE TABLE T (A BIGINT, B VARCHAR(10), C boolean, D Text);`, Table("t") SHALL return a INTEGER, b TEXT, c BOOLEAN and d TEXT
+- WHEN CREATE TABLE names an existing table, in any case, Err SHALL be a *dberr.ExecError with Error() `exec error: table "t" already exists`, and the schema SHALL be unchanged. WHEN two columns share a name (battery line 211), the Error() SHALL be `exec error: column "a" specified more than once in table "t"`, and Table("t") SHALL then return a *dberr.BindError
+- WHEN a type name is unknown (battery line 212), Err SHALL be a *dberr.TypeError with Error() `type error: unknown type "foo"`, and no table SHALL be created. Type names are resolved before the catalog is consulted, so `CREATE TABLE users (a FOO);` with users existing, and `CREATE TABLE t (a INTEGER, a FOO);`, SHALL each give that TypeError
+- WHEN DROP TABLE names an existing table, Tag SHALL be TagDropTable, Err nil, and Table SHALL then return a *dberr.BindError; a later CREATE TABLE of the same name with other columns SHALL succeed with the new columns. WHEN it names a missing table (battery line 210), Err SHALL be `bind error: table "nope" does not exist`. WHEN `DROP TABLE IF EXISTS` names a missing table, Err SHALL be nil with Tag TagDropTable; WHEN it names an existing one, the table SHALL be dropped
+- WHEN ALTER TABLE ADD COLUMN succeeds, Tag SHALL be TagAlterTable, and Table SHALL list the new column last with its kind (`VARCHAR(5)` → TEXT). A missing table SHALL give `bind error: table "nope" does not exist`, an existing column in any case `exec error: column "a" of table "t" already exists`, and an unknown type `type error: unknown type "foo"`. Types come first, so `ALTER TABLE nope ADD COLUMN c FOO;` SHALL give the TypeError. In each error case the schema SHALL be unchanged
+- WHEN a script holds several statements, Execute SHALL return one Result per statement in source order, and a failing statement SHALL NOT stop later ones. A statement that fails to parse SHALL give Tag TagNone and a *dberr.ParseError at its script-relative position with the parser's Msg (SELET on line 3 → Error() `parse error at 3:1: unexpected "SELET"`). WHEN sql is "", only whitespace, or only comments, Execute SHALL return a slice of len 0
+- WHEN one Execute call runs `CREATE TABLE t (a INTEGER); ALTER TABLE t ADD COLUMN b TEXT; DROP TABLE t; CREATE TABLE t (c BOOLEAN);`, all four Results SHALL have Err nil, and Table("t") SHALL return only c BOOLEAN (each statement binds against the catalog as earlier statements left it, D-13)
+- WHEN a script holds `.exit;`, its Result SHALL have Tag TagExit and Err nil and SHALL be the last Result. Statements before it SHALL have run. Statements after it, including ones that don't parse, SHALL give no Result and have no effect: `.exit; CREATE TABLE z (a INTEGER);` leaves Table("z") a *dberr.BindError
+- WHEN Execute gets battery line 153, or a CREATE INDEX on a missing table, the Result SHALL have Tag TagCreateIndex and Err `exec error: CREATE INDEX is not supported yet`, and every table's schema SHALL be unchanged
+- WHEN any Result in this step has a non-nil Err, errors.As SHALL find exactly one of *dberr.ParseError, *dberr.BindError, *dberr.TypeError and *dberr.ExecError, and Err.Error() SHALL start with that kind's prefix. Every Result in this step SHALL have Columns, Rows and Plan of len 0 and Count 0, and TagNone SHALL be the zero Tag
+- WHEN Table is called, the name SHALL match in any case, a missing table SHALL give a *dberr.BindError, and changing the returned Columns SHALL NOT change the engine's schema. WHEN two Engines come from New, a CREATE TABLE in one SHALL NOT be visible in the other
+- WHEN 8 goroutines on one Engine each run 50 Execute calls that create, alter and drop tables only they use, while calling Table on them, the race detector SHALL report nothing, and each goroutine's tables SHALL end with the schema its own statements imply
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- INSERT, SELECT, UPDATE, DELETE and `.plan` (Steps 31–38): tests SHALL NOT assert any outcome for them
+- Building indexes and index-name conflicts (Phase 6, which supersedes the CREATE INDEX line)
+- Output text, prompts and stopping the CLI (Steps 39–40)
+- Persisting the catalog (Phase 7, D-30)
+fix budget: 3
+models: default
+
+## Step 31: INSERT through the D-09 log, read back with SELECT *
+depends: 30
+decisions: D-09, D-42, D-41, D-08, D-13, D-15, D-18, D-04, D-45, D-46
+mode: single
+goal: Insert rows atomically by planning them in a heap batch, logging each change, committing and applying from the log, so that SELECT * FROM t returns them.
+notes: (D-09 path, shared later by UPDATE and DELETE) heap.Begin. For each row, the batch's PlanInsert, then log.Append(wal.Record{File: heap.File(), Data: change.Encode()}) at once (D-09 step 1). On any error: batch.Abort and log.Discard, so no page changes (step 2). Otherwise: log.Commit, batch.Commit (step 3), then read each record back from log.Committed(), storage.DecodeChange it and heap.Apply it (step 4), then log.Truncate. Rows are applied from the log's records, never from values held in memory, so Phase 7 changes only the log's constructor. All of it runs under the write lock. (Binding) Without a column list (test len(Insert.Columns) == 0; the parser gives nil), each row gives one value per column in declared order. With a list, the listed columns get the values in list order and every other column gets NULL. Row numbers in messages count from 1. Error order is as in PLAN.md's Phase 4 conventions: table, then column list, then rows in order (count before values, values left to right). Messages are those in PLAN.md's Phase 4 conventions table. (SELECT *) This step needs only `SELECT * FROM <table>;` with no alias, WHERE, ORDER BY or JOIN. It is a Volcano SeqScan (Open/Next/Close, D-08) over the heap with the catalog's current kinds, so rows written before an ALTER read with NULL padding (D-18). Result.Columns holds the column names in declared order, Rows the rows, and Count len(Rows). Tag is TagInsert with Count = rows inserted, and TagSelect. (Order) PLAN.md's Phase 4 result-order rule applies: SELECT * rows are compared as a multiset, never sorted (D-45). (Too large) A row whose inline part exceeds storage.MaxRowSize fails PlanInsert with an ExecError. Its Error() must still start with `exec error: `, and its text is not pinned.
+files: internal/engine/engine.go, internal/engine/insert.go, internal/engine/apply.go, internal/engine/scan.go
+interface:
+- (no new exported API; Execute handles INSERT and SELECT *)
+acceptance:
+- WHEN battery lines 39 and 42 run, the INSERT SHALL give Tag TagInsert, Count 4 and Err nil. `SELECT * FROM users;` SHALL then give Tag TagSelect, Columns [id, name, age, city_id], Count 4, and exactly the four rows as a multiset, with Ben's age and Zoe's city_id == value.Null()
+- WHEN a table has no rows (new, or after its only INSERT failed), SELECT * SHALL give its Columns, Rows of len 0, Count 0 and Err nil
+- WHEN values are inserted and read back with SELECT *, each SHALL == its literal's value: Int(math.MinInt64), Int(math.MaxInt64), Int(0), Text(""), Text("L'Aquila"), Bool(true), Bool(false), and Null() in an INTEGER, a TEXT and a BOOLEAN column; TEXT of 255, 256, 257 and 100000 bytes; and a TEXT holding every byte 0x01–0xFF (with the quote doubled). Text("") and Null() SHALL stay distinct
+- WHEN INSERT has a column list, each value SHALL go to the column named at its position, and every unlisted column SHALL read NULL: `INSERT INTO users (name, ID) VALUES ('Eve', 5);` gives [5, 'Eve', NULL, NULL] (battery line 182 gives [5, 'Eve', NULL, NULL] too). A list naming every column in reverse order SHALL store the row in declared order
+- WHEN a row has the wrong number of values (without a list, other than the table's column count; with a list, other than the list's length), Err SHALL be a *dberr.BindError with Error() `bind error: INSERT row <k> has <n> values, expected <m>` (battery line 219: `… row 1 has 2 values, expected 4`), and no row of the statement SHALL be stored, including the rows before it
+- WHEN the table doesn't exist, Err SHALL be `bind error: table "nope" does not exist`. WHEN a listed column doesn't exist, it SHALL be `bind error: column "nope" does not exist`. WHEN a column is listed twice in any case (`(id, ID)`), it SHALL be `bind error: column "id" specified more than once`. In each case nothing SHALL be stored
+- WHEN a non-NULL value's kind differs from its column's kind, Err SHALL be a *dberr.TypeError with Error() `type error: column "<col>" is <COLUMN KIND> but the value is <VALUE KIND>` (battery line 220: `column "id" is INTEGER but the value is TEXT`; also Int into BOOLEAN and Bool into TEXT). NULL SHALL be accepted in every column. Nothing SHALL be stored even when only the last row is wrong
+- WHEN a statement has several errors, the first in source order SHALL be reported: `INSERT INTO nope (a, a) VALUES ('x');` → the table; `INSERT INTO t (a, nope, a) VALUES (1);` → unknown column "nope"; `INSERT INTO t VALUES (1, 'x'), ('y');` on t(a INTEGER, b INTEGER) → row 1's TypeError for b; `INSERT INTO t VALUES (1), ('x', 'y', 'z');` → row 1's count error
+- WHEN rows 1…k-1 of a multi-row INSERT are valid (k ≥ 2) and row k's storage.EncodeRow length is MaxRowSize+1 (TEXT values of at most 256 bytes each, so nothing spills), Err SHALL be a *dberr.ExecError whose Error() starts with `exec error: `, SELECT * SHALL return exactly the rows from before the statement, and the next valid INSERT SHALL succeed. Rows of exactly MaxRowSize and MaxRowSize-1 bytes SHALL be stored and read back (D-09: partial mutation on error)
+- WHEN rows inserted into t(a INTEGER, b TEXT) are followed by `ALTER TABLE t ADD COLUMN c BOOLEAN;`, SELECT * SHALL give Columns [a, b, c] and the old rows [a, b, NULL]. A 2-value INSERT without a list SHALL then give `bind error: INSERT row 1 has 2 values, expected 3`, `INSERT INTO t (a, b) …` SHALL store c as NULL, and a 3-value row SHALL be stored whole (D-18)
+- WHEN `DROP TABLE t; CREATE TABLE t (x TEXT);` follows inserts into t, SELECT * SHALL give Columns [x] and 0 rows. Between the DROP and the CREATE, INSERT and SELECT * on t SHALL give `bind error: table "t" does not exist`. WHEN a CREATE TABLE failed (unknown type), INSERT into that name SHALL give the same BindError (no catalog/data desync)
+- WHEN one Execute call runs `CREATE TABLE t (a INTEGER); INSERT INTO t VALUES (1); INSERT INTO t VALUES ('x'); INSERT INTO t VALUES (2);`, the third SHALL fail and SELECT * SHALL return [1] and [2] (autocommit, D-42; D-13). WHEN 4 goroutines each run 25 INSERTs of 10 rows (100-byte TEXT, so the table spans several pages) while 4 goroutines run SELECT * repeatedly, every SELECT's Count SHALL be a multiple of 10, the final Count SHALL be 1000 with each inserted id exactly once, and the race detector SHALL report nothing (D-41)
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- SELECT column lists, aliases and qualified names (Step 32), ORDER BY (Step 33), WHERE (Steps 34–35) and JOIN (Phase 5). Tests SHALL use only `SELECT * FROM <table>;`
+- UPDATE and DELETE (Steps 36–37)
+- Index maintenance during apply (Phase 6, D-09 step 4)
+- A failing Apply after COMMIT (in memory it cannot fail. Phase 7 restarts and replays, Step 18's out of scope)
+- Output text (Step 39)
+fix budget: 4
+models: default
+
+## Step 32: SELECT column lists and single-table name resolution
+depends: 31
+decisions: D-08, D-13, D-03, D-46
+mode: single
+goal: Bind a single-table SELECT's column list, with table names, aliases and qualified columns, and project each row to it.
+notes: (Scope) The FROM table is known by its alias if it has one, otherwise by its name (GRAMMAR §3: once a table has an alias, only the alias qualifies its columns). A qualified column whose qualifier isn't that name gives `unknown table or alias "<qualifier>"`. An unqualified or correctly qualified column the table lacks gives `column "<name>" does not exist` or `column "<qualifier>.<name>" does not exist`, as written but folded to lowercase. Result.Columns holds the bare column names in select-list order. A column may appear more than once, and `*` expands to every column in declared order. (Joins) In Phase 4, a SELECT with any JOIN gives `exec error: joins are not supported yet` before anything is bound. Phase 5 supersedes this. (Order) The bind order is the JOIN check, then FROM, then the select list left to right. PLAN.md's Phase 4 result-order rule applies, so tests compare rows as a multiset. Messages are those in PLAN.md's Phase 4 conventions table.
+files: internal/engine/bind.go, internal/engine/select.go, internal/engine/scan.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN `SELECT age, name FROM users;` runs on the battery fixture (lines 39 and 42), Columns SHALL be [age, name], and Rows SHALL be the multiset of each user's [age, name], with Ben's age NULL
+- WHEN a column is selected more than once or out of declared order, `SELECT name, id, name FROM users;` SHALL give Columns [name, id, name] and each row's values in that order
+- WHEN columns are qualified, `SELECT users.name FROM users;`, `SELECT u.name, U.AGE FROM Users u;` and `SELECT u.name FROM users U;` SHALL succeed with Columns [name], [name, age] and [name]; WHEN `SELECT * FROM users u;` runs, Columns SHALL be all four columns
+- WHEN a table has an alias and a column is qualified by the table's name, `SELECT users.name FROM users u;` SHALL give a *dberr.BindError with Error() `bind error: unknown table or alias "users"`; `SELECT x.name FROM users;` SHALL give `bind error: unknown table or alias "x"`
+- WHEN a column doesn't exist, battery line 216 SHALL give `bind error: column "nope" does not exist`, and `SELECT u.NOPE FROM users u;` SHALL give `bind error: column "u.nope" does not exist`
+- WHEN the table doesn't exist, battery line 217 and `SELECT nope FROM nope;` SHALL give `bind error: table "nope" does not exist`. WHEN several select-list items are wrong, the leftmost SHALL be reported: `SELECT x.a, nope FROM users;` → the qualifier "x"; `SELECT nope, x.a FROM users;` → column "nope"
+- WHEN a column, table and alias share names, `CREATE TABLE t (t INTEGER); INSERT INTO t VALUES (7); SELECT t, t.t FROM t;` SHALL give Columns [t, t] and the row [7, 7]; `SELECT cities.name FROM users cities;` SHALL return the users' names
+- WHEN a SELECT has any JOIN (battery lines 112–142 and 215), Tag SHALL be TagSelect and Err SHALL be `exec error: joins are not supported yet`, even when its names are unknown (`SELECT nope FROM nope JOIN x ON a = b;`)
+- WHEN `ALTER TABLE t ADD COLUMN c BOOLEAN;` runs, `SELECT c FROM t;` SHALL succeed afterwards, with NULL for old rows, where it gave `bind error: column "c" does not exist` before. WHEN t is dropped and created again with other columns, the same SELECT text SHALL bind to the new schema (D-13)
+- WHEN a table holds 1000 rows across several pages, including TEXT of 100000 bytes, `SELECT b FROM t;` SHALL return 1000 rows with each value whole, and `SELECT a FROM t;` on an empty table SHALL return Columns [a] and 0 rows
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- ORDER BY (Step 33) and WHERE (Steps 34–35): tests SHALL NOT assert outcomes for SELECTs that have them
+- Joins, ambiguity and multi-table scope (Phase 5, which supersedes the JOIN line)
+- `.plan` (Step 38)
+fix budget: 3
+models: default
+
+## Step 33: ORDER BY
+depends: 32
+decisions: D-08, D-05, D-45, D-46
+mode: single
+goal: Sort a single-table SELECT's rows by its ORDER BY keys, with PostgreSQL's NULL placement, as a Volcano Sort operator below the projection.
+notes: (Semantics, GRAMMAR §3) value.Compare is the only ordering (D-05): integers numerically, TEXT byte by byte, FALSE before TRUE. ASC is the default and puts NULLs last; DESC reverses it, so NULLs come first. Later keys order rows only within ties of every earlier key. Rows that tie on every key may come in any order, so tests check only the positions tied rows occupy. Sort sits below the projection, so ORDER BY may name a column that isn't in the select list. ORDER BY columns bind like select-list columns (Step 32's rules and messages), after the select list. Sorting happens in memory in Phase 4. A spilled TEXT value compares by its whole value, not its inline prefix. Without WHERE until Step 34.
+files: internal/engine/sort.go, internal/engine/bind.go, internal/engine/select.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN `SELECT * FROM users ORDER BY id;` runs on the battery fixture, Rows SHALL be ids 1, 2, 3, 1000 in that order; `ORDER BY id DESC` SHALL give 1000, 3, 2, 1
+- WHEN an INTEGER column holds math.MinInt64, -1, 0, 1 and math.MaxInt64 in a shuffled order, ORDER BY SHALL return them ascending. A TEXT column holding '', 'B', 'a', 'ab' and 'é' SHALL come in that order, and a BOOLEAN column FALSE then TRUE
+- WHEN the key column holds NULLs, `SELECT name FROM users ORDER BY age;` SHALL return Ada and Zoe in positions 1–2 (either order), then Cy, then Ben (NULLs last in ASC); `ORDER BY age DESC` SHALL return Ben first, then Cy, then Ada and Zoe
+- WHEN ORDER BY has several keys, `ORDER BY age, name DESC` SHALL order by age and break ties by name descending: Zoe, Ada, Cy, Ben. A three-key ORDER BY over rows that tie on the first two keys SHALL order them by the third
+- WHEN ORDER BY names a column that isn't in the select list, `SELECT name FROM users ORDER BY id;` SHALL return Columns [name] and the names Ada, Ben, Cy, Zoe in that order
+- WHEN ORDER BY columns are qualified, `SELECT * FROM users u ORDER BY u.age;` SHALL succeed; `… FROM users u ORDER BY users.age;` SHALL give `bind error: unknown table or alias "users"`; `ORDER BY nope` SHALL give `bind error: column "nope" does not exist`; WHEN both the select list and ORDER BY are wrong, the select-list error SHALL be reported
+- WHEN two spilled TEXT values share their first 256 bytes and differ after them, ORDER BY SHALL order them by the full value. WHEN ORDER BY names a column added by ALTER, the old rows (NULL) SHALL come last in ASC and first in DESC
+- WHEN the same column is a key twice, `ORDER BY a, a DESC` SHALL order by a ascending, because the second key never breaks a tie. ORDER BY on an empty table SHALL return 0 rows, and on a one-row table that row
+- WHEN 1000 rows with duplicate and NULL keys are inserted in a seeded random order across several pages, `ORDER BY k, id` (id unique) SHALL return them in exactly ascending (k, id) order, with the NULL-key rows last and Count 1000
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- WHERE (Steps 34–35): tests SHALL NOT assert outcomes for SELECTs with WHERE
+- Sorting within a memory bound (D-32: Phase 7 decides whether a big sort must spill)
+- `.plan` output of Sort (Step 38)
+fix budget: 3
+models: default
+
+## Step 34: WHERE evaluation with three-valued logic
+goal: Filter a single-table SELECT's rows by a well-typed WHERE: comparisons on each type, AND/OR truth tables over TRUE/FALSE/UNKNOWN (observed through `(x) IS NULL` and `(x) = FALSE`), IS [NOT] NULL, inclusive BETWEEN with its NULL behaviour, a BOOLEAN column or literal on its own, `WHERE NULL` (0 rows), and value equality on spilled TEXT (equal prefixes, different tails); battery lines 71–102 return exact sets. Mistyped expressions are Step 35's.
+
+## Step 35: Type checks before execution
+goal: Reject mistyped expressions with the pinned TypeErrors before any row is read, even on empty tables and in branches that never run (comparisons, BETWEEN, non-BOOLEAN WHERE/AND/OR operands); NULL is compatible with every type, a comparison yields BOOLEAN, and the first error in source order wins (BindError vs TypeError, left to right). value.Compare's `cannot compare kind 1 with kind 2` must never reach a user.
+
+## Step 36: UPDATE through the D-09 log
+goal: Update rows atomically through Step 31's D-09 path, with SET binding (the duplicate SET column BindError, GRAMMAR §4 row from 97281e7; unknown columns; type checks), a rows-matched count (even when values don't change; 0 when nothing matches), UNKNOWN WHERE rows untouched, a Halloween line (an UPDATE that forwards every row of a multi-page table while still matching its WHERE counts each row once), a partial-mutation line (the k-th matched row exceeding MaxRowSize changes nothing), SET on ALTER-padded rows, spilled values, and readers seeing all of an UPDATE or none.
+
+## Step 37: DELETE through the D-09 log
+goal: Delete rows atomically through Step 31's D-09 path: a rows-matched count, DELETE without WHERE keeping the table, UNKNOWN WHERE rows kept, deleted slots reused by a later INSERT with exact survivors, spilled and forwarded rows, and readers seeing all or none; no DELETE error can occur after binding, so partial mutation is covered by the error lines (nothing deleted).
+
+## Step 38: `.plan` for single-table SELECTs, and the Phase 4 battery checkpoint
+goal: Bind a `.plan` SELECT without executing it and return Plan lines in the Phase 4 conventions' `.plan` format (Project/Sort/Filter/SeqScan, with the pinned expression printing); also the whole battery on a fresh engine, with each statement's error kind as Phase 4 defines it (joins and CREATE INDEX give ExecErrors, section 8 its GRAMMAR §4 kinds) and DML counts, and 10000 seeded random scripts that never panic and give only the four error kinds.
+
+## Step 39: Output format and the first golden files
+goal: `internal/cli: func Format(r engine.Result) string` gives the output format in the Phase 4 conventions (aligned table, count and tag lines, error lines, plan lines), checked by the first golden files in `internal/cli/testdata`.
+
+## Step 40: The CLI: script mode, REPL and `.exit;`/EOF
+goal: `internal/cli: func Run(e *engine.Engine, in io.Reader, out io.Writer, interactive bool) error` plus a thin `cmd/lusql/main.go`: `lusql [file]` runs script mode for a file or piped stdin and the REPL on a terminal (prompts `lusql> ` and `   ...> `, buffering until the last token is `;`); errors go to stdout; exit code 0 except for I/O failures; `.exit;` and EOF both end normally, and EOF with an incomplete buffer reports `unterminated statement`; with a Phase 4 battery golden file (sections 1–3 and 6–9, ORDER BY added where a query returns several rows).
