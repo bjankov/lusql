@@ -1226,6 +1226,7 @@ fix budget: 3
 models: default
 
 ## Step 33: ORDER BY
+status: done
 depends: 32
 decisions: D-08, D-05, D-45, D-46
 mode: single

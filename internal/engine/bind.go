@@ -11,18 +11,19 @@ import (
 
 // boundSelect is a single-table SELECT resolved against the catalog: the
 // table, its heap, and for each output column its bare name and its index in
-// the table's rows.
+// the table's rows, plus the ORDER BY keys.
 type boundSelect struct {
 	table     catalog.Table
 	heap      *storage.Heap
 	names     []string
 	positions []int
+	keys      []sortKey
 }
 
 // bindSelect resolves s against the catalog as it is now (D-13). The order
 // is fixed: any JOIN is an ExecError before anything is bound (Phase 4),
-// then the FROM table, then the select list left to right, so the leftmost
-// wrong item is the one reported. The caller holds the read lock.
+// then the FROM table, then the select list left to right, then the ORDER BY
+// keys left to right, so the leftmost wrong item is the one reported. The caller holds the read lock.
 func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 	if len(s.Joins) > 0 {
 		return boundSelect{}, &dberr.ExecError{Msg: "joins are not supported yet"}
@@ -32,18 +33,17 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		return boundSelect{}, err
 	}
 	b := boundSelect{table: t, heap: heap}
-	if s.Star {
-		for i, col := range t.Columns {
-			b.names = append(b.names, col.Name)
-			b.positions = append(b.positions, i)
-		}
-		return b, nil
-	}
 	// Once a table has an alias, only the alias qualifies its columns
 	// (GRAMMAR §3).
 	scope := s.From.Name
 	if s.From.Alias != "" {
 		scope = s.From.Alias
+	}
+	if s.Star {
+		for i, col := range t.Columns {
+			b.names = append(b.names, col.Name)
+			b.positions = append(b.positions, i)
+		}
 	}
 	for _, ref := range s.Columns {
 		idx, err := bindColumn(t, scope, ref)
@@ -52,6 +52,15 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		}
 		b.names = append(b.names, t.Columns[idx].Name)
 		b.positions = append(b.positions, idx)
+	}
+	// ORDER BY binds against the table, not the select list, because Sort
+	// runs below the projection.
+	for _, item := range s.OrderBy {
+		idx, err := bindColumn(t, scope, item.Column)
+		if err != nil {
+			return boundSelect{}, err
+		}
+		b.keys = append(b.keys, sortKey{pos: idx, desc: item.Desc})
 	}
 	return b, nil
 }

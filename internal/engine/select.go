@@ -8,7 +8,7 @@ import (
 // project is the Volcano operator that maps each row of its input to the
 // values at positions, in that order (D-08). A position may repeat.
 type project struct {
-	input     *seqScan
+	input     operator
 	positions []int
 }
 
@@ -36,8 +36,8 @@ func (p *project) Close() {
 }
 
 // selectRows binds s, then runs it as a projection over a seqScan of its
-// table. WHERE and ORDER BY are later steps' and give an ExecError once the
-// statement has bound. The caller holds the read lock.
+// table, with a Sort between them when s has ORDER BY keys. WHERE is a later
+// step's and gives an ExecError once the statement has bound. The caller holds the read lock.
 func (e *Engine) selectRows(s ast.Select) Result {
 	b, err := e.bindSelect(s)
 	if err != nil {
@@ -46,10 +46,11 @@ func (e *Engine) selectRows(s ast.Select) Result {
 	if s.Where != nil {
 		return Result{Tag: TagSelect, Err: notSupported("WHERE")}
 	}
-	if len(s.OrderBy) > 0 {
-		return Result{Tag: TagSelect, Err: notSupported("ORDER BY")}
+	var input operator = &seqScan{heap: b.heap, cols: kinds(b.table)}
+	if len(b.keys) > 0 {
+		input = &sortOp{input: input, keys: b.keys}
 	}
-	op := &project{input: &seqScan{heap: b.heap, cols: kinds(b.table)}, positions: b.positions}
+	op := &project{input: input, positions: b.positions}
 	op.Open()
 	defer op.Close()
 	rows := [][]value.Value{}
