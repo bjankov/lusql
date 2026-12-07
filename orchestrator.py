@@ -27,7 +27,10 @@ Per step:
      it can't change behaviour (equivalent.json). If a new test exposes a
      real bug, the implementer fixes the code. Up to MAX_MUTATION_ROUNDS.
   5. verifier (read-only) checks the work, including every equivalence
-     claim, and returns a JSON verdict.
+     claim, and returns a JSON verdict. If every finding is a code problem
+     (it cites a non-test Go file) and the fix budget has a round left, the
+     implementer gets one round to fix them; then the gate, the mutation
+     gate and a fresh verifier run again (VERIFIER_FIX_ROUNDS).
   6. Pass: squash-merge into your branch as one commit, mark `status: done`.
      Anything else: mark `status: blocked`, keep the branch for inspection.
 
@@ -99,6 +102,10 @@ MUTATION_TOOL = "gremlins"                 # must be on PATH (preflight checks)
 MUTATION_TIMEOUT = 3600                    # seconds per run
 MAX_MUTATION_ROUNDS = 2                    # test-writer rounds to catch survivors
 MAX_EQUIVALENT = 3                         # more "can't change behaviour" claims: ask you
+VERIFIER_FIX_ROUNDS = 1                    # implementer rounds for code-only verifier findings
+# A finding citing a non-test Go file (file:line) is a code problem the implementer
+# can fix; any other finding (tests, equivalence claims, QUESTION:) blocks the step.
+CODE_FINDING_RE = re.compile(r"^(?:internal|cmd)/[^\s:]+(?<!_test)\.go:\d+")
 MAX_TEST_FIX_ROUNDS = 2                    # times the implementer may send tests back as wrong
 SURVIVORS = {"LIVED", "NOT COVERED"}       # statuses the tests must eliminate
 
@@ -818,9 +825,11 @@ def format_survivors(left, limit=25):
     return "\n".join(lines)
 
 
-async def mutation_gate(step, n, base, wd, log, rel):
-    """Make the independent tests catch every mutant in the step's changes."""
-    for rnd in range(1, MAX_MUTATION_ROUNDS + 2):
+async def mutation_gate(step, n, base, wd, log, rel, first=1):
+    """Make the independent tests catch every mutant in the step's changes.
+    first > 1 re-runs the gate after a verifier fix round, numbering its runs
+    after the earlier ones. Returns the number of the last run."""
+    for rnd in range(first, first + MAX_MUTATION_ROUNDS + 1):
         report = verify_not_covered(run_mutation(base, wd, rnd), wd, rnd, log)
         claims = load_equivalents(wd)
         if len(claims) > MAX_EQUIVALENT:
@@ -839,17 +848,17 @@ async def mutation_gate(step, n, base, wd, log, rel):
                 # a write here would show up in the next agent's scope check.
                 log("mutation run 1: 0 mutants, so the gate measured nothing; "
                     "the verifier checks test strength itself")
-                return
+                return rnd
         log(f"mutation run {rnd}: {report.get('mutants_total', '?')} mutants, efficacy "
             f"{report.get('test_efficacy', 0):.1f}%, coverage {report.get('mutations_coverage', 0):.1f}%, "
             f"{len(claims)} claimed equivalent, {len(left)} unexplained survivor(s)")
         if not left:
-            return
-        if rnd > MAX_MUTATION_ROUNDS:
+            return rnd
+        if rnd >= first + MAX_MUTATION_ROUNDS:
             raise StepBlocked(f"{len(left)} mutant(s) still survive after {MAX_MUTATION_ROUNDS} "
                               f"test-writer rounds:\n" + format_survivors(left, 5))
 
-        log.stats["mutation_rounds"] = rnd
+        log.stats["mutation_rounds"] = log.stats.get("mutation_rounds", 0) + 1
         await run_agent("test-writer", (
             f"Your step from PLAN.md:\n\n{step.text}\n\n"
             f"The code for this step now exists and passes your tests. Mutation testing "
@@ -1714,6 +1723,56 @@ def block_step(n, branch, home, reason, log, base):
     print(f"  Work kept on branch {branch}; details in .work/step-{n}/run.log.md")
 
 
+async def run_verifier(step, n, base, wd, log, rel, earlier=(), label="verifier"):
+    """The independent check. Returns its findings: empty means the step passed.
+    earlier: findings of a previous run that a fix round was meant to resolve."""
+    reply = await run_agent("verifier", (
+        f"Verify this step from PLAN.md:\n\n{step.text}\n\n"
+        f"All changes for it: `git diff {base}`. Notes: {rel('tests.md')}, "
+        f"{rel('impl.md')}. Trust nothing in the notes; check the code and run "
+        f"the tests and the step's acceptance command yourself. Check that the code "
+        f"follows the DECISIONS.md entries the step lists, and matches the Interface "
+        f"section of tests.md. Check that every type switch over AST nodes ends in a "
+        f"default that panics with the unhandled node (D-07), and every other switch "
+        f"over a closed set ends in a default that returns an error. Review "
+        f"the implementer's 'Untested internals' list: if an "
+        f"item matters for correctness and no test covers it, fail the step and "
+        f"name it. The mutation report is {rel('mutation.json')}. "
+        + (f"It has 0 mutants: Gremlins found nothing to mutate, so no tool has "
+           f"checked that the tests notice changes to this code. Check it yourself: "
+           f"for each changed non-test line that affects behaviour, name a test that "
+           f"would fail if the line were deleted or its result changed, and fail the "
+           f"step for any such line without one. "
+           if log.stats.get("mutants_total") == 0 else "")
+        + f"For every claim in "
+        f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
+        f"if that mutation could change any observable behaviour, fail the step. "
+        + (f"The test-writer changed tests in {log.stats['test_fix_rounds']} test-fix "
+           f"round(s) after the implementer reported test bugs ({rel('test-bugs-r*.md')}, "
+           f"decisions in {rel('test-fixes.md')}). For every test changed there, check against "
+           f"the acceptance lines that it still checks what the step specifies and wasn't "
+           f"weakened to let the code pass; fail the step if one was. "
+           if log.stats.get("test_fix_rounds") else "")
+        + (f"An earlier verifier run failed the step with these findings, and the implementer "
+           f"has since changed the code: {'; '.join(earlier)}. Check that each is fixed, then "
+           f"check the whole step again as above. " if earlier else "")
+        + f"Also fail it if tests added to catch mutants assert implementation quirks "
+        f"rather than behaviour the step specifies. End your reply with one JSON object: "
+        f'{{"pass": true|false, "findings": ["..."]}}'
+    ), log, label, model=step.models.get("verifier"))
+    checkpoint("verifier", n, label, log)
+    verdict = last_json(reply)
+    if not isinstance(verdict, dict) or "pass" not in verdict:
+        raise StepBlocked("verifier gave no JSON verdict")
+    (wd / "verify.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
+    findings = [str(f) for f in verdict.get("findings") or []]
+    # Every run's findings count as defects, including ones a fix round resolved.
+    log.stats["verifier_findings"] = log.stats.get("verifier_findings", []) + [f[:200] for f in findings]
+    if verdict["pass"] is True:
+        return []
+    return findings or ["verifier failed the step without findings"]
+
+
 async def run_step(step, home):
     n = step.n
     wd = prepare_workdir(n)
@@ -1797,49 +1856,51 @@ async def run_step(step, home):
 
         # 3. Mutation gate. The implementer writes no tests, so every mutant
         #    has to be caught by the independent tests.
+        last_run = 0
         if MUTATION_CMD:
-            await mutation_gate(step, n, base, wd, log, rel)
+            last_run = await mutation_gate(step, n, base, wd, log, rel)
 
-        # 4. Independent check.
-        reply = await run_agent("verifier", (
-            f"Verify this step from PLAN.md:\n\n{step.text}\n\n"
-            f"All changes for it: `git diff {base}`. Notes: {rel('tests.md')}, "
-            f"{rel('impl.md')}. Trust nothing in the notes; check the code and run "
-            f"the tests and the step's acceptance command yourself. Check that the code "
-            f"follows the DECISIONS.md entries the step lists, and matches the Interface "
-            f"section of tests.md. Check that every type switch over AST nodes ends in a "
-            f"default that panics with the unhandled node (D-07), and every other switch "
-            f"over a closed set ends in a default that returns an error. Review "
-            f"the implementer's 'Untested internals' list: if an "
-            f"item matters for correctness and no test covers it, fail the step and "
-            f"name it. The mutation report is {rel('mutation.json')}. "
-            + (f"It has 0 mutants: Gremlins found nothing to mutate, so no tool has "
-               f"checked that the tests notice changes to this code. Check it yourself: "
-               f"for each changed non-test line that affects behaviour, name a test that "
-               f"would fail if the line were deleted or its result changed, and fail the "
-               f"step for any such line without one. "
-               if log.stats.get("mutants_total") == 0 else "")
-            + f"For every claim in "
-            f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
-            f"if that mutation could change any observable behaviour, fail the step. "
-            + (f"The test-writer changed tests in {log.stats['test_fix_rounds']} test-fix "
-               f"round(s) after the implementer reported test bugs ({rel('test-bugs-r*.md')}, "
-               f"decisions in {rel('test-fixes.md')}). For every test changed there, check against "
-               f"the acceptance lines that it still checks what the step specifies and wasn't "
-               f"weakened to let the code pass; fail the step if one was. "
-               if log.stats.get("test_fix_rounds") else "")
-            + f"Also fail it if tests added to catch mutants assert implementation quirks "
-            f"rather than behaviour the step specifies. End your reply with one JSON object: "
-            f'{{"pass": true|false, "findings": ["..."]}}'
-        ), log, "verifier", model=step.models.get("verifier"))
-        checkpoint("verifier", n, "verifier", log)
-        verdict = last_json(reply)
-        if not isinstance(verdict, dict) or "pass" not in verdict:
-            raise StepBlocked("verifier gave no JSON verdict")
-        (wd / "verify.json").write_text(json.dumps(verdict, indent=2), encoding="utf-8")
-        log.stats["verifier_findings"] = [str(f)[:200] for f in verdict.get("findings") or []]
-        if verdict["pass"] is not True:
-            raise StepBlocked("verifier rejected: " + "; ".join(map(str, verdict.get("findings", [])))[:500])
+        # 4. Independent check; code-only findings get one fix round (below).
+        earlier = []
+        for fix in range(VERIFIER_FIX_ROUNDS + 1):
+            findings = await run_verifier(step, n, base, wd, log, rel, earlier,
+                                          "verifier" if fix == 0 else f"verifier-r{fix + 1}")
+            if not findings:
+                break
+            reason = "verifier rejected: " + "; ".join(findings)[:500]
+            r = log.stats["impl_rounds"] + 1
+            if (fix == VERIFIER_FIX_ROUNDS or r > budget
+                    or not all(CODE_FINDING_RE.match(f) for f in findings)):
+                raise StepBlocked(reason)
+            # Only code problems, and rounds left: one implementer round fixes them.
+            # It can't touch tests, and the gates and a fresh verifier run again.
+            log(f"verifier found code problems only; implementer round {r}/{budget} fixes them")
+            await run_agent("implementer", (
+                f"Your step from PLAN.md:\n\n{step.text}\n\n"
+                f"The gate and the mutation tests pass, but the independent verifier failed the "
+                f"step for these problems in the code:\n"
+                + "\n".join(f"- {f}" for f in findings) + "\n\n"
+                f"Fix each one in the code and keep the whole gate passing. You may not create "
+                f"or edit any *_test.go file. If a finding is wrong, or fixing it would "
+                f"contradict the step or its decisions, write {rel('questions.md')} and stop. "
+                f"Append what you changed to {rel('impl.md')} and update its 'Untested "
+                f"internals' list."
+                + lessons_block("implementer")
+            ), log, f"implementer-verifier-fix-r{fix + 1}", model=step.models.get("implementer"))
+            log.stats["impl_rounds"] = r
+            log.stats["verifier_fix_rounds"] = fix + 1
+            checkpoint("implementer", n, f"implementer verifier fix {fix + 1}", log)
+            check_questions(wd)
+            if (wd / "test-bugs.md").exists():
+                raise StepBlocked("the implementer reported test bugs in a verifier fix round; "
+                                  "the verifier's findings were about code: " + reason)
+            ok, out = run_gate(step)
+            log(f"gate after verifier fix {fix + 1}: {'PASS' if ok else 'FAIL'}")
+            if not ok:
+                raise StepBlocked(f"gate fails after the implementer's verifier fix: {out[-300:]}")
+            if MUTATION_CMD:
+                last_run = await mutation_gate(step, n, base, wd, log, rel, first=last_run + 1)
+            earlier = findings
 
     except StepBlocked as e:
         block_step(n, branch, home, str(e), log, base)

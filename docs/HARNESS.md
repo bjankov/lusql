@@ -73,7 +73,13 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
    orchestrator itself; a step with 0 mutants is flagged in the journal.
 5. **verifier** (read-only) checks decisions, interface, switch rules
    (D-07), untested internals and every equivalence claim; ends with
-   `{"pass": …, "findings": […]}`.
+   `{"pass": …, "findings": […]}`. **Verifier fix round**: if every finding
+   cites a non-test Go file (`internal/…/x.go:N`) and the fix budget has a
+   round left, the implementer gets the findings for one round (tests stay
+   off limits), then the gate, the mutation gate and a fresh verifier (told
+   the earlier findings) run again. Findings on tests, equivalence claims or
+   a `QUESTION:` still block. Before this, a convention slip blocked the whole
+   step with fix rounds unused (step 22). History keeps every run's findings.
 6. Pass: squash-merge to main as one commit, `status: done`. Anything else:
    `status: blocked`, work kept on the branch, reason in
    `.work/step-N/run.log.md`.
