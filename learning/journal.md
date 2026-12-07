@@ -84,3 +84,7 @@ Evals: implementer: 4/4 pass (requested).
 
 ## 2026-12-07 05:31
 Evals: implementer: 4/4 pass (requested).
+
+## 2026-12-07 06:42
+Retrospective after step 25: lessons unchanged.
+- **For you:** Step 22's first attempt was blocked only because the implementer broke the CLAUDE.md closed-set switch rule: a map lookup (cmpOps[op.Text]) had no found-check, so an unknown operator silently became OpEq, and a real case was handled in the default branch. It happened once, so it got no lesson. If it happens again, consider adding to the implementer's core instructions: every lookup in a map from a closed set needs an ok check that returns an error, and default branches only handle unknown values.
