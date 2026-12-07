@@ -91,7 +91,10 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   yet`) and Step 38's battery line (line 215 becomes `bind error: column
   "name" is ambiguous`; the join lines succeed). Phase 6 must supersede
   Step 30's CREATE INDEX line and Step 38's `.plan` lines for battery
-  162 and 164.
+  162 and 164. Step 40's battery golden file
+  (`internal/cli/testdata/battery.sql`) leaves out line 215 and sections
+  4–5, so neither phase needs to change it, but Phase 5/6 may add their
+  own golden files for joins and indexes.
 - **Result rows in memory vs D-32** (decided 2026-12-07): `Execute`
   returns every SELECT row in `Result.Rows`, and Sort is in memory. When
   planning Phase 7, decide how a large SELECT or ORDER BY stays within the
