@@ -1966,7 +1966,7 @@ open, and the user confirms them by approving this plan.
   and never required, which is harmless.
 
 ## Step 46: Extendible hash index over buffer-pool pages
-status: todo
+status: done
 depends: 9, 10
 decisions: D-33, D-14, D-19, D-26, D-41, D-46
 mode: single
