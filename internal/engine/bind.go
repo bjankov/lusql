@@ -17,12 +17,14 @@ type boundSelect struct {
 	heap      *storage.Heap
 	names     []string
 	positions []int
+	where     expr
 	keys      []sortKey
 }
 
 // bindSelect resolves s against the catalog as it is now (D-13). The order
 // is fixed: any JOIN is an ExecError before anything is bound (Phase 4),
-// then the FROM table, then the select list left to right, then the ORDER BY
+// then the FROM table, then the select list left to right, then WHERE
+// depth-first left to right, then the ORDER BY
 // keys left to right, so the leftmost wrong item is the one reported. The caller holds the read lock.
 func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 	if len(s.Joins) > 0 {
@@ -52,6 +54,13 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		}
 		b.names = append(b.names, t.Columns[idx].Name)
 		b.positions = append(b.positions, idx)
+	}
+	if s.Where != nil {
+		where, err := bindExpr(t, scope, s.Where)
+		if err != nil {
+			return boundSelect{}, err
+		}
+		b.where = where
 	}
 	// ORDER BY binds against the table, not the select list, because Sort
 	// runs below the projection.

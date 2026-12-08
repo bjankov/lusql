@@ -1293,6 +1293,7 @@ fix budget: 3
 models: default
 
 ## Step 34: WHERE evaluation with three-valued logic
+status: done
 depends: 33
 decisions: D-08, D-05, D-03, D-45, D-46
 mode: single

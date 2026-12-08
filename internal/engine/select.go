@@ -35,18 +35,18 @@ func (p *project) Close() {
 	p.input.Close()
 }
 
-// selectRows binds s, then runs it as a projection over a seqScan of its
-// table, with a Sort between them when s has ORDER BY keys. WHERE is a later
-// step's and gives an ExecError once the statement has bound. The caller holds the read lock.
+// selectRows binds s, then runs it as SeqScan → Filter → Sort → Project:
+// the Filter only when s has WHERE, the Sort only when it has ORDER BY keys,
+// so ORDER BY sorts only the rows that pass. The caller holds the read lock.
 func (e *Engine) selectRows(s ast.Select) Result {
 	b, err := e.bindSelect(s)
 	if err != nil {
 		return Result{Tag: TagSelect, Err: err}
 	}
-	if s.Where != nil {
-		return Result{Tag: TagSelect, Err: notSupported("WHERE")}
-	}
 	var input operator = &seqScan{heap: b.heap, cols: kinds(b.table)}
+	if b.where != nil {
+		input = &filter{input: input, cond: b.where}
+	}
 	if len(b.keys) > 0 {
 		input = &sortOp{input: input, keys: b.keys}
 	}
