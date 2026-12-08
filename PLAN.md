@@ -1668,7 +1668,7 @@ supersedes:
 - internal/engine/battery_test.go: TestBatterySections8To9 SHALL assert line 215 → *dberr.BindError `bind error: column "name" is ambiguous` with Tag TagSelect (the assertion Step 41 deleted). TestBatteryRandomScripts SHALL require the forms `^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$` and `^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$` to be matched at least once each; the test-writer may extend fzGen (for example, let a JOIN reuse the FROM alias) so that they are
 
 ## Step 43: Per-table row counts, kept current through the D-09 path
-status: todo
+status: done
 depends: 42
 decisions: D-40, D-11, D-09, D-41, D-42, D-43, D-46
 mode: single

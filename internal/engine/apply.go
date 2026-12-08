@@ -11,7 +11,9 @@ import (
 // steps 3 and 4): it commits the log and the batch, then applies each
 // committed record, read back from the log, to heap, and truncates the log.
 // Rows are applied only from the log's records, never from values held in
-// memory. The caller holds the write lock.
+// memory. Each applied change updates the heap's row count: an insert adds
+// 1, a delete subtracts 1, an update leaves it. The caller holds the write
+// lock.
 func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch) error {
 	if err := e.log.Commit(); err != nil {
 		return e.abort(batch, err)
@@ -41,6 +43,23 @@ func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch) error {
 		if err := heap.Apply(change); err != nil {
 			return storageErr(err)
 		}
+		if err := e.countChange(heap.File(), change.Kind()); err != nil {
+			return err
+		}
 	}
 	return e.log.Truncate()
+}
+
+// countChange updates file's row count for one applied change of kind k.
+func (e *Engine) countChange(file storage.FileID, k storage.ChangeKind) error {
+	switch k {
+	case storage.ChangeInsert:
+		e.counts[file]++
+	case storage.ChangeDelete:
+		e.counts[file]--
+	case storage.ChangeUpdate:
+	default:
+		return &dberr.ExecError{Msg: fmt.Sprintf("count: unhandled change kind %v", k)}
+	}
+	return nil
 }

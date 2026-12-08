@@ -44,23 +44,27 @@ type Result struct {
 }
 
 // Engine is one database: a catalog, one heap per table in an in-memory
-// pool and the statement log, guarded by one engine-wide read/write lock
-// (D-41).
+// pool, each table's live row count and the statement log, guarded by one
+// engine-wide read/write lock (D-41).
 type Engine struct {
 	mu    sync.RWMutex
 	cat   *catalog.Catalog
 	pool  *storage.Pool
 	heaps map[string]*storage.Heap // keyed by lowercase table name
-	log   *wal.Log
+	// counts is derived state (D-40): each heap's live rows, kept by the
+	// changes applied after COMMIT (D-09 step 4), never persisted.
+	counts map[storage.FileID]int
+	log    *wal.Log
 }
 
 // New returns an empty engine.
 func New() *Engine {
 	return &Engine{
-		cat:   catalog.New(),
-		pool:  storage.NewMemPool(),
-		heaps: map[string]*storage.Heap{},
-		log:   wal.NewMem(),
+		cat:    catalog.New(),
+		pool:   storage.NewMemPool(),
+		heaps:  map[string]*storage.Heap{},
+		counts: map[storage.FileID]int{},
+		log:    wal.NewMem(),
 	}
 }
 
@@ -90,6 +94,23 @@ func (e *Engine) Table(name string) (catalog.Table, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.cat.Table(name)
+}
+
+// RowCount returns the named table's live row count, ignoring case, as kept
+// by the applied changes; it never scans the heap. A missing table yields the
+// catalog's *dberr.BindError (D-43).
+func (e *Engine) RowCount(table string) (int, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	_, heap, err := e.table(table)
+	if err != nil {
+		return 0, err
+	}
+	n, ok := e.counts[heap.File()]
+	if !ok {
+		return 0, &dberr.ExecError{Msg: fmt.Sprintf("table %q has no row count", table)}
+	}
+	return n, nil
 }
 
 // run executes one parsed statement under the engine lock: a read lock for

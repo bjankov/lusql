@@ -31,10 +31,11 @@ func (e *Engine) createTable(s ast.CreateTable) error {
 		return err
 	}
 	e.heaps[s.Name] = heap
+	e.counts[heap.File()] = 0
 	return nil
 }
 
-// dropTable drops the table's heap file, then the table. With IF EXISTS a
+// dropTable drops the table's heap file and its row count, then the table. With IF EXISTS a
 // missing table is not an error. The caller holds the write lock.
 func (e *Engine) dropTable(s ast.DropTable) error {
 	if _, err := e.cat.Table(s.Name); err != nil {
@@ -51,6 +52,7 @@ func (e *Engine) dropTable(s ast.DropTable) error {
 		return err
 	}
 	delete(e.heaps, s.Name)
+	delete(e.counts, heap.File())
 	return e.cat.DropTable(s.Name)
 }
 
