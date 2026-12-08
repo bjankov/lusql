@@ -118,3 +118,6 @@ Lessons update a2e7d4dd was kept: penalty 1.20 per step over steps 39–43 with 
 
 ## 2026-12-08 15:07
 Retrospective after step 43: lessons unchanged.
+
+## 2026-12-08 15:39
+- **For you:** step 45 had 0 mutants: the mutation gate measured nothing, so only the verifier vouches for its tests.

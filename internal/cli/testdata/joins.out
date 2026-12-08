@@ -1,0 +1,103 @@
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 4
+INSERT 3
+INSERT 4
+name | name
+-----+-------
+Ada  | Zagreb
+Ben  | Zagreb
+Cy   | Split
+(3 rows)
+name | name
+-----+-------
+Ada  | Zagreb
+Cy   | Split
+(2 rows)
+name | name
+-----+-------
+Ada  | Zagreb
+Ben  | Zagreb
+Cy   | Split
+(3 rows)
+name | name
+-----+-----
+(0 rows)
+name
+----
+Cy
+(1 row)
+name | name   | total
+-----+--------+------
+Ada  | Zagreb | 20
+Ada  | Zagreb | 50
+Cy   | Split  | 99
+(3 rows)
+name | name   | total
+-----+--------+------
+Cy   | Split  | 99
+Ada  | Zagreb | 50
+Ada  | Zagreb | 20
+(3 rows)
+name | name   | total
+-----+--------+------
+Ada  | Zagreb | 50
+(1 row)
+id | name | age  | city_id | id | name
+---+------+------+---------+----+-------
+1  | Ada  | 30   | 10      | 10 | Zagreb
+2  | Ben  | NULL | 10      | 10 | Zagreb
+3  | Cy   | 40   | 20      | 20 | Split
+(3 rows)
+name | name
+-----+-----
+Ada  | Zoe
+Ada  | Ada
+Cy   | Cy
+Zoe  | Zoe
+Zoe  | Ada
+(5 rows)
+Project u.name, o.total
+  NestedLoopJoin o.user_id = u.id
+    SeqScan orders o
+    SeqScan users u
+Project u.name, c.name, o.total
+  NestedLoopJoin u.city_id = c.id
+    NestedLoopJoin o.user_id = u.id
+      SeqScan users u
+      SeqScan orders o
+    SeqScan cities c
+Project u.name, o.total
+  NestedLoopJoin u.city_id = c.id AND o.total = c.id
+    NestedLoopJoin
+      SeqScan users u
+      SeqScan orders o
+    SeqScan cities c
+bind error: column "name" is ambiguous
+bind error: table name "u" specified more than once
+type error: argument of ON must be BOOLEAN, not INTEGER
+bind error: unknown table or alias "o"
+CREATE TABLE
+name | note
+-----+-----
+(0 rows)
+id | note | id | name | age | city_id
+---+------+----+------+-----+--------
+(0 rows)
+INSERT 2
+Project u.name, c.name
+  NestedLoopJoin u.city_id = c.id
+    SeqScan cities c
+    SeqScan users u
+name | name
+-----+-------
+Ada  | Zagreb
+Ben  | Zagreb
+Cy   | Split
+(3 rows)
+INSERT 1
+id | name | age | city_id | id | name
+---+------+-----+---------+----+-----
+3  | Cy   | 40  | 20      | 60 | NULL
+(1 row)
