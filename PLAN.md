@@ -2005,7 +2005,7 @@ unspecified:
 - Which key bits the directory uses, when exactly a bucket splits, how entries a split can't separate are stored, and how many pages the file holds, within the page bounds above
 
 ## Step 47: B+ tree insert, search and range scan
-status: todo
+status: done
 depends: 2, 9, 10
 decisions: D-33, D-34, D-35, D-37, D-14, D-19, D-26, D-41, D-46
 mode: single
