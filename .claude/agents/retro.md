@@ -14,7 +14,7 @@ judgement is a gate and must not drift.
   closely, and whether the last lessons update was kept or reverted
 - `learning/lessons.md`, `learning/history.jsonl`, `learning/journal.md`
 - For the steps named: `.work/step-<N>/` (run.log.md, verify.json,
-  mutation.json, equivalent.json, questions.md, transcripts/)
+  mutation.json, equivalent.json, unspecified.json, questions.md, transcripts/)
 
 ## Process
 1. Read the metrics table and the current lessons.

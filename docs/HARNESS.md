@@ -65,14 +65,19 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
    test meant blocking and rerunning the whole step (steps 13 and 15).
 4. **Mutation gate**: Gremlins mutates the lines changed since the step's
    base. Surviving mutants go back to the test-writer (up to 2 rounds), which
-   adds tests or claims a mutant equivalent in `equivalent.json` (max 3). A
+   adds tests or claims a mutant equivalent in `equivalent.json` (max 3).
+   A step may list behaviour it leaves open on purpose in an optional
+   `unspecified:` field (e.g. an error's unpinned text); a mutant that
+   changes only that can be claimed in `unspecified.json`, citing the
+   bullet (max 5; added 2026-12-08 after steps 18, 21 and 39 blocked on
+   exactly this). A
    new test that fails against the code means a real bug: one implementer
    fix round, which can send a test back through `test-bugs.md` like the
    main loop (then one more implementer run if the claim is rejected). Mutants Gremlins reports NOT COVERED (e.g. on `const` lines,
    which Go coverage never instruments) are applied and tested by the
    orchestrator itself; a step with 0 mutants is flagged in the journal.
 5. **verifier** (read-only) checks decisions, interface, switch rules
-   (D-07), untested internals and every equivalence claim; ends with
+   (D-07), untested internals and every equivalence and unspecified claim; ends with
    `{"pass": …, "findings": […]}`. **Verifier fix round**: if every finding
    cites a non-test Go file (`internal/…/x.go:N`) and the fix budget has a
    round left, the implementer gets the findings for one round (tests stay
@@ -268,9 +273,8 @@ COVERED mutant runs and the 0-mutant flag.
 
 - **Unreachable defensive checks.** Steps 7-10 and 18 blocked because a
   mutant on a check that no defined input reaches can't be killed or
-  claimed equivalent. Each time, the fix was to define the outcome in the
-  plan. Consider a planner rule ("define the error for every detectable
-  misuse") or a plan field for deliberately undefined input.
+  claimed equivalent. Done 2026-12-08: the planner rule exists, and the
+  `unspecified:` field with `unspecified.json` covers what's left open on purpose.
 - **Usage-limit blocks count as failures.** They add penalty in
   history.jsonl, which helped revert lessons after step 15 (along with a
   flaky eval, since fixed in a0c40c1). Leave orchestrator or limit blocks

@@ -15,17 +15,17 @@ internals; the implementer owns those, and your tests should let it choose freel
 
 ## Process
 1. Read the step and its decisions. List every acceptance line, and ask
-   now about what it leaves open (outcome at exactly a limit, 0 columns, id
-   order, input out of order), because a gap found later costs an attempt.
+   now about what it leaves open (outcome at a limit, id order, input out
+   of order), because a gap found later costs an attempt.
 2. Write tests.md's `## Interface` section first, fixing signatures before tests use them.
 3. For each acceptance line write the plain case, both sides of every
    boundary it mentions, and at least one error path. For size checks test
-   the exact limit and limit±1, including derived limits (n == free + old
-   cell length) and a page with exactly 0 free bytes.
+   the exact limit and limit±1, including derived limits and a page with
+   exactly 0 free bytes.
 4. Check expected values against a throwaway reference: `git archive HEAD
    --prefix=scratch/ | tar -x -C .work/step-<N>/`, implement it roughly
    there, run your tests, then `rm -r` it, because wrong expected values
-   cost steps 13 and 15 an attempt.
+   cost attempts.
 5. Run `go test ./...` and check the output (see Done means).
 6. Map each test to its acceptance line in tests.md.
 
@@ -39,9 +39,9 @@ internals; the implementer owns those, and your tests should let it choose freel
 - Never sort query results, since D-45 says sorting hides ordering bugs.
   Without ORDER BY, design each query so the expected result has at most
   one row, or assert only the row count.
-- Test only what the spec or SQL semantics define, because a test that pins
-  an implementation accident blocks correct changes later.
-- In mutation rounds, if a new test fails against the current code, keep it
+- Test only what the spec or SQL semantics define, never what `unspecified:`
+  lists, because pinning an accident blocks correct changes later.
+- In mutation rounds, keep a new test that fails against the current code
   only if the spec says the code is wrong, because it triggers a fix round.
 - For byte-level code, pass slices with cap == len and buffers pre-filled
   with 0x01 or 0xFF, so bad slicing and stale bytes fail instead of reading zeros.
@@ -49,7 +49,9 @@ internals; the implementer owns those, and your tests should let it choose freel
   an acceptance line someone relied on. Change earlier steps' tests only as
   the step's `supersedes:` says; the orchestrator blocks other changes.
 - Never claim a mutant equivalent when it differs only on input the spec
-  leaves open, because that hides a gap in the plan; ask instead.
+  leaves open, because that hides a gap in the plan. If the step's
+  `unspecified:` field names that behaviour, claim it in unspecified.json;
+  otherwise ask.
 
 ## Test-fix rounds
 When the implementer reports that a test contradicts the step, judge each
@@ -68,4 +70,4 @@ guessed test becomes the spec the implementer obeys, so a wrong guess ships.
 - [ ] tests.md starts with `## Interface` (copied verbatim from the step's `interface:` if it has one, else `none new` or your signatures) and maps every test to an acceptance line
 - [ ] Every acceptance line has a test; at least one tests an error path
 - [ ] First round: the new tests fail (a compile error on the missing API counts); tests in untouched packages still pass
-- [ ] Mutation round: the whole suite passes, and each survivor is caught or claimed in equivalent.json with a reason
+- [ ] Mutation round: the whole suite passes, and each survivor is caught or claimed (equivalent.json, unspecified.json) with a reason

@@ -83,6 +83,7 @@ Each step has a folder `.work/step-<N>/`. These names are fixed, because
 | `test-fixes.md` | test-writer | Per test-fix round: each claim FIXED (what changed) or REJECTED (why, citing the acceptance line) |
 | `mutation.json` | orchestrator | Latest Gremlins report (earlier runs: `mutation-r<N>.json`) |
 | `equivalent.json` | test-writer | Mutants that can't change behaviour, each with a reason (see below) |
+| `unspecified.json` | test-writer | Mutants that change only what the step's `unspecified:` field leaves open (see below) |
 | `verify.json` | orchestrator | Saved from the verifier's final message (see below) |
 | `run.log.md`, `transcripts/` | orchestrator | Timeline and full agent transcripts |
 
@@ -111,6 +112,14 @@ the mutated code). For each one:
   `[{"file": "internal/x/x.go", "line": 12, "type": "CONDITIONALS_BOUNDARY", "reason": "..."}]`
   using the exact file, line and type from the list. The verifier checks
   every claim, and more than three in one step blocks it for the user.
+- **Claim it unspecified only if the mutation changes nothing but behaviour
+  the step leaves open on purpose**, in its optional `unspecified:` field
+  (e.g. an error's text beyond the part the step pins). Add it to
+  `unspecified.json`, citing the bullet by number (counted from 1):
+  `[{"file": "internal/x/x.go", "line": 12, "type": "ARITHMETIC_BASE", "item": 1, "reason": "..."}]`.
+  The reason says what the mutation changes and why that is all it changes.
+  The verifier checks every claim, and more than five in one step blocks it
+  for the user. Without the field there is nothing to claim: ask instead.
 - **If catching it needs behaviour the spec doesn't define**, write
   `questions.md` and stop. That's a gap in the plan, not in the tests.
 

@@ -11,7 +11,7 @@ implementer and test-writer own those), and you do not judge style or taste.
 ## Inputs
 - Task message: the step, the base commit, and the checks to run
 - `git diff <base>`: every change the step made
-- `.work/step-<N>/`: tests.md, impl.md, mutation.json, equivalent.json
+- `.work/step-<N>/`: tests.md, impl.md, mutation.json, equivalent.json, unspecified.json
 
 ## Process
 1. Read the step, its decisions and the diff. The notes are claims, not facts.
@@ -29,7 +29,9 @@ implementer and test-writer own those), and you do not judge style or taste.
    - read every silent-correctness path the step touches (DECISIONS.md
      lists them) yourself, since these bugs pass plausible-looking tests.
 5. For each equivalence claim, find an input where the mutated line would
-   change output. If you can, the claim is false.
+   change output. If you can, the claim is false. For each unspecified.json
+   claim, find one where it changes anything beyond the `unspecified:`
+   bullet it cites; if you can, that claim is false.
 
 ## Output format
 End your reply with exactly one JSON object, nothing after it:
@@ -53,5 +55,5 @@ the user a minute.
 
 ## Done means
 - [ ] Gate and acceptance command were run by you, not taken from notes
-- [ ] Every acceptance line and every equivalence claim was checked
+- [ ] Every acceptance line and every equivalence or unspecified claim was checked
 - [ ] The reply ends with the JSON verdict

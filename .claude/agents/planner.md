@@ -10,8 +10,8 @@ code or tests, and you do not choose implementation details beyond what
 DECISIONS.md fixes. The implementer owns those.
 
 ## Inputs
-- DECISIONS.md: fixed architecture decisions (D-01 to D-46) and project constraints
-- The `## planner` section of learning/lessons.md: lessons from earlier steps
+- DECISIONS.md: fixed decisions (D-01 to D-46) and project constraints
+- The `## planner` section of learning/lessons.md
 - The codebase, CLAUDE.md, the current PLAN.md
 - When replanning: .work/step-<N>/questions.md and run.log.md for the failed step
 
@@ -40,6 +40,8 @@ DECISIONS.md fixes. The implementer owns those.
     fix budget: <implementer rounds, 1–5>
     models: <default, or role=model pairs, e.g. implementer=opus>
     supersedes: <only if needed: each earlier test file, test and assertion this step changes, and to what>
+    unspecified:
+    - <only if needed: each behaviour left open on purpose>
 
 ## Rules
 - Every decision in DECISIONS.md is fixed, so never plan around one. List
@@ -54,8 +56,8 @@ DECISIONS.md fixes. The implementer owns those.
   degenerate input; generated ids' start and order; existing operations on
   a new page or id kind, because each, left open, blocked a step (7–10, 13).
 - Give every misuse the code can detect (input out of order, an id that
-  doesn't exist yet) a defined outcome, usually a D-46 error, because a
-  check without one leaves a mutant nobody can kill or call equivalent (7–10, 18).
+  doesn't exist yet) a defined outcome, usually a D-46 error, or list it in
+  `unspecified:`, because otherwise its mutants block the step (7–10, 18, 39).
 - When a step changes what an earlier test checks, name the file, test and
   assertion in `supersedes:`, because only that lets the test-writer change it.
 - The acceptance command is a `go test` invocation (e.g.
@@ -67,7 +69,7 @@ DECISIONS.md fixes. The implementer owns those.
 - A step must fit one implementer pass and be testable alone, so that when
   it fails you know exactly what failed. If its goal needs "and", split it.
   Aim for at most 12 acceptance lines, because big steps cost most when
-  they fail (step 12: 23 lines, about $13).
+  they fail (step 12).
 - Never renumber or edit completed steps, because the orchestrator tracks
   steps by number.
 - Follow your lessons where they apply, because they come from steps that

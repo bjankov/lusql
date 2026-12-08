@@ -102,6 +102,8 @@ MUTATION_TOOL = "gremlins"                 # must be on PATH (preflight checks)
 MUTATION_TIMEOUT = 3600                    # seconds per run
 MAX_MUTATION_ROUNDS = 2                    # test-writer rounds to catch survivors
 MAX_EQUIVALENT = 3                         # more "can't change behaviour" claims: ask you
+MAX_UNSPECIFIED = 5                        # more "changes only what the step leaves open"
+                                           # claims (unspecified.json): ask you
 VERIFIER_FIX_ROUNDS = 1                    # implementer rounds for code-only verifier findings
 # A finding citing a non-test Go file (file:line) is a code problem the implementer
 # can fix; any other finding (tests, equivalence claims, QUESTION:) blocks the step.
@@ -176,6 +178,9 @@ class Step:
     accept_cmd: str = ""
     models: dict = dataclasses.field(default_factory=dict)  # role -> model
     supersedes: str = ""  # earlier tests this step changes, and how (optional field)
+    # Behaviour the step leaves open on purpose (optional field): a mutant that
+    # changes only that may be claimed in unspecified.json instead of caught.
+    unspecified: list = dataclasses.field(default_factory=list)
 
 
 def _has_field(block, name):
@@ -235,6 +240,7 @@ def parse_plan(text):
             accept_cmd=_field(block, "acceptance command").strip("`").strip(),
             models={k.strip().lower(): v.strip() for k, v in _models(_field(block, "models")).items()},
             supersedes=_field_text(block, "supersedes"),
+            unspecified=_bullets(block, "unspecified"),
         ))
     errors = [f"Step {n} appears {len(v)} times" for n, v in steps.items() if len(v) > 1]
     steps = {n: v[0] for n, v in steps.items()}
@@ -252,6 +258,8 @@ def parse_plan(text):
                 errors.append(f"Step {s.n} is missing: {', '.join(missing)}")
             elif not 1 <= s.fix_budget <= MAX_FIX_BUDGET:
                 errors.append(f"Step {s.n}: fix budget must be a number from 1 to {MAX_FIX_BUDGET}")
+            if _has_field(s.text, "unspecified") and not s.unspecified:
+                errors.append(f"Step {s.n}: unspecified must be a bullet list, one item per line")
             if s.supersedes and not TEST_FILE_RE.search(s.supersedes):
                 errors.append(f"Step {s.n}: supersedes must name each *_test.go file it changes")
             for role, model in s.models.items():
@@ -260,6 +268,16 @@ def parse_plan(text):
                                   f"for {', '.join(ROLES)} (got '{role}={model}')")
     errors += _cycles(steps)
     return steps, errors
+
+
+def _bullets(block, name):
+    """The bullet list under a field, one string per bullet (continuation lines joined)."""
+    m = re.search(rf"^{name}:[ \t]*\n((?:[ \t]*-[ \t]+.*\n?|[ \t]+\S.*\n?)*)", block,
+                  re.MULTILINE | re.IGNORECASE)
+    if not m:
+        return []
+    items = re.split(r"^[ \t]*-[ \t]+", m.group(1), flags=re.MULTILINE)[1:]
+    return [" ".join(i.split()) for i in items if i.strip()]
 
 
 def acceptance_lines(step):
@@ -796,6 +814,35 @@ def load_equivalents(wd):
     return claims
 
 
+def load_unspecified(wd, step):
+    """The test-writer's claims that some mutants change only behaviour the step's
+    `unspecified:` field leaves open on purpose. Each names its bullet by number."""
+    f = wd / "unspecified.json"
+    if not f.exists():
+        return []
+    try:
+        claims = json.loads(f.read_text(encoding="utf-8"))
+        assert isinstance(claims, list)
+        for c in claims:
+            assert all(k in c for k in ("file", "line", "type", "item", "reason")) and c["reason"].strip()
+            assert isinstance(c["item"], int) and not isinstance(c["item"], bool)
+    except (json.JSONDecodeError, AssertionError, AttributeError, TypeError):
+        raise StepBlocked("unspecified.json is malformed: expected a list of "
+                          '{"file", "line", "type", "item", "reason"} objects, item a bullet number')
+    if claims and not step.unspecified:
+        raise StepBlocked("unspecified.json has claims, but the step has no `unspecified:` field")
+    bad = [c["item"] for c in claims if not 1 <= c["item"] <= len(step.unspecified)]
+    if bad:
+        raise StepBlocked(f"unspecified.json cites item(s) {bad}, but the step's `unspecified:` "
+                          f"field has {len(step.unspecified)} bullet(s)")
+    return claims
+
+
+def unspecified_list(step):
+    """The step's `unspecified:` bullets, numbered as unspecified.json cites them."""
+    return "\n".join(f"{i}. {b}" for i, b in enumerate(step.unspecified, 1))
+
+
 def source_line(path, line):
     try:
         return (ROOT / path).read_text(encoding="utf-8").splitlines()[line - 1].strip()
@@ -835,7 +882,11 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
         if len(claims) > MAX_EQUIVALENT:
             raise StepBlocked(f"{len(claims)} mutants claimed equivalent (limit {MAX_EQUIVALENT}); "
                               f"review equivalent.json yourself")
-        left = unexplained_survivors(report, claims)
+        open_claims = load_unspecified(wd, step)
+        if len(open_claims) > MAX_UNSPECIFIED:
+            raise StepBlocked(f"{len(open_claims)} mutants claimed unspecified (limit {MAX_UNSPECIFIED}); "
+                              f"review unspecified.json yourself")
+        left = unexplained_survivors(report, claims + open_claims)
         if rnd == 1:  # how good were the tests before any mutation feedback?
             log.stats["first_run_survivors"] = len(left)
             log.stats["survivor_types"] = sorted({s["type"] for s in left})
@@ -851,7 +902,8 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
                 return rnd
         log(f"mutation run {rnd}: {report.get('mutants_total', '?')} mutants, efficacy "
             f"{report.get('test_efficacy', 0):.1f}%, coverage {report.get('mutations_coverage', 0):.1f}%, "
-            f"{len(claims)} claimed equivalent, {len(left)} unexplained survivor(s)")
+            f"{len(claims)} claimed equivalent, {len(open_claims)} claimed unspecified, "
+            f"{len(left)} unexplained survivor(s)")
         if not left:
             return rnd
         if rnd >= first + MAX_MUTATION_ROUNDS:
@@ -874,7 +926,14 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
             f'{{"file": ..., "line": ..., "type": ..., "reason": ...}} using the exact file, '
             f"line and type above. Every claim is checked by the verifier, and more than "
             f"{MAX_EQUIVALENT} blocks the step.\n"
-            f"- If catching it needs behaviour the spec doesn't define, write "
+            + (f"- Only if the mutation can change nothing but behaviour the step leaves open "
+               f"on purpose, in its `unspecified:` field:\n{unspecified_list(step)}\n"
+               f"add it to {rel('unspecified.json')}, a JSON list of "
+               f'{{"file": ..., "line": ..., "type": ..., "item": <bullet number>, "reason": ...}}. '
+               f"The reason says what the mutation changes and why that is all it changes. "
+               f"The verifier checks every claim, and more than {MAX_UNSPECIFIED} blocks the step.\n"
+               if step.unspecified else "")
+            + f"- If catching it needs behaviour the spec doesn't define, write "
             f"{rel('questions.md')} and stop.\n"
             f"Change or delete lines of earlier steps' tests only as the step's `supersedes:` "
             f"field says; any other such change blocks the step. "
@@ -1194,6 +1253,8 @@ PENDING_CASES = [  # (text in the block reason, role)
     ("still survive after", "test-writer"),
     ("claimed equivalent", "test-writer"),
     ("equivalent.json is malformed", "test-writer"),
+    ("claimed unspecified", "test-writer"),
+    ("unspecified.json", "test-writer"),
     ("the implementer's test-bugs.md", "implementer"),
     ("the implementer reported test bugs", "implementer"),
     ("test-fix round: the test-writer", "test-writer"),
@@ -1411,14 +1472,16 @@ def commit_learning(message):
 
 
 def record_history(n, outcome, reason, log):
-    claims = 0
-    eq = WORK / f"step-{n}" / "equivalent.json"
-    try:
-        claims = len(json.loads(eq.read_text(encoding="utf-8"))) if eq.exists() else 0
-    except (json.JSONDecodeError, TypeError):
-        pass
+    def count(name):
+        f = WORK / f"step-{n}" / name
+        try:
+            return len(json.loads(f.read_text(encoding="utf-8"))) if f.exists() else 0
+        except (json.JSONDecodeError, TypeError):
+            return 0
+    claims, open_claims = count("equivalent.json"), count("unspecified.json")
     append_history({"step": n, "outcome": outcome, "block_reason": reason[:300], **log.stats,
                     "cost_usd": round(log.stats["cost_usd"], 4), "equivalence_claims": claims,
+                    "unspecified_claims": open_claims,
                     "infra_block": outcome != "done" and bool(INFRA_BLOCK.search(reason)),
                     "lessons_version": lessons_version(), "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
     if outcome == "done" and log.stats.get("mutants_total") == 0:
@@ -1747,6 +1810,12 @@ async def run_verifier(step, n, base, wd, log, rel, earlier=(), label="verifier"
         + f"For every claim in "
         f"{rel('equivalent.json')} (if it exists), check the mutated line yourself: "
         f"if that mutation could change any observable behaviour, fail the step. "
+        + (f"The step leaves these open on purpose (its `unspecified:` field):\n"
+           f"{unspecified_list(step)}\nDon't fail it for tests that leave them unchecked. "
+           f"For every claim in {rel('unspecified.json')} (if it exists), check the mutated "
+           f"line yourself: if that mutation could change anything beyond the bullet it cites "
+           f"(another result, an error's kind, a pinned part of a message), fail the step. "
+           if step.unspecified else "")
         + (f"The test-writer changed tests in {log.stats['test_fix_rounds']} test-fix "
            f"round(s) after the implementer reported test bugs ({rel('test-bugs-r*.md')}, "
            f"decisions in {rel('test-fixes.md')}). For every test changed there, check against "
