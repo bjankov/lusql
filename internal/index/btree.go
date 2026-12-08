@@ -33,11 +33,14 @@ func KeySize(v value.Value) int {
 	}
 }
 
-// Page 0 of a B+ tree file is the meta page, holding the root's page id; the
-// root moves when it splits. Every other page is a node (see btree_node.go).
+// Page 0 of a B+ tree file is the meta page, holding the root's page id (the
+// root moves when it splits or collapses) and the head of the free list of
+// pages merges released. Every other page is a node (see btree_node.go) or
+// free.
 const (
 	btreeMeta storage.PageID = 0
 	metaRoot                 = 0
+	metaFree                 = 4
 )
 
 // BTree is a B+ tree of (value, RID) entries of one value kind, stored in the
@@ -71,9 +74,11 @@ func NewBTree(p *storage.Pool, kind value.Kind) (*BTree, error) {
 		return nil, &dberr.ExecError{Msg: fmt.Sprintf("btree: unhandled kind %v", kind)}
 	}
 	t := &BTree{pool: p, file: p.CreateFile(), kind: kind}
-	if _, err := t.alloc(func([]byte) error { return nil }); err != nil { // btreeMeta
+	meta, err := p.Allocate(t.file) // btreeMeta, with an empty free list
+	if err != nil {
 		return nil, fmt.Errorf("btree create: %w", err)
 	}
+	meta.Release()
 	root, err := t.alloc(func(d []byte) error { return writeNode(d, nodeLeaf, noPage, nil) })
 	if err != nil {
 		return nil, fmt.Errorf("btree create: %w", err)
@@ -179,14 +184,7 @@ func (t *BTree) insert(key value.Value, rid storage.RID) error {
 // gets a new root above it.
 func (t *BTree) split(id storage.PageID, at int, cell []byte, path []crumb) error {
 	for {
-		var kind nodeKind
-		var link storage.PageID
-		var cells [][]byte
-		err := t.page(id, func(d []byte) error {
-			n := node{d}
-			kind, link, cells = n.kind(), n.link(), n.cells()
-			return nil
-		})
+		kind, link, cells, err := t.read(id)
 		if err != nil {
 			return err
 		}
@@ -456,9 +454,23 @@ func (t *BTree) page(id storage.PageID, fn func([]byte) error) error {
 	return fn(hd.Data())
 }
 
-// alloc appends a page to the tree's file, runs fn on its bytes and returns
-// its id.
+// alloc takes a page from the free list, or appends one to the tree's file
+// when the list is empty, runs fn on its bytes and returns its id.
 func (t *BTree) alloc(fn func([]byte) error) (storage.PageID, error) {
+	var id storage.PageID
+	err := t.page(btreeMeta, func(meta []byte) error {
+		id = storage.PageID(binary.LittleEndian.Uint32(meta[metaFree:]))
+		if id == noPage {
+			return nil
+		}
+		return t.page(id, func(d []byte) error {
+			copy(meta[metaFree:metaFree+4], d[:4])
+			return fn(d)
+		})
+	})
+	if err != nil || id != noPage {
+		return id, err
+	}
 	hd, err := t.pool.Allocate(t.file)
 	if err != nil {
 		return 0, err
