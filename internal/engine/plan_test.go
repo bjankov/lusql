@@ -521,7 +521,6 @@ func TestPlanErrors(t *testing.T) {
 	planErr[*dberr.BindError](t, e, ".plan SELECT * FROM nope;", `bind error: table "nope" does not exist`)
 	planErr[*dberr.BindError](t, e, ".plan SELECT nope FROM users;", `bind error: column "nope" does not exist`)
 	planErr[*dberr.TypeError](t, e, ".plan SELECT * FROM users WHERE age > 'hi';", "type error: cannot compare INTEGER with TEXT")
-	planErr[*dberr.ExecError](t, e, batteryLines(t, 166, 167), "exec error: joins are not supported yet")
 }
 
 // The Err of `.plan` is the one its SELECT gives, whatever the error and

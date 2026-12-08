@@ -1698,7 +1698,7 @@ fix budget: 3
 models: default
 
 ## Step 44: Join order by row count, and join nodes in `.plan`
-status: todo
+status: done
 depends: 43
 decisions: D-11, D-10, D-08, D-13, D-40, D-45, D-46
 mode: single

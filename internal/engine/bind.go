@@ -13,10 +13,11 @@ import (
 // boundSelect is a SELECT resolved against the catalog: its tables in
 // FROM/JOIN written order with their heaps and ON conditions, and for each
 // output column its bare name and its position in the combined row (the
-// tables' rows concatenated in written order), plus the WHERE and the
-// ORDER BY keys.
+// tables' rows concatenated in written order), plus the WHERE, the ORDER
+// BY keys and the scope every clause but the ONs sees.
 type boundSelect struct {
 	tables    []boundTable
+	scope     scope
 	names     []string
 	positions []int
 	where     expr
@@ -122,7 +123,25 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		}
 		b.keys = append(b.keys, sortKey{pos: pos, desc: item.Desc})
 	}
+	b.scope = sc
 	return b, nil
+}
+
+// tableAt is the index in sc of the table whose columns hold position pos
+// of the combined row.
+func tableAt(sc scope, pos int) int {
+	i := len(sc) - 1
+	for sc[i].offset > pos {
+		i--
+	}
+	return i
+}
+
+// columnName is the column at position pos of the combined row, qualified
+// by its table's scope name.
+func columnName(sc scope, pos int) string {
+	st := sc[tableAt(sc, pos)]
+	return st.name + "." + st.table.Columns[pos-st.offset].Name
 }
 
 // scopeOf is the name that qualifies from's columns: once a table has an

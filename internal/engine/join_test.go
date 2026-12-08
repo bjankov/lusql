@@ -663,22 +663,6 @@ func TestJoinErrorOrder(t *testing.T) {
 	planErr[*dberr.BindError](t, engine.New(), ".plan SELECT nope FROM nope JOIN x ON a = b;", tbl)
 }
 
-// TestJoinPlanNotYet holds every assertion about `.plan` of a join that
-// binds (Step 44 supersedes it).
-func TestJoinPlanNotYet(t *testing.T) {
-	const msg = "exec error: joins are not supported yet"
-	for _, e := range []*engine.Engine{battery(t), jEmpty(t)} {
-		planErr[*dberr.ExecError](t, e, batteryLines(t, 166, 167), msg)
-		planErr[*dberr.ExecError](t, e, ".plan SELECT * FROM users u JOIN cities c ON u.city_id = c.id;", msg)
-		planErr[*dberr.ExecError](t, e, ".plan SELECT u.name FROM users u JOIN cities c ON TRUE JOIN orders o "+
-			"ON o.user_id = u.id WHERE o.total > 1 ORDER BY c.name;", msg)
-	}
-	// The `.plan` reads nothing and changes nothing: the SELECT still works.
-	e := battery(t)
-	planErr[*dberr.ExecError](t, e, ".plan SELECT u.name, c.name FROM users u JOIN cities c ON u.city_id = c.id;", msg)
-	jRows(t, e, batteryLines(t, 112, 113), nn, line112Rows()...)
-}
-
 // --- acceptance 12: seeded random joins against a nested-loop model ---
 
 // rjTable is one of the random test's tables.

@@ -197,7 +197,7 @@ func TestBatterySections4To7(t *testing.T) {
 	bPlan(t, rs, 163, usersProject, "  Filter users.name = 'Ada'", "    SeqScan users")
 	bPlan(t, rs, 164, usersProject, "  Filter users.age >= 30", "    SeqScan users")
 	bPlan(t, rs, 165, usersProject, "  Filter users.id > 2", "    SeqScan users")
-	bErr[*dberr.ExecError](t, rs, 166, engine.TagPlan, "exec error: joins are not supported yet")
+	bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin o.user_id = u.id", "    SeqScan orders o", "    SeqScan users u")
 
 	for _, c := range []struct {
 		line int
@@ -260,7 +260,6 @@ var fzPinned = []*regexp.Regexp{
 	regexp.MustCompile(`^exec error: column "[a-z_][a-z0-9_]*" specified more than once in table "[a-z_][a-z0-9_]*"$`),
 	regexp.MustCompile(`^exec error: column "[a-z_][a-z0-9_]*" of table "[a-z_][a-z0-9_]*" already exists$`),
 	regexp.MustCompile(`^exec error: CREATE INDEX is not supported yet$`),
-	regexp.MustCompile(`^exec error: joins are not supported yet$`),
 	regexp.MustCompile(`^bind error: table "[a-z_][a-z0-9_]*" does not exist$`),
 	regexp.MustCompile(`^bind error: column "([a-z_][a-z0-9_]*\.)?[a-z_][a-z0-9_]*" does not exist$`),
 	regexp.MustCompile(`^bind error: unknown table or alias "[a-z_][a-z0-9_]*"$`),
