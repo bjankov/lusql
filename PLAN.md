@@ -1754,7 +1754,7 @@ models: default
 
 ## Phase 6 conventions
 
-Phase 6 (indexes, grade 4, Steps 46–54). The Phase 4 and Phase 5
+Phase 6 (indexes, grade 4, Steps 46–55). The Phase 4 and Phase 5
 conventions still apply; this section adds to them and says where it
 replaces them. Step notes point here as "the Phase 6 conventions".
 Everything below was decided by the user 2026-12-08, except where a bullet
@@ -1902,7 +1902,7 @@ open, and the user confirms them by approving this plan.
   X.d (D-08); a NULL X.d matches nothing. The outermost table is always a
   SeqScan, because WHERE is never pushed down, so a WHERE in a join never
   uses an index.
-- **Join order (decision 11; Step 53).** This extends Phase 5's sort. The
+- **Join order (decision 11; Step 54).** This extends Phase 5's sort. The
   tables are ordered first with every table that some join can reach
   through an index after every table that none can (reachable tables go
   inner), then by row count descending, then in written order; so when
@@ -1940,7 +1940,7 @@ open, and the user confirms them by approving this plan.
   that reference from its own model, or from the same condition written as
   `WHERE (<cond>) = TRUE`, which means the same but which no index can
   serve.
-- **Golden files.** Step 54 adds `internal/cli/testdata/indexes.sql` with
+- **Golden files.** Step 55 adds `internal/cli/testdata/indexes.sql` with
   its `.out`, under the Phase 4 golden rules. Step 40's battery golden file
   stays as it is.
 - **Earlier tests that later Phase 6 steps change** (found while planning;
@@ -2162,16 +2162,148 @@ unspecified:
 ## Step 51: Index maintenance on INSERT, UPDATE and DELETE through the D-09 path, with the key-size check while planning
 status: todo
 depends: 50
+decisions: D-09, D-05, D-16, D-17, D-37, D-38, D-40, D-41, D-46
+mode: single
+goal: Keep every index of a table in step with its rows on every INSERT, UPDATE and DELETE, applied from the statement log after COMMIT, with oversized B+ tree keys rejected before COMMIT.
+notes: Follow the Phase 6 conventions (maintenance, key size, NULLs and errors bullets; decided by the user 2026-12-08). Before COMMIT (D-09 steps 1–2): each new row image is checked against the table's B+ tree indexes right after it is planned in the heap. INSERT row k is checked after row k is bound and planned and before row k+1 is bound; an UPDATE checks each matched row after planning it; an UPDATE that matches no row checks nothing. A value whose index.KeySize is over index.MaxKeySize aborts the statement with `exec error: index row size N exceeds maximum 1312 for index "<name>"`; when several of the row's B+ tree indexes are oversized, the earliest created is named, with its own N. Nothing changes then: heap, row count and every index stay as they were. After COMMIT (D-09 step 4): as each change is read back from the log and applied, the old row's entries are removed from every index of the table and the new row's entries added (a NULL value has none, D-38), so a row's entries are gone before its slot can be reused (D-17). Entries hold the row's home RID, which a forwarding UPDATE keeps (D-16): hash entries are value.Hash(v) with the RID (D-05), B+ tree entries (v, RID) (D-37). UPDATE and DELETE still find their rows by SeqScan. SELECT doesn't use indexes until Step 52, so tests observe indexes through Engine.IndexLookup (Step 50); its rows come in no particular order, so tests compare multisets.
+files: internal/engine/apply.go, internal/engine/insert.go, internal/engine/update.go, internal/engine/delete.go, internal/engine/index.go
+interface:
+- (no new exported API; tests use Execute, Engine.IndexLookup and Engine.RowCount)
+acceptance:
+- WHEN battery lines 39–44 and 153–154 run, then lines 175–187 one statement at a time, after each statement IndexLookup through idx_users_id and idx_users_age of every value in the users table, and of Int(4), Int(5), Int(22), Int(23), Int(31) and Int(40), SHALL return the same multiset as `SELECT * FROM users WHERE (<column> = <value>) = TRUE`. In particular: after line 175, Int(4) and age Int(22) return [4, 'Dee', 22, 20]; after 176, age Int(22) returns no rows and Int(23) [4, 'Dee', 23, 20]; after 177, id Int(4) and age Int(23) return no rows; after 180, id Int(2) returns Ben's row and [2, 'x', NULL, 10]; after 182, id Int(5) returns [5, 'Eve', NULL, NULL]; after 184, age Int(30) returns only Ada's row and Int(31) [1000, 'Zed', 31, NULL]; after 187, id Int(3) and age Int(40) return no rows
+- WHEN INSERT adds rows to a table t(id INTEGER, s TEXT, f BOOLEAN) with a HASH and a BTREE index on each column (one INSERT of 500 rows with duplicates and NULLs in every column, then single-row INSERTs), each index SHALL find each new row by its value, a row SHALL be found by no lookup through a column where it holds NULL, and IndexLookup with a NULL key SHALL return no rows
+- WHEN DELETE removes rows (with WHERE, and every row without WHERE), no index SHALL find them, and the rows left SHALL still be found. WHEN later INSERTs reuse the deleted rows' slots (delete every row of a full page, then insert as many new rows), lookups of the deleted values SHALL return no rows, and lookups of the new values only the new rows (D-17)
+- WHEN UPDATE changes an indexed column (to another value, to a value another row holds, to NULL, and from NULL), lookups of the old value SHALL no longer return the row and lookups of the new value SHALL. An UPDATE of another column SHALL leave every index finding the row, returned with its new contents. An UPDATE setting a column to the value it already holds SHALL leave the row found exactly once (D-37). WHEN an UPDATE grows a TEXT value so that the row is forwarded (D-16), every index of the table SHALL still find the row by each of its columns, with the new value
+- WHEN an INSERT or UPDATE would put a TEXT value with KeySize over 1312 into a column with a BTREE index, Err SHALL be a *dberr.ExecError `exec error: index row size 1313 exceeds maximum 1312 for index "ib"` (`… size 100000 …` for a 100000-byte value) with Count 0, and nothing SHALL change: SELECT * of the table, RowCount and every index's lookups SHALL be as before the statement, including the rows an INSERT bound before the failing row and the rows an UPDATE matched before it. A value of exactly 1312 bytes SHALL be stored and found. A column with only HASH indexes SHALL accept the 100000-byte value and find its row by the full value
+- WHEN a multi-row INSERT into t(id INTEGER, s TEXT) with a BTREE index ib on s holds an oversized value (B = 1313 bytes), row k's key check SHALL come after row k's own bind and type checks and before row k+1 is bound: `VALUES (1, B), (2, 'x', 3)` SHALL give the key-size error; `VALUES (1, 'x', 3), (2, B)` SHALL give `bind error: INSERT row 1 has 3 values, expected 2`; `VALUES (1, 'a'), ('x', B)` SHALL give `type error: column "id" is INTEGER but the value is TEXT`; and `VALUES (1, B), ('x', 'a')` the key-size error
+- WHEN an UPDATE's SET would put an oversized value into a BTREE-indexed column, its SET and WHERE errors SHALL come first: `UPDATE t SET s = B, id = 'x';` SHALL give `type error: column "id" is INTEGER but the value is TEXT`, and `UPDATE t SET s = B WHERE nope = 1;` `bind error: column "nope" does not exist`. An UPDATE whose WHERE matches no row SHALL give Count 0 and Err nil; one that matches a row SHALL give the key-size error
+- WHEN a row's values are oversized for several BTREE indexes, the error SHALL name the earliest created one, with its own size: on t(id INTEGER, a TEXT, b TEXT) with `CREATE INDEX ib ON t(b) USING BTREE;` run before `CREATE INDEX ia ON t(a) USING BTREE;`, an INSERT of a 1400-byte a and a 1313-byte b SHALL give `exec error: index row size 1313 exceeds maximum 1312 for index "ib"`, and so SHALL an UPDATE setting both. With two BTREE indexes on one column, the earlier created SHALL be named. A HASH index created before both SHALL change nothing
+- WHEN a statement fails for any reason (a bind, type or key-size error, in any row of a multi-row INSERT, or for any matched row of an UPDATE), every index SHALL return exactly what it returned before the statement
+- WHEN 300 seeded random sequences of 40 statements run on t(id INTEGER, s TEXT, f BOOLEAN) with a HASH and a BTREE index on each column (in half of the seeds a second BTREE on s too, created first in some and last in others), mixing multi-row INSERTs (NULLs, duplicates, TEXT of 1 to 1320 bytes, so that some fail on key size), UPDATEs and DELETEs with WHERE on any column (some matching no row), statements failing on bind or type errors, ALTER TABLE ADD COLUMN, and CREATE INDEX under new names, then after each statement IndexLookup through every index of every non-NULL value in the test's model, and of 5 absent values, SHALL return the model's multiset of full rows, and RowCount SHALL equal the model's row count
+- WHEN DROP TABLE drops an indexed table and a table of the same name is created and indexed again, DML on it SHALL maintain only its new indexes, and DML on other tables SHALL leave its indexes unchanged. WHEN ALTER TABLE ADD COLUMN runs on an indexed table, later DML SHALL keep maintaining every index, and lookups SHALL return rows with the new column's values after an UPDATE of it
+- WHEN 4 goroutines repeatedly run IndexLookup on the fixture's indexed users table while 2 goroutines each run 25 rounds of INSERT, UPDATE and DELETE on indexed tables only they use, looking their own rows up after each statement, the race detector SHALL report nothing; every lookup on users SHALL return its fixed rows, and each goroutine's lookups SHALL return its own model's rows (D-41)
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Index scans in SELECT and `.plan` (Steps 52–54): SELECT results and Plans stay as Phase 5 gives them
+- Using an index to find the rows of UPDATE and DELETE (out of scope for the phase)
+- WAL-logging indexes, persisting them, or rebuilding them at startup (Phase 7, D-23/D-30/D-40)
+- DROP INDEX and CREATE INDEX IF NOT EXISTS (GRAMMAR §5: parse errors)
+fix budget: 4
+models: default
+unspecified:
+- Whether an UPDATE that leaves a row's indexed value unchanged removes and re-adds its entry or leaves it in place (either way the row is found exactly once)
+- What IndexLookup returns when another stored value has the same 64-bit value.Hash as the key: it must return no such row, but no test can construct a collision, so a mutant that only removes the recheck may be claimed (as in Step 50)
 
 ## Step 52: Index scans for single-table SELECT, shown in `.plan`
 status: todo
 depends: 51
+decisions: D-12, D-08, D-05, D-13, D-33, D-37, D-38, D-45, D-46
+mode: single
+goal: Make a single-table SELECT whose WHERE has a usable conjunct read its rows through an index (IndexScan) instead of SeqScan, with the remaining conjuncts in a Filter, and show it in `.plan`.
+notes: Follow the Phase 6 conventions (access paths and `.plan` bullets; decided by the user 2026-12-08). Binding and type checks stay as they are and come first, so every error is unchanged (battery line 214's `age > 'hi'` is still a type error, with SELECT and with `.plan`). Only a SELECT without JOIN uses index scans; SELECTs with JOINs stay Phase 5's until Step 53. The WHERE is split into top-level AND conjuncts, and which conjuncts are usable, which one is chosen, and which range conjuncts join the scan follow the conventions' rules exactly. Rule-based (D-12): row counts play no part, and the access path is chosen anew on every execution (D-13). An IndexScan on a hash index looks the key's value.Hash up and rechecks each candidate row's value with value.Compare (D-05); on a B+ tree it scans from the tightest lower bound to the tightest upper bound, each inclusive or not as its conjunct says. It reads full rows from the heap in the current schema, so after ALTER the new columns read NULL. The remaining conjuncts, ANDed in written order, form a Filter above the IndexScan (no Filter when none remain), under Sort and Project as before. A SELECT returns exactly what SeqScan + Filter would; only the row order may differ (the Phase 4 result-order rule), so result tests compare multisets or use ORDER BY. The reference for a WHERE C is the same SELECT with `WHERE (C) = TRUE`, which no index serves.
+files: internal/engine/select.go, internal/engine/plan.go, internal/engine/access.go (new), internal/engine/indexscan.go (new)
+interface:
+- (no new exported API)
+acceptance:
+- WHEN acceptance/battery.sql runs whole, lines 156–160, 185, 186 and 188 SHALL return the rows TestBatterySections4To7 expects; line 162 SHALL print `Project users.id, users.name, users.age, users.city_id` and `  IndexScan users USING idx_users_id (HASH): users.id = 1000`; line 164 the same Project line and `  IndexScan users USING idx_users_age (BTREE): users.age >= 30`; lines 163 and 165 their Filter and SeqScan plans as before; and line 166 its Phase 5 plan. Run on internal/cli/testdata/errors.sql SHALL write errors.out as superseded below
+- WHEN a WHERE has several usable conjuncts, the IndexScan SHALL use an `=` on a hash-indexed column first, then an `=` on a B+ tree-indexed column, then a range on a B+ tree-indexed column; ties SHALL go to the conjunct written first, and among indexes of one kind on the column the earliest created SHALL be used. On the battery fixture with lines 153–154 and then `CREATE INDEX ib_id ON users(id) USING BTREE;`: `WHERE age = 30 AND id = 1` SHALL print `IndexScan users USING idx_users_id (HASH): users.id = 1` under `Filter users.age = 30`; `WHERE age > 20 AND age = 30` the idx_users_age scan `users.age = 30` under `Filter users.age > 20`; `WHERE age = 30 AND age = 40` the scan `users.age = 30` under `Filter users.age = 40`; and `WHERE id > 2` `IndexScan users USING ib_id (BTREE): users.id > 2`. A second HASH index on id created later SHALL never be chosen
+- WHEN a usable conjunct is written literal first, the IndexScan line SHALL print it column first with the operator flipped: `WHERE 30 < age` → `users.age > 30`, `1000 = id` → `users.id = 1000`, `30 >= age` → `users.age <= 30`, `20 <= age` → `users.age >= 20`; and each SHALL return the same rows as its reference
+- WHEN a range is chosen, every usable range conjunct on that column SHALL join the scan, printed in written order: `WHERE age > 20 AND name <> 'x' AND age < 40` SHALL print `IndexScan users USING idx_users_age (BTREE): users.age > 20 AND users.age < 40` under `Filter users.name <> 'x'`; `WHERE age BETWEEN 20 AND 40` the scan `users.age BETWEEN 20 AND 40`; `WHERE age BETWEEN 20 AND 40 AND 35 > age` the scan `users.age BETWEEN 20 AND 40 AND users.age < 35`. The scan SHALL use the tightest bounds, strict beating inclusive at an equal value (`age >= 30 AND age > 30` excludes 30; `age <= 30 AND age >= 30` gives the rows aged 30), and an empty range (`age > 40 AND age < 20`, `age BETWEEN 40 AND 20`, `age > 30 AND age < 31`) SHALL return no rows and Err nil
+- WHEN no conjunct is usable, the plan SHALL stay Filter + SeqScan with the whole WHERE, printed as before. On the battery fixture with lines 153–154 only, that SHALL hold for `id <> 1`, `age IS NULL`, `age IS NOT NULL`, `id = NULL`, `age BETWEEN NULL AND 40`, `id = age`, `id = 1 OR id = 2`, `id > 2` (only HASH indexes on id) and a WHERE on unindexed columns only; and on a table with a BTREE and a HASH index on a BOOLEAN column f, for a bare `WHERE f`. An OR conjunct under a top-level AND SHALL stay in the Filter: `WHERE (id = 1 OR id = 2) AND age = 30` SHALL print the idx_users_age scan `users.age = 30` under `Filter (users.id = 1 OR users.id = 2)`. An AND inside parentheses SHALL count: `WHERE (name = 'Zoe' AND id = 1000)` SHALL print the idx_users_id scan under `Filter users.name = 'Zoe'`
+- WHEN conjuncts remain, the Filter SHALL print as Phase 5 prints several ONs: one alone in SQL form, several joined by ` AND ` in written order with an OR among them in parentheses. With ORDER BY the chain SHALL be Project, Sort, Filter, then IndexScan. An alias SHALL follow the table name and qualify the columns: `.plan SELECT name FROM users u WHERE u.id = 1000;` SHALL print `Project u.name` and `  IndexScan users u USING idx_users_id (HASH): u.id = 1000`
+- WHEN tables t(id INTEGER, s TEXT, f BOOLEAN) of 0, 1 and 2000 rows (duplicates, NULLs in each column, TEXT up to 1312 bytes, rows forwarded by UPDATE, slots freed by DELETE and reused) have a HASH and a BTREE index on each column, then for every WHERE form in the lines above, with literals present, absent, equal to and beyond each column's smallest and largest values, each SELECT SHALL return the same multiset as its reference, and its `.plan` SHALL show an IndexScan exactly when the conventions say, on the empty and one-row tables too. TEXT ranges SHALL follow value.Compare's order, and BOOLEAN conjuncts (`f = TRUE`, `f < TRUE`) SHALL use indexes as INTEGER ones do
+- WHEN 200 seeded random sequences of INSERT, UPDATE and DELETE (some failing) and SELECTs whose WHERE is a random AND/OR of 1 to 4 comparisons, BETWEENs and IS [NOT] NULL tests over indexed and unindexed columns run on such a table, every SELECT SHALL return the same multiset as its reference run right after it, and the `.plan`s of those SELECTs SHALL include each kind of IndexScan (hash `=`, B+ tree `=`, B+ tree range) at least once
+- WHEN ALTER TABLE ADD COLUMN runs on an indexed table, an IndexScan SHALL return full rows with the new column NULL. WHEN the table is dropped and created again without indexes, the same SELECT SHALL plan Filter + SeqScan; WHEN a CREATE INDEX then runs on the column, the next `.plan` SHALL use it
+- WHEN 4 goroutines repeatedly run SELECTs that use index scans on the fixture's indexed users table while 2 goroutines each run 25 rounds of DML and index-scanning SELECTs on indexed tables only they use, the race detector SHALL report nothing, and every SELECT SHALL return its expected rows (D-41)
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Index use in SELECTs with JOINs (Steps 53–54): their plans and results stay Phase 5's
+- Using an index for ORDER BY, for OR, or to find the rows of UPDATE and DELETE (out of scope for the phase)
+fix budget: 3
+models: default
+supersedes:
+- internal/engine/battery_test.go: in TestBatterySections4To7, line 162 becomes `bPlan(t, rs, 162, usersProject, "  IndexScan users USING idx_users_id (HASH): users.id = 1000")` and line 164 becomes `bPlan(t, rs, 164, usersProject, "  IndexScan users USING idx_users_age (BTREE): users.age >= 30")`
+- internal/cli/testdata/errors.out: lines 10–13 (the `.plan` after `CREATE INDEX t_a ON t(a) USING HASH`) become the three lines `Project t.a, t.b`, `  Sort t.b DESC` and `    IndexScan t USING t_a (HASH): t.a = 1`
+unspecified:
+- The order of the rows an IndexScan returns (the Phase 4 result-order rule)
+- Whether a hash IndexScan's recheck ever drops a row: it must return only rows whose value equals the key, but no test can make two values share a 64-bit hash, so a mutant that only removes the recheck may be claimed
 
-## Step 53: Index nested loop and index-aware join order
+## Step 53: Index nested loop on an indexed inner join column
 status: todo
 depends: 52
+decisions: D-10, D-08, D-05, D-37, D-38, D-46
+mode: single
+goal: When a join's inner table has an index on a column that an ON equates with a column of a table already joined, look the inner rows up through that index for each outer row (an IndexScan as the inner side) instead of scanning, and show it in `.plan`.
+notes: Follow the Phase 6 conventions (index nested loop and `.plan` bullets; decided by the user 2026-12-08). Join order stays Phase 5's in this step (row count descending, then written order; Step 54 changes it), so wherever a test asserts an IndexScan it picks row counts and a written order that put the indexed table inner. Battery line 166 already does: orders and users both have 4 rows, and orders is written first. ON placement is unchanged. At join k, whose inner table is T, the ONs placed there are split at top-level AND, and a conjunct `T.c = X.d` or `X.d = T.c` makes the inner side an IndexScan when X is a table already joined (another scope name, so a self-join under another alias counts) and T.c has an index: a hash-indexed conjunct first, then a B+ tree one, ties to the conjunct written first, then the earliest created index. That conjunct prints in the IndexScan line, inner column first; the others stay on the NestedLoopJoin line, ANDed in written order with Phase 5's printing (a bare `NestedLoopJoin` when none remain). For each outer row the IndexScan is re-opened with that row's X.d (D-08): a NULL X.d matches nothing, a hash index rechecks each candidate (D-05), and a B+ tree returns every entry with that value (D-37). WHERE stays a Filter above the whole join, and the outermost table is always a SeqScan. The reference for a join is the same SELECT with each ON written `ON (<on>) = TRUE`, which no index serves.
+files: internal/engine/join.go, internal/engine/plan.go, internal/engine/indexscan.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery line 166 runs on the battery fixture after lines 153–154, it SHALL print `Project u.name, o.total`, `  NestedLoopJoin`, `    SeqScan orders o` and `    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id`, and the same SELECT without `.plan` SHALL return the rows ('Ada', 50), ('Ada', 20), ('Cy', 99) and ('Zoe', 5) as a multiset, as its reference does
+- WHEN the ONs at a join have several usable conjuncts, the IndexScan SHALL use a hash-indexed one first, then a B+ tree-indexed one; ties SHALL go to the conjunct written first, and among indexes of one kind on the inner column the earliest created SHALL be used. The chosen conjunct SHALL print inner column first however it was written, and the rest SHALL stay on the join line: on battery lines 39–44 with `CREATE INDEX bu_id ON users(id) USING BTREE;` and `CREATE INDEX hu_age ON users(age) USING HASH;`, `.plan SELECT u.name FROM orders o JOIN users u ON o.user_id = u.id AND o.total = u.age;` SHALL print `  NestedLoopJoin o.user_id = u.id`, `    SeqScan orders o` and `    IndexScan users u USING hu_age (HASH): u.age = o.total`; with hu_age dropped from the setup, the inner SHALL be `IndexScan users u USING bu_id (BTREE): u.id = o.user_id` under `NestedLoopJoin o.total = u.age`
+- WHEN conjuncts remain on a join line, they SHALL print as Phase 5 prints several ONs (one alone in SQL form, several joined by ` AND ` in written order with an OR among them in parentheses), and a join with none left SHALL print bare `NestedLoopJoin`
+- WHEN the inner side's only equality is unusable, the inner SHALL stay a SeqScan and the plan Phase 5's: for `u.id > o.user_id`, `u.id <> o.user_id`, `u.id = 5`, `u.id = u.age`, an ON whose top is OR, and an equality whose inner column has no index (only the outer column indexed)
+- WHEN outer rows hold NULL in the joined column, they SHALL pair with no inner row. WHEN the inner index is a B+ tree over duplicate values (`FROM users a JOIN users b ON b.age = a.age` with idx_users_age; the fixture's two users aged 30), each outer row SHALL pair with every inner row of its value. In both cases the results SHALL equal the reference's multiset
+- WHEN three tables are joined, the IndexScan at join 2 SHALL use a conjunct whose other side is either earlier table, and a self-join under two aliases (`FROM users a JOIN users b ON b.id = a.id`) SHALL use the index for b. Each plan SHALL follow the rules above and each result SHALL equal its reference
+- WHEN a SELECT with JOIN has a WHERE, the WHERE SHALL stay a Filter above the top NestedLoopJoin, and the outermost table SHALL stay a SeqScan even when the WHERE has a usable conjunct on an indexed column of it
+- WHEN 200 seeded random SELECTs and `.plan`s with 1 to 3 JOINs over tables of 0 to 300 rows with random HASH and BTREE indexes, ONs that are random ANDs and ORs of equalities, ranges and literal comparisons, and DML in between run, every SELECT SHALL return the same multiset as its reference run right after it, and the `.plan`s SHALL include an inner IndexScan of each kind at least once
+- WHEN 4 goroutines repeatedly run battery line 166's SELECT on the fixture while 2 goroutines each run 25 rounds of DML and index-nested-loop joins on tables only they use, the race detector SHALL report nothing, and every SELECT SHALL return its expected rows (D-41)
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Ordering tables by whether an index can reach them (Step 54): tables are ordered as Phase 5 orders them
+- WHERE pushdown into joins, index scans for the outermost table, and index use for ranges in ON (out of scope for the phase)
+fix budget: 3
+models: default
+supersedes:
+- internal/engine/battery_test.go: in TestBatterySections4To7, line 166 becomes `bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin", "    SeqScan orders o", "    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id")`
+unspecified:
+- The order of a join's result rows (the Phase 4 result-order rule)
+- Whether an inner hash IndexScan's recheck ever drops a row (as in Step 52: no test can construct a collision)
 
-## Step 54: The indexes golden file and the Phase 6 checkpoint
+## Step 54: Index-aware join order: tables an index can reach go inner
 status: todo
-mode: checkpoint
 depends: 53
+decisions: D-11, D-10, D-13
+mode: single
+goal: Order a join's tables so that every table some join can reach through an index comes after every table none can, then by row count and written order, so the index nested loop gets used.
+notes: Follow the Phase 6 conventions (join order bullet; decided by the user 2026-12-08). A table T is reachable if some ON of the SELECT has a top-level AND conjunct `T.c = X.d` (either side) where X is another scope name and T.c has an index of either kind. The tables are sorted: unreachable before reachable, then by row count descending (current counts, D-13), then in written order. ON placement and Step 53's IndexScan rule apply to the new order unchanged, so a reachable table can still get a SeqScan inner when the other table of its usable conjunct comes after it. Results are identical however the FROM list is ordered (D-11).
+files: internal/engine/join.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN `.plan SELECT u.name, o.total FROM users u JOIN orders o ON o.user_id = u.id;` runs on the battery fixture after lines 153–154 (both tables 4 rows, users written first), it SHALL print `Project u.name, o.total`, `  NestedLoopJoin`, `    SeqScan orders o` and `    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id`. Without the index (battery lines 39–44 only), users SHALL stay outer as in Phase 5
+- WHEN the reachable table is larger, it SHALL still go inner: with 1000 more users and `CREATE INDEX ix_city ON users(city_id) USING HASH;`, `.plan SELECT users.name FROM users JOIN cities ON cities.id = users.city_id;` SHALL print `SeqScan cities` as the outer side and `IndexScan users USING ix_city (HASH): users.city_id = cities.id` as the inner
+- WHEN both tables are reachable, they SHALL be ordered by row count descending, then written order: with HASH indexes on users.id and orders.user_id, the larger table SHALL be outer, and with equal counts the one written first
+- WHEN a table is reachable only through an OR, a range, `T.c = literal` or `T.c = T.e`, it SHALL count as unreachable. A conjunct in any ON of the SELECT SHALL count, not only in the table's own JOIN, and a self-join under two aliases SHALL count
+- WHEN `.plan SELECT a.x FROM a JOIN b ON a.x = b.y JOIN c ON c.z = b.w;` runs on a(x INTEGER) of 10 rows, b(y INTEGER, w INTEGER) of 5 and c(z INTEGER) of 20, with `CREATE INDEX ib_y ON b(y) USING HASH;` and `CREATE INDEX ic_z ON c(z) USING HASH;` only, the order SHALL be a, c, b (a unreachable; c and b reachable, by row count): the plan SHALL be `Project a.x`, `  NestedLoopJoin c.z = b.w`, `    NestedLoopJoin`, `      SeqScan a`, `      SeqScan c` and `    IndexScan b USING ib_y (HASH): b.y = a.x`, and the SELECT SHALL return the reference's multiset
+- WHEN DML changes the tables' row counts, the next execution SHALL order them by the new counts (D-13)
+- WHEN 300 seeded random SELECTs with 1 to 3 JOINs run over tables of 0 to 200 rows with random indexes, every permutation of the written order SHALL return the same multiset (D-11), equal to the reference with each ON written `ON (<on>) = TRUE`; and among their `.plan`s a reachable table SHALL be inner of an unreachable one at least once while having more rows
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Cost-based ordering, WHERE pushdown, and index use for ranges in ON (out of scope for the phase)
+fix budget: 3
+models: default
+unspecified:
+- The order of a join's result rows (the Phase 4 result-order rule)
+
+## Step 55: The indexes golden file and the Phase 6 checkpoint
+status: todo
+depends: 54
+decisions: D-45, D-46, D-10, D-11, D-12, D-33, D-38
+mode: checkpoint
+goal: Pin Phase 6's printed output in an indexes golden file, and check the whole phase with the battery and random scripts.
+notes: The Phase 4 golden rules apply (decided by the user 2026-12-07): the test-writer writes indexes.out by hand from the spec, every query returns at most one row or has an ORDER BY with no ties among its printed rows, nothing is sorted and there is no -update flag. indexes.sql starts with battery lines 39–44 and 153–154. Step 39's TestGolden and Step 40's TestRunScriptGolden glob internal/cli/testdata/*.sql, so they pick it up unchanged. Step 40's battery golden file stays as it is. The random-script test is new and goes in a new file (it may copy Step 45's generator); earlier random tests are not changed. No engine change is expected: the implementer changes engine code only where a failing test shows a bug.
+files: internal/cli/testdata/indexes.sql, internal/cli/testdata/indexes.out, a new random-script test file in internal/engine (all written by the test-writer); engine files only if a test exposes a bug
+interface:
+- (no new exported API)
+acceptance:
+- WHEN internal/cli/testdata/indexes.sql runs through one Execute call on a New engine and Format is concatenated over its Results, the text SHALL equal indexes.out byte for byte, and Run in script mode SHALL write exactly indexes.out and return nil
+- WHEN indexes.out is written, it SHALL cover: battery lines 156–160 and 185–188 with ORDER BY added; `.plan` of battery lines 162–166; `.plan` of a hash `=`, a B+ tree `=` with a range left in its Filter, a merged range, a BETWEEN, a literal-first conjunct, a WHERE whose top is OR, an IS NULL, a join with an inner IndexScan and a remaining ON conjunct, and a join that Step 54 reorders; a DELETE followed by a SELECT of its key printing `(0 rows)`; the errors `exec error: index "idx_users_id" already exists`, `exec error: table "users" already exists` (CREATE INDEX), `exec error: index "idx_users_age" already exists` (CREATE TABLE), CREATE INDEX on a missing table and on a missing column, and `exec error: index row size 1313 exceeds maximum 1312 for index "<name>"` from CREATE INDEX, from INSERT and from UPDATE; and DROP TABLE of an indexed table followed by CREATE TABLE under one of its index names
+- WHEN Execute runs the whole of acceptance/battery.sql on a New engine, it SHALL return 94 Results; lines 162 and 164 SHALL give Step 52's Plans and line 166 Step 53's, and every other line what TestBatterySections1To3, TestBatterySections4To7 and TestBatterySections8To9 expect; and Run on internal/cli/testdata/battery.sql SHALL still write exactly battery.out
+- WHEN 5000 seeded random scripts of 1 to 10 statements run on fresh engines holding battery lines 39–44, mixing CREATE INDEX (both kinds, several per column, repeated names), INSERT, UPDATE and DELETE (TEXT of up to 1320 bytes in B+ tree-indexed columns, and failing statements), single-table SELECTs with random WHERE, and SELECT and `.plan` with 0 to 3 JOINs: Execute SHALL NOT panic; every non-ParseError message SHALL match a form in the Phase 4, 5 or 6 tables, and both Phase 6 forms reachable from SQL (`index "…" already exists` and `index row size N exceeds maximum 1312 for index "…"`) SHALL occur at least once; every successful SELECT SHALL return the same multiset as the same statement with its WHERE written `WHERE (<cond>) = TRUE` and each ON `ON (<on>) = TRUE`, run right after it; and at the end of each script, IndexLookup through every index of each value its column holds SHALL return the same multiset as `SELECT * FROM <table> WHERE (<column> = <value>) = TRUE`
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Changing Step 40's battery golden file (it leaves out sections 4–5 and line 215 on purpose)
+- Persistence and rebuilding indexes at startup (Phase 7)
+fix budget: 3
+models: default
