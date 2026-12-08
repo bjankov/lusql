@@ -1444,6 +1444,7 @@ fix budget: 3
 models: default
 
 ## Step 39: Output format and the first golden files
+status: done
 depends: 38
 decisions: D-45, D-46
 mode: single

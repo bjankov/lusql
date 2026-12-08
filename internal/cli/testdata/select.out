@@ -1,0 +1,54 @@
+CREATE TABLE
+INSERT 4
+id   | name | age  | city_id
+-----+------+------+--------
+1    | Ada  | 30   | 10
+2    | Ben  | NULL | 10
+3    | Cy   | 40   | 20
+1000 | Zoe  | 30   | NULL
+(4 rows)
+id   | name | age  | city_id
+-----+------+------+--------
+1000 | Zoe  | 30   | NULL
+3    | Cy   | 40   | 20
+2    | Ben  | NULL | 10
+1    | Ada  | 30   | 10
+(4 rows)
+name | age
+-----+-----
+Ben  | NULL
+Cy   | 40
+Ada  | 30
+Zoe  | 30
+(4 rows)
+name
+----
+Cy
+(1 row)
+name
+----
+(0 rows)
+name
+----
+Cy
+(1 row)
+name
+----
+Ada
+Ben
+Cy
+(3 rows)
+name
+----
+Ada
+(1 row)
+name | age
+-----+-----
+Ben  | NULL
+(1 row)
+name
+----
+Cy
+Ben
+Ada
+(3 rows)

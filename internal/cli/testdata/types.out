@@ -1,0 +1,44 @@
+CREATE TABLE
+INSERT 4
+id | city     | big
+---+----------+------
+1  | Zürich   | true
+2  | 日本       | false
+3  | é        | NULL
+4  | L'Aquila | true
+(4 rows)
+ALTER TABLE
+UPDATE 1
+UPDATE 1
+UPDATE 0
+id | note
+---+-----
+1  | end 
+(1 row)
+id | note
+---+-----
+2  | 
+(1 row)
+note
+----
+NULL
+(1 row)
+id
+--
+4
+1
+(2 rows)
+DELETE 1
+DELETE 0
+UPDATE 1
+city  | big  | id
+------+------+---
+Nihon | true | 2
+(1 row)
+UPDATE 3
+DELETE 3
+id | city | big | note
+---+------+-----+-----
+(0 rows)
+DROP TABLE
+DROP TABLE

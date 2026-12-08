@@ -1,0 +1,18 @@
+CREATE TABLE
+INSERT 1
+parse error at 3:32: unexpected "SELET"
+bind error: table "nope" does not exist
+type error: column "a" is INTEGER but the value is TEXT
+type error: cannot compare TEXT with INTEGER
+exec error: table "t" already exists
+bind error: INSERT row 1 has 3 values, expected 2
+exec error: CREATE INDEX is not supported yet
+Project t.a, t.b
+  Sort t.b DESC
+    Filter t.a = 1
+      SeqScan t
+bind error: column "zz" does not exist
+a | b
+--+--
+1 | x
+(1 row)
