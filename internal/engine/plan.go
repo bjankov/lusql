@@ -11,16 +11,12 @@ import (
 
 // planSelect binds and type-checks s exactly as selectRows does and
 // returns the operator chain selectRows would run (Project, Sort with ORDER
-// BY, Filter with WHERE, then the join tree of planJoins) as Plan lines in
-// the Phase 4 and Phase 5 `.plan` format, each child indented two spaces
+// BY, Filter, then an IndexScan or the join tree of planJoins) as Plan
+// lines in the Phase 4–6 `.plan` format, each child indented two spaces
 // more than its parent and every column qualified by its own table's scope
 // name. Nothing is opened or read. The caller holds the read lock.
 func (e *Engine) planSelect(s ast.Select) Result {
 	b, err := e.bindSelect(s)
-	if err != nil {
-		return Result{Tag: TagPlan, Err: err}
-	}
-	tree, err := e.planJoins(b)
 	if err != nil {
 		return Result{Tag: TagPlan, Err: err}
 	}
@@ -40,16 +36,12 @@ func (e *Engine) planSelect(s ast.Select) Result {
 		}
 		chain = append(chain, "Sort "+strings.Join(keys, ", "))
 	}
-	if s.Where != nil {
-		cond, err := formatExpr(b.scope, s.Where)
-		if err != nil {
-			return Result{Tag: TagPlan, Err: err}
-		}
-		chain = append(chain, "Filter "+cond)
-	}
-	nodes, err := tree.format(s, b.scope, len(tree.order)-1)
+	filter, nodes, err := e.planSource(s, b)
 	if err != nil {
 		return Result{Tag: TagPlan, Err: err}
+	}
+	if filter != "" {
+		chain = append(chain, "Filter "+filter)
 	}
 	var plan []string
 	for i, n := range chain {
@@ -59,6 +51,55 @@ func (e *Engine) planSelect(s ast.Select) Result {
 		plan = append(plan, strings.Repeat("  ", len(chain))+n)
 	}
 	return Result{Tag: TagPlan, Plan: plan}
+}
+
+// planSource returns the Filter condition ("" for no Filter) and the lines
+// of the access below it that rowSource would build for s: an IndexScan
+// with the remaining conjuncts, or the join tree with the whole WHERE.
+func (e *Engine) planSource(s ast.Select, b boundSelect) (string, []string, error) {
+	a, err := e.chooseAccess(s, b)
+	if err != nil {
+		return "", nil, err
+	}
+	if a == nil {
+		tree, err := e.planJoins(b)
+		if err != nil {
+			return "", nil, err
+		}
+		cond := ""
+		if s.Where != nil {
+			if cond, err = formatExpr(b.scope, s.Where); err != nil {
+				return "", nil, err
+			}
+		}
+		nodes, err := tree.format(s, b.scope, len(tree.order)-1)
+		return cond, nodes, err
+	}
+	line, err := a.line(s.From, b.scope)
+	if err != nil {
+		return "", nil, err
+	}
+	cond, err := formatConjuncts(b.scope, a.rest)
+	return cond, []string{line}, err
+}
+
+// formatConjuncts prints conditions ANDed in order as Phase 5 prints
+// several ONs: one alone in SQL form, several joined by ` AND ` with an OR
+// among them in parentheses; none is "".
+func formatConjuncts(sc scope, es []ast.Expr) (string, error) {
+	printOne := formatExpr
+	if len(es) > 1 {
+		printOne = formatAndOperand
+	}
+	parts := make([]string, len(es))
+	for i, c := range es {
+		s, err := printOne(sc, c)
+		if err != nil {
+			return "", err
+		}
+		parts[i] = s
+	}
+	return strings.Join(parts, " AND "), nil
 }
 
 // format prints the subtree of t rooted at join k (the outermost table's
@@ -104,14 +145,19 @@ func tableRef(s ast.Select, i int) ast.TableRef {
 	return s.Joins[i-1].Table
 }
 
-// scanLine is the `.plan` line of a SeqScan of ref: `SeqScan <table>`, plus
-// ` <alias>` when it has one.
+// scanLine is the `.plan` line of a SeqScan of ref: `SeqScan ` and ref's
+// tableLabel.
 func scanLine(ref ast.TableRef) string {
-	line := "SeqScan " + ref.Name
+	return "SeqScan " + tableLabel(ref)
+}
+
+// tableLabel is how a scan line names ref: `<table>`, plus ` <alias>` when
+// it has one.
+func tableLabel(ref ast.TableRef) string {
 	if ref.Alias != "" {
-		line += " " + ref.Alias
+		return ref.Name + " " + ref.Alias
 	}
-	return line
+	return ref.Name
 }
 
 // formatExpr prints a bound condition in SQL form with every column

@@ -9,8 +9,7 @@ bind error: INSERT row 1 has 3 values, expected 2
 CREATE INDEX
 Project t.a, t.b
   Sort t.b DESC
-    Filter t.a = 1
-      SeqScan t
+    IndexScan t USING t_a (HASH): t.a = 1
 bind error: column "zz" does not exist
 a | b
 --+--
