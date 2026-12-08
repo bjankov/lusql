@@ -24,4 +24,11 @@ if [ -z "$base" ] || [ -z "$report" ]; then
     exit 2
 fi
 
+# A mutant can turn a bounded loop into an unbounded allocation (Step 46: a
+# mutated hash-directory split grew index.test to 20 GB; the kernel's OOM
+# killer then took down the whole terminal). Cap each process's address
+# space, so a runaway test binary fails on its own ("fatal error: out of
+# memory"), the mutant counts as killed, and parallel workers testing other
+# mutants are untouched. 4 GiB is far above what the real suite needs.
+ulimit -v 4194304
 exec gremlins unleash --diff "$base" --integration --output "$report"
