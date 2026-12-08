@@ -68,7 +68,10 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   either, because each SELECT builds a fresh operator. The equivalence
   claims for lines 77 and 80 rest on the first point. *Close it:* in
   Phase 5, when a nested-loop join re-opens its inner input (D-08), test
-  a sorted inner input read twice. If ORDER BY ever takes expressions
+  a sorted inner input read twice. (2026-12-08: Phase 5 can't reach this:
+  its left-deep joins always have a plain SeqScan as the inner input, and
+  Step 41 tests that one being re-read. Recheck when an inner input can
+  be something else.) If ORDER BY ever takes expressions
   that can mix kinds, test that the TypeError comes back.
 - **Steps 34–35 · `internal/engine/expr.go` runtime type errors**:
   `cmpExpr.eval` passes on value.Compare's `cannot compare kind …`, and
