@@ -1730,7 +1730,7 @@ supersedes:
 - internal/engine/join_test.go: TestJoinPlanNotYet (Step 41) SHALL be deleted; this step's lines replace it
 
 ## Step 45: The joins golden file and the Phase 5 checkpoint
-status: todo
+status: blocked
 depends: 44
 decisions: D-45, D-46, D-11, D-10
 mode: single
