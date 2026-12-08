@@ -1751,3 +1751,427 @@ out of scope:
 - Persistence (Phase 7)
 fix budget: 3
 models: default
+
+## Phase 6 conventions
+
+Phase 6 (indexes, grade 4, Steps 46–54). The Phase 4 and Phase 5
+conventions still apply; this section adds to them and says where it
+replaces them. Step notes point here as "the Phase 6 conventions".
+Everything below was decided by the user 2026-12-08, except where a bullet
+says "pinned by the planner": those fill gaps the user's decisions left
+open, and the user confirms them by approving this plan.
+
+- **What the phase builds.** Two single-column index structures (D-39):
+  hash, equality only, and B+ tree, ordered (D-33). CREATE INDEX; index
+  maintenance on every INSERT, UPDATE and DELETE; rule-based access paths
+  for single-table SELECT (D-12); index nested loop and "the indexed table
+  goes inner" (the second halves of D-10 and D-11, moved here from Phase 5).
+  Out of scope for the whole phase: using a B+ tree to skip Sort for ORDER
+  BY; indexes for OR; CREATE INDEX IF NOT EXISTS and DROP INDEX (GRAMMAR
+  §5: parse errors); index lookups to find the rows of UPDATE and DELETE;
+  WHERE pushdown into joins.
+- **Package layout.** `internal/index` holds both structures with their own
+  exported Go API, tested directly as storage was in Phase 2 (Steps 46–48).
+  Each index is one file of the engine's `storage.Pool`, and every
+  directory, bucket and node page is fetched and released through the pool
+  (D-14, D-26, D-34), so Phase 7 can give it D-23's scratch file and
+  eviction. Indexes are derived state (D-40): never WAL-logged (D-23), and
+  rebuilt from the heap in Phase 7. The catalog holds the index definitions
+  (Step 49), so Phase 7 can persist them (D-30); the engine owns the
+  structures.
+- **Hash index (decision 13).** Extendible hashing: a directory plus buckets
+  that split when full, all in pool pages. It stores only the 64-bit
+  `value.Hash` of the key (D-05) and the RID, so a value of any length can
+  be indexed. The engine rechecks each candidate row's value against the
+  key with `value.Compare`, so a hash collision never returns a wrong row.
+  The layout isn't observable beyond results and Step 46's page bounds.
+- **B+ tree (D-34–D-37).** Child and right-sibling links are pool page ids.
+  A descent records a breadcrumb stack (no parent pointers). A delete
+  merges or redistributes on underflow. Entries are composite (value, RID),
+  ordered by `value.Compare` and then by RID (Page, then Slot), so every
+  entry is unique and duplicates sort together (D-37: the fixture's two
+  users aged 30).
+- **Key size (decision 12; the number pinned by the planner).**
+  `index.MaxKeySize` is 1312 bytes, which is (4096 − 160) / 3: three
+  maximum-size entries, their overhead and a node header fit in one 4 KiB
+  page (D-19). `index.KeySize(v)` is a TEXT value's length in bytes, 8 for
+  INTEGER, 1 for BOOLEAN and 0 for NULL. A value whose KeySize exceeds 1312
+  in a B+ tree-indexed column fails with `exec error: index row size N
+  exceeds maximum 1312 for index "idx"` (N = KeySize). Hash indexes have no
+  limit.
+- **NULLs (D-38).** NULL is never indexed: CREATE INDEX and maintenance skip
+  it, and `IS [NOT] NULL` never uses an index.
+- **Names (decisions 1, 2 and 4).** Tables and indexes share one namespace,
+  as in PostgreSQL and SQLite, and names fold to lowercase. CREATE INDEX
+  with an index's name gives `exec error: index "idx" already exists`;
+  with a table's name, `exec error: table "users" already exists`. CREATE
+  TABLE with an index's name gives `exec error: index "idx" already exists`.
+  A column may have several indexes: a hash and a B+ tree, or two of one
+  kind. DROP TABLE drops the table's indexes and frees their names. ALTER
+  TABLE ADD COLUMN leaves indexes alone. Every statement other than CREATE
+  INDEX that names an index as a table (DROP TABLE, ALTER, INSERT, UPDATE,
+  DELETE, SELECT) gives the existing `bind error: table "idx" does not
+  exist`.
+- **CREATE INDEX (decisions 3 and 4).** It checks the table (`bind error:
+  table "nope" does not exist`), then the column (`bind error: column
+  "nope" does not exist`, never qualified), then the name (decision 1).
+  Then it indexes every existing row whose value isn't NULL; for a B+ tree,
+  an existing value over MaxKeySize fails the statement and creates
+  nothing. Success prints `CREATE INDEX` (Step 39's Format). It runs under
+  the write lock (D-41).
+- **Maintenance (decision 8; Step 51).** INSERT, UPDATE and DELETE keep
+  every index of their table in step through the D-09 path. While
+  planning, before COMMIT, each new row image's B+ tree keys are
+  size-checked, and an oversized key aborts the statement, so nothing
+  changes (D-09 step 2). After COMMIT, as each change is read back from the
+  log and applied (D-09 step 4), its old row's entries are removed and its
+  new row's entries added. A row's entries are removed before its slot can
+  be reused (D-17). UPDATE and DELETE still find their rows by SeqScan.
+  Pinned by the planner: in an INSERT, row k's key check comes after row k
+  is bound and planned in the heap, and before row k+1 is bound; in an
+  UPDATE, after each matched row is planned; an UPDATE that matches no row
+  checks nothing. When several B+ tree indexes of one row are oversized,
+  the earliest created is named.
+- **Access paths (decisions 5–7; D-12; Step 52).** Only single-table
+  SELECT (and its `.plan`) uses index scans. Its WHERE is split into
+  top-level AND conjuncts (an AND inside parentheses counts too; an AND
+  inside an OR doesn't), so a WHERE whose top is OR scans.
+  - A conjunct is usable if it has the form `column op literal` or
+    `literal op column`, with op one of `=`, `<`, `<=`, `>`, `>=` and a
+    literal that isn't NULL, normalised to column first with the operator
+    flipped (`30 < age` is `age > 30`); or the form `column BETWEEN literal
+    AND literal` with neither literal NULL. Pinned by the planner: `<>`,
+    IS [NOT] NULL, a bare BOOLEAN column, column against column, and
+    anything else never use an index.
+  - Choice: first, an `=` on a column with a hash index; else an `=` on a
+    column with a B+ tree (battery line 158 `age = 30`); else a range (`<`,
+    `<=`, `>`, `>=`, BETWEEN) on a column with a B+ tree. Ties go to the
+    conjunct written first. A range on a column with only hash indexes is
+    never usable (battery lines 160 and 165). Among several indexes of the
+    chosen kind on one column, the earliest created wins.
+  - With a range chosen, every usable range conjunct on that column joins
+    the scan, and the scan uses the tightest bounds (`age > 20 AND age <
+    40` is one scan; an empty range returns nothing). Pinned by the
+    planner: with an `=` chosen, only that conjunct joins the scan, and
+    other conjuncts on the same column, ranges included, stay in the Filter.
+  - Rule-based (D-12): a usable index is always used, even on an empty or
+    one-row table; row counts play no part. The remaining conjuncts, ANDed
+    in written order, form a Filter above the IndexScan (no Filter when
+    none remain). The chain is Project, Sort (with ORDER BY), Filter, then
+    IndexScan. A SELECT returns exactly what SeqScan + Filter would; only
+    the row order may differ (the Phase 4 result-order rule).
+- **`.plan` (decision 9; Steps 52–53).** An index scan prints one line:
+  `IndexScan <table>[ <alias>] USING <index> (HASH|BTREE): <condition>`.
+  The condition is printed column first in the Phase 4 SQL form, every
+  column qualified by its scope name: `users.id = 1000`, `users.age >= 30`.
+  Range conjuncts on the scanned column print in written order, joined by
+  ` AND ` (`users.age > 20 AND users.age < 40`), and BETWEEN prints as
+  `users.age BETWEEN 20 AND 40`. A Filter above it holds the remaining
+  conjuncts, printed as Phase 5 prints several ONs: one alone in SQL form,
+  several joined by ` AND ` with an OR among them in parentheses. On the
+  battery fixture after lines 153–154, line 162 prints:
+
+      Project users.id, users.name, users.age, users.city_id
+        IndexScan users USING idx_users_id (HASH): users.id = 1000
+
+  Line 164 prints the same Project line and
+  `  IndexScan users USING idx_users_age (BTREE): users.age >= 30`.
+  Lines 163 (name, no index) and 165 (`id > 2`, hash only) keep Filter +
+  SeqScan. Line 166 prints:
+
+      Project u.name, o.total
+        NestedLoopJoin
+          SeqScan orders o
+          IndexScan users u USING idx_users_id (HASH): u.id = o.user_id
+
+- **Index nested loop (decision 10; Step 53).** ON placement stays Phase 5's:
+  each whole ON goes to the lowest join where every table it references is
+  present (pinned by the planner). At join k, whose inner table is T, the
+  ONs placed there are split at top-level AND. A conjunct `T.c = X.d` or
+  `X.d = T.c`, where X is a table already joined (a different scope name,
+  so a table joined to itself under another alias counts) and T.c has an
+  index, makes the inner side an IndexScan. The choice: a conjunct on a
+  hash-indexed column first, then a B+ tree one; ties go to the conjunct
+  written first; among indexes of one kind on the column, the earliest
+  created wins. That conjunct prints in the IndexScan line, inner column
+  first (`u.id = o.user_id`). The remaining conjuncts stay on the join
+  line, ANDed in written order with Phase 5's printing; a join left with
+  none prints bare `NestedLoopJoin`. Equality only: ranges, `<>`, and
+  (pinned by the planner) `T.c = literal` and `T.c = T.e` keep the inner
+  SeqScan. For each outer row the IndexScan is re-opened with that row's
+  X.d (D-08); a NULL X.d matches nothing. The outermost table is always a
+  SeqScan, because WHERE is never pushed down, so a WHERE in a join never
+  uses an index.
+- **Join order (decision 11; Step 53).** This extends Phase 5's sort. The
+  tables are ordered first with every table that some join can reach
+  through an index after every table that none can (reachable tables go
+  inner), then by row count descending, then in written order; so when
+  both sides are indexed, the row count decides. A table T is reachable if
+  some ON of the SELECT has a top-level AND conjunct `T.c = X.d` (either
+  side) with X another scope name and T.c indexed (either kind). Whether an
+  IndexScan is then used follows the previous bullet. Results stay
+  identical however the FROM list is ordered (D-11).
+- **Errors (D-46).** The Phase 4 and Phase 5 tables still hold, with these
+  changes (random-script tests match names with `[a-z_][a-z0-9_]*` and
+  sizes with `[0-9]+`):
+
+  | Kind | Msg (after the prefix) | Where |
+  |---|---|---|
+  | ExecError | `index "idx" already exists` | CREATE INDEX or CREATE TABLE with an index's name |
+  | ExecError | `table "users" already exists` (Phase 4 text) | now also: CREATE INDEX with a table's name |
+  | BindError | `table "nope" does not exist`, `column "nope" does not exist` (Phase 4 texts) | now also: CREATE INDEX |
+  | ExecError | `index row size 1313 exceeds maximum 1312 for index "idx"` | CREATE INDEX … USING BTREE over an existing value (Step 50); INSERT and UPDATE (Step 51) |
+  | BindError | `index "nope" does not exist` | `catalog.Index` and `Engine.IndexLookup` only (Go APIs, never from SQL) |
+  | ExecError | `CREATE INDEX is not supported yet` | gone from Step 50 |
+
+  Names are folded to lowercase. No Phase 6 message carries a row number
+  or a literal value.
+- **Error order.** CREATE INDEX: the table, the column, the name, then
+  existing values' key sizes. CREATE TABLE: type names first (Phase 4),
+  then the name (table or index), then the columns. INSERT and UPDATE: as
+  in Phase 4, with the key check placed as in the Maintenance bullet.
+- **Testing.** The index packages are tested through their Go API with
+  seeded random operation sequences checked against a simple model, and
+  the B+ tree at exact capacity boundaries. The engine's index use is
+  tested through Execute, `.plan` and `Engine.IndexLookup` (Step 50).
+  Index/table sync is a DECISIONS.md silent-correctness risk: after random
+  INSERT, UPDATE and DELETE, failed statements included, every lookup and
+  index scan must return exactly what SeqScan + Filter returns. A test gets
+  that reference from its own model, or from the same condition written as
+  `WHERE (<cond>) = TRUE`, which means the same but which no index can
+  serve.
+- **Golden files.** Step 54 adds `internal/cli/testdata/indexes.sql` with
+  its `.out`, under the Phase 4 golden rules. Step 40's battery golden file
+  stays as it is.
+- **Earlier tests that later Phase 6 steps change** (found while planning;
+  each detailed step copies its part into `supersedes:`). Step 50:
+  execute_test.go's TestScriptResultsInSourceOrderAndErrorsDontStop,
+  TestCreateIndexBatteryLine153 and TestCreateIndexMissingTable;
+  battery_test.go's lines 153–154 and fzPinned; format_test.go's
+  TestFormatEngineErrorsOfEachKind; errors.out line 9. Step 52, in
+  battery_test.go's TestBatterySections4To7, line 162 becomes
+  `bPlan(t, rs, 162, usersProject, "  IndexScan users USING idx_users_id (HASH): users.id = 1000")`
+  and line 164 becomes
+  `bPlan(t, rs, 164, usersProject, "  IndexScan users USING idx_users_age (BTREE): users.age >= 30")`;
+  in internal/cli/testdata/errors.out, lines 10–13 (the `.plan` after
+  `CREATE INDEX t_a ON t(a) USING HASH`) become the three lines
+  `Project t.a, t.b`, `  Sort t.b DESC` and
+  `    IndexScan t USING t_a (HASH): t.a = 1`. Step 53, in
+  TestBatterySections4To7, line 166 becomes
+  `bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin", "    SeqScan orders o", "    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id")`.
+  Checked and not affected: plan_test.go,
+  joinorder_test.go, format_test.go's TestFormatPlanBatteryLine162, and the
+  battery.sql and joins.sql goldens all run battery lines without indexes;
+  phase5_test.go's p5Forms keeps the obsolete CREATE INDEX form as allowed
+  and never required, which is harmless.
+
+## Step 46: Extendible hash index over buffer-pool pages
+status: todo
+depends: 9, 10
+decisions: D-33, D-14, D-19, D-26, D-41, D-46
+mode: single
+goal: Map 64-bit keys to RIDs in an extendible hash index whose directory and buckets are pages of one buffer-pool file.
+notes: Follow the Phase 6 conventions (hash index bullet; decided by the user 2026-12-08). Keys are 64-bit hashes: the engine will pass value.Hash(v) and recheck values (Step 50), so this package knows nothing about values, and many RIDs under one key is normal. An entry is (key, RID) and is unique. Extendible hashing: a directory of bucket page ids indexed by bits of the key, and buckets that split when full, the directory doubling when a full bucket's local depth equals the global depth. Entries that a split can't separate (one key, or keys equal in every bit the directory uses) must still be stored, for example in overflow pages, and the directory must not grow without bound (the page bounds below). Every page is fetched and released through the pool, and no pin outlives a call (D-26). Concurrent Lookups are safe; writers are serialised by the engine lock (D-41). Deletes need not merge buckets or shrink the directory. NewHash creates the index in a new file of p, as NewHeap does.
+files: internal/index/hash.go
+interface:
+- internal/index: type Hash struct { /* unexported fields */ }
+- internal/index: func NewHash(p *storage.Pool) (*Hash, error)
+- internal/index: func (h *Hash) File() storage.FileID
+- internal/index: func (h *Hash) Insert(key uint64, rid storage.RID) error
+- internal/index: func (h *Hash) Delete(key uint64, rid storage.RID) error
+- internal/index: func (h *Hash) Lookup(key uint64) ([]storage.RID, error)
+acceptance:
+- WHEN NewHash is called twice on a new pool and NewHeap after them, their File() values SHALL be 0, 1 and 2 (the pool's CreateFile ids). WHEN Lookup runs on a new index, for keys 0, 1 and math.MaxUint64, it SHALL return a slice of len 0 and a nil error
+- WHEN entries are inserted, Lookup(k) SHALL return exactly the RIDs inserted under k, each once, compared as a set, and nothing for a key never inserted: this holds for keys 0 and math.MaxUint64, two RIDs under one key, and RIDs differing only in Page or only in Slot. Changing the returned slice SHALL NOT change a later Lookup
+- WHEN Delete removes (k, r), Lookup(k) SHALL no longer return r and SHALL still return every other RID under k. Deleting the last RID under k SHALL make Lookup(k) empty, and inserting (k, r) again SHALL work
+- WHEN Insert gets an entry the index already holds, it SHALL return a *dberr.ExecError and change nothing. So SHALL Delete of an entry the index doesn't hold: an unknown key, a known key with another RID, an entry already deleted, or any entry of an empty index. Afterwards Lookup of every key SHALL return what it did before
+- WHEN 50000 entries with distinct seeded random keys are inserted, each Lookup SHALL return its one RID, keys never inserted none, and the pool's NumPages(File()) SHALL be at most n/32 + 128 for n entries
+- WHEN 10000 entries share one key, Lookup SHALL return all 10000. WHEN 5000 entries have keys equal in their low 32 bits, and 5000 others keys equal in their high 32 bits, every Lookup SHALL be exact. In each case NumPages SHALL be at most n/32 + 128 (no unbounded directory), and deleting every entry in seeded random order SHALL leave every Lookup empty
+- WHEN a seeded random sequence of 100000 operations runs (60% insert, 30% delete of a held entry, 5% delete of an absent entry, 5% insert of a held entry) over keys drawn from 2000 values, so that keys repeat with many RIDs: after every 1000 operations, Lookup of each of the 2000 keys SHALL equal the test's map model, and a call SHALL return a *dberr.ExecError exactly when the model says the entry is already held (Insert) or not held (Delete)
+- WHEN every entry of a 50000-entry index is deleted and the same entries are inserted again, NumPages SHALL NOT exceed its value after the first round, and every Lookup SHALL be exact
+- WHEN any call returns, success or error, the pool's Pinned SHALL be 0
+- WHEN two indexes and a heap share a pool, entries inserted into one index SHALL NOT appear in the other, and the heap's Scan SHALL be unchanged. WHEN the index's file has been dropped with DropFile, Insert, Delete and Lookup SHALL each return a *dberr.ExecError
+- WHEN 8 goroutines run Lookups on a 20000-entry index concurrently with no writer, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/index
+out of scope:
+- Values, value.Hash and rechecking rows (Step 50)
+- Merging buckets or shrinking the directory after deletes (not required)
+- The scratch file, eviction and bounded memory (Phase 7, D-23/D-25)
+- Concurrent writers (the engine lock serialises them, D-41)
+fix budget: 4
+models: default
+unspecified:
+- The order of the RIDs Lookup returns (tests compare them as sets)
+- Which key bits the directory uses, when exactly a bucket splits, how entries a split can't separate are stored, and how many pages the file holds, within the page bounds above
+
+## Step 47: B+ tree insert, search and range scan
+status: todo
+depends: 2, 9, 10
+decisions: D-33, D-34, D-35, D-37, D-14, D-19, D-26, D-41, D-46
+mode: single
+goal: Store (value, RID) entries of one column kind in a B+ tree of buffer-pool pages that splits on insert and scans key ranges in order.
+notes: Follow the Phase 6 conventions (B+ tree and key-size bullets; MaxKeySize pinned by the planner at the user's request 2026-12-08). Nodes are pages of one pool file. Child and right-sibling links are page ids (D-34). Insert descends recording a breadcrumb stack, with no parent pointers (D-35; the verifier checks this). A Scan walks the leaves by their right-sibling links. Entries are ordered by value.Compare, then by RID (Page, then Slot) (D-37). A Bound whose Value is NULL leaves that side unbounded; otherwise Inclusive says whether the bound's value itself is in range. Bounds compare values only, never RIDs. NewBTree creates the tree in a new file of p, as NewHeap does. The tree's root may move; at most one page besides the nodes (for example, a metadata page) is allowed. Concurrent Scans are safe; writers are serialised by the engine lock (D-41). (Definitions used below) Shape returns the tree level by level from the root: Shape()[0] holds the root's count, and each level lists its nodes left to right, giving an inner node's number of children or a leaf's number of entries. The last level holds the leaves, all at the same depth, and an empty tree is [[0]]. For keys of one size s, C is the leaf capacity: the number of entries after which one more insert into a single-leaf tree gives two levels. Ci is the inner capacity: the most children an inner node holds, so a root with Ci children that gains one more makes the tree a level taller. Tests find C and Ci by inserting, and the floors below bound them from below. Pinned by the planner: for keys of one size, a split divides a node's entries (a leaf) or children (an inner node) into two halves that differ by at most one. "Shape is consistent" means: each level but the last sums to the number of nodes on the next level, the last level sums to the number of entries, and every inner node has at least 2 children. For keys of one size it also means that every node but the root holds at least ⌊C/2⌋ entries (a leaf) or ⌊Ci/2⌋ children (an inner node).
+files: internal/index/btree.go (the implementer may split it into further internal/index/btree_*.go files)
+interface:
+- internal/index: const MaxKeySize = 1312
+- internal/index: func KeySize(v value.Value) int
+- internal/index: type BTree struct { /* unexported fields */ }
+- internal/index: func NewBTree(p *storage.Pool, kind value.Kind) (*BTree, error)
+- internal/index: func (t *BTree) File() storage.FileID
+- internal/index: func (t *BTree) Insert(key value.Value, rid storage.RID) error
+- internal/index: type Bound struct { Value value.Value; Inclusive bool }
+- internal/index: func (t *BTree) Scan(lo, hi Bound) (*Cursor, error)
+- internal/index: type Cursor struct { /* unexported fields */ }
+- internal/index: func (c *Cursor) Next() (value.Value, storage.RID, bool, error)
+- internal/index: func (c *Cursor) Close()
+- internal/index: func (t *BTree) Shape() ([][]int, error)
+acceptance:
+- WHEN INTEGER entries are inserted in random order, Scan(Bound{}, Bound{}) SHALL return every entry exactly once in ascending order of value and then RID, then ok == false on that Next and on every later one. This covers keys math.MinInt64, -1, 0 and math.MaxInt64; D-37's (30, {0,1}) and (30, {0,3}), both returned with {0,1} first; and (5, {0,9}) before (5, {1,0})
+- WHEN keys are TEXT or BOOLEAN, entries SHALL order by value.Compare: '' < 'B' < 'a' < 'ab' < 'é' (bytewise), and FALSE < TRUE. '' SHALL be a key like any other. WHEN 3000 entries share the key TRUE, Scan SHALL return all of them in RID order
+- WHEN Scan has bounds, it SHALL return exactly the entries whose value lies within them, in order. With values 10, 20, 20 and 30: [Incl 20, Incl 20] → both 20s; (Excl 20, unbounded) → 30; [Incl 15, Excl 30) → both 20s; (unbounded, Excl 10) → none; [Incl 30, Incl 10] (lo above hi) → none; (Excl 20, Excl 20) → none; [Incl math.MinInt64, Incl math.MaxInt64] → all four
+- WHEN a key or bound is misused, the call SHALL return a *dberr.ExecError and change nothing (Scan and Shape as before). This covers Insert with a NULL key or a key of another kind than NewBTree's, Scan with a non-NULL bound of another kind, and Insert of an entry (same value and RID) already held. NewBTree with value.KindNull or value.Kind(9) SHALL also return a *dberr.ExecError
+- WHEN MaxKeySize and KeySize are checked, MaxKeySize SHALL be 1312, and KeySize SHALL be 8 for any INTEGER, 1 for any BOOLEAN, len(s) bytes for Text(s) (Text("é") → 2, Text("") → 0) and 0 for NULL. WHEN TEXT keys of 1311 and 1312 bytes are inserted, Scan SHALL return each whole. A key of 1313 bytes SHALL give Error() `exec error: index key size 1313 exceeds maximum 1312`, and 100000 bytes `exec error: index key size 100000 exceeds maximum 1312`; both SHALL change nothing
+- WHEN a tree is new, Shape SHALL be [[0]] and a full Scan SHALL return nothing. WHEN three 1312-byte keys are inserted, Shape SHALL be [[3]]; WHEN a fourth is inserted, Shape SHALL be [[2], [2, 2]] and Scan SHALL return all four in order
+- WHEN keys of one size s are inserted into an empty tree one at a time, the tree SHALL stay one leaf until it holds at least ⌊4032 / (s + 16)⌋ entries (INTEGER: 168; 100-byte TEXT: 34). WHEN the leaf holds C entries and one more is inserted, Shape SHALL be [[2], [a, b]] with a + b = C + 1 and |a − b| ≤ 1. WHEN INTEGER keys are inserted in ascending order, the root of the two-level tree SHALL reach at least 145 children before the tree grows a third level (an inner node holds at least ⌊4032 / (s + 20)⌋ keys)
+- WHEN 100000 INTEGER entries are inserted in ascending, descending and seeded random order (three trees), each tree SHALL reach at least three levels, and Scan SHALL return its entries in order. After each of the first 2000 inserts and every 1000th insert after that, Shape SHALL be consistent, with Ci taken as the most children any inner node of that tree has shown
+- WHEN 5000 entries with seeded random TEXT keys of 0–1312 bytes (some values repeated) are inserted, the full Scan SHALL equal the test's sorted model, 300 seeded random range Scans SHALL each equal the model's slice, and Shape SHALL be consistent (the minimum fill isn't pinned for keys of mixed sizes)
+- WHEN any call returns (success or error), after Close, and once Next has returned ok == false, the pool's Pinned SHALL be 0. Next after Close or after the end SHALL return ok == false and a nil error, and a second Close SHALL do nothing
+- WHEN Shape is checked in the lines above, NumPages(File()) SHALL be at most the number of nodes in Shape plus 1. WHEN NewBTree is called on a new pool, File() SHALL be 0, and a NewHeap after it SHALL get 1. WHEN two trees and a heap share a pool, each tree SHALL keep only its own entries and the heap's Scan SHALL be unchanged. WHEN the tree's file has been dropped with DropFile, Insert, Scan and Shape SHALL each return a *dberr.ExecError
+- WHEN 8 goroutines run full and range Scans on a 20000-entry tree concurrently with no writer, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/index
+out of scope:
+- Delete, merges and redistribution (Step 48)
+- Using the tree from the engine (Step 50 on)
+- The scratch file, eviction and bounded memory (Phase 7, D-23/D-25)
+fix budget: 4
+models: default
+unspecified:
+- The exact capacities C and Ci above the floors, and which half of a split gets the extra entry or child
+- The minimum fill of nodes holding keys of different sizes (the consistency sums and the 2-children rule still hold)
+- Whether an open Cursor holds a pin between Next calls (Pinned is checked only after Close or the end), and what a Cursor returns after its tree is changed while it is open (the engine never does this: writers hold the write lock)
+
+## Step 48: B+ tree delete with merge and redistribution
+status: todo
+depends: 47
+decisions: D-36, D-34, D-35, D-37, D-26, D-46
+mode: single
+goal: Delete single (value, RID) entries from the B+ tree, merging or redistributing underflowing nodes at every level so the tree stays balanced and reuses freed pages.
+notes: Follow the Phase 6 conventions (B+ tree bullet) and Step 47's definitions of Shape, C, Ci and "consistent". Delete descends recording a breadcrumb stack, with no parent pointers (D-35). A node underflows when it isn't the root and, for keys of one size, holds fewer than ⌊C/2⌋ entries (a leaf) or ⌊Ci/2⌋ children (an inner node). For keys of mixed sizes the implementer chooses a byte-based rule, but no node other than the root may be empty. An underflowing node merges with, or takes entries from, an adjacent sibling under the same parent so that both meet the minimum (D-36). A merge removes a separator from the parent, which may underflow in turn, up to the root. A root inner node left with one child is replaced by that child, so the tree loses a level. Sibling links stay correct. The pool can't shrink a file, so pages freed by merges go to a free list that the tree takes from before it allocates.
+files: internal/index/btree.go (and any internal/index/btree_*.go files Step 47 created)
+interface:
+- internal/index: func (t *BTree) Delete(key value.Value, rid storage.RID) error
+acceptance:
+- WHEN Delete removes an entry, a full Scan SHALL return every other entry and not that one. Of D-37's (30, {0,1}) and (30, {0,3}), deleting (30, {0,1}) SHALL leave (30, {0,3}). Deleting the only entry of a one-leaf tree SHALL give Shape [[0]], and the entry SHALL then insert again
+- WHEN Delete names an entry the tree doesn't hold (a value never inserted, a held value with another RID, an entry already deleted, or any entry of an empty tree), or a NULL key, or a key of another kind, it SHALL return a *dberr.ExecError and change nothing (Scan and Shape as before)
+- WHEN INTEGER keys 1…C+1 are inserted in order (two leaves), and then the highest keys are deleted until the right leaf holds ⌊C/2⌋ and the lowest until the left leaf holds ⌊C/2⌋, Shape SHALL be [[2], [⌊C/2⌋, ⌊C/2⌋]]. WHEN one more key of either leaf is deleted, Shape SHALL be [[2⌊C/2⌋ − 1]] (merge, and the root collapses), and Scan SHALL return the remaining keys in order
+- WHEN INTEGER keys 1…C+1 are inserted in order, keys C+2, C+3, … are added until the right leaf holds C entries, and the lowest keys are then deleted one at a time, the delete that would leave the left leaf with ⌊C/2⌋ − 1 entries SHALL leave Shape [[2], [x, y]] with x, y ≥ ⌊C/2⌋ and x + y = ⌊C/2⌋ − 1 + C (redistribution), and Scan SHALL return the remaining keys in order
+- WHEN the four 1312-byte keys of Step 47's Shape [[2], [2, 2]] are deleted one at a time, each Scan SHALL return the remaining keys in order, Shape SHALL be [[1]] once one key remains, and Shape SHALL be [[0]] at the end
+- WHEN every entry of a tree holding 100000 INTEGER entries (three or more levels) is deleted in seeded random order, Shape SHALL be consistent after each of the first 2000 deletes and every 1000th delete after that, and the full Scan SHALL equal the model at every 10000th. The height SHALL never grow, the last delete SHALL leave Shape [[0]], and inserts SHALL work afterwards
+- WHEN half of 100000 INTEGER entries are deleted in seeded random order, a full Scan SHALL return the survivors in order, and 300 seeded random range Scans SHALL each equal the model (sibling links stay right after merges and redistributions)
+- WHEN 5000 entries share one value (distinct RIDs) and are deleted in seeded random order, after each delete a Scan of that value SHALL return exactly the remaining RIDs in RID order, and Shape SHALL stay consistent
+- WHEN a seeded random sequence of 100000 operations runs (55% insert, 35% delete of a held entry, 5% delete of an absent entry, 5% insert of a held entry) on an INTEGER tree with values from 0 to 50, a TEXT tree with keys of 0–1312 bytes, and a BOOLEAN tree: after every 1000 operations, the full Scan and 20 random range Scans SHALL equal the model, and Shape SHALL be consistent, with the minimum fill checked only for the INTEGER and BOOLEAN trees and no node but the root empty in the TEXT tree. Each call SHALL return a *dberr.ExecError exactly when the model expects one
+- WHEN every entry of a 50000-entry INTEGER tree is deleted and the same entries are inserted again in the same order, NumPages(File()) SHALL NOT exceed its value after the first round (freed pages are reused). At every Shape check in this step, NumPages SHALL be at most the most nodes Shape has shown in that test plus 1
+- WHEN any Delete returns, success or error, the pool's Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/index
+out of scope:
+- Using the tree from the engine (Step 50 on)
+- Returning freed pages to the pool or shrinking the file (the pool has no such API; freed pages are reused by the tree)
+- The scratch file and eviction (Phase 7)
+fix budget: 5
+models: default
+unspecified:
+- Whether an underflowing node merges or takes entries when both would satisfy the minimum, and which adjacent sibling it uses; the exact Shape wherever the lines above don't pin it
+- The minimum fill of nodes holding keys of different sizes, beyond "no node but the root is empty"
+
+## Step 49: Index definitions in the catalog, sharing the table namespace
+status: todo
+depends: 5, 6
+decisions: D-33, D-39, D-43, D-46
+mode: single
+goal: Record each index's name, table, column and method in the catalog, with index and table names in one namespace.
+notes: Follow the Phase 6 conventions (names bullet; decided by the user 2026-12-08). The catalog knows nothing about index structures. It keeps the definitions so the engine can find them, and so Phase 7 can persist them (D-30). Names (index, table, column) fold to lowercase. CreateIndex checks, in this order: the method (pinned by the planner, like CREATE TABLE's types, which come first), the table, the column, then the name (decision 3). The column message is the engine's unqualified `column "nope" does not exist`, not ColumnIndex's text. CreateTable checks an index's name at the same point as an existing table's, before the columns. DropTable removes the table's indexes, freeing their names. AddColumn leaves indexes alone. Indexes lists a table's indexes in creation order, which the engine uses for "the earliest created wins". IndexMethod is a closed set of typed constants; String's default names the number.
+files: internal/catalog/index.go, internal/catalog/catalog.go
+interface:
+- internal/catalog: type IndexMethod int
+- internal/catalog: const ( IndexHash IndexMethod = iota; IndexBTree )
+- internal/catalog: func (m IndexMethod) String() string
+- internal/catalog: type Index struct { Name string; Table string; Column string; Method IndexMethod }
+- internal/catalog: func (c *Catalog) CreateIndex(ix Index) error
+- internal/catalog: func (c *Catalog) Index(name string) (Index, error)
+- internal/catalog: func (c *Catalog) Indexes(table string) ([]Index, error)
+acceptance:
+- WHEN CreateIndex(Index{Name: "IDX_Users_Id", Table: "Users", Column: "ID", Method: IndexHash}) runs on a catalog holding users(id, name, age, city_id), it SHALL return nil. Indexes("USERS") SHALL then return [{idx_users_id users id IndexHash}], and Index("Idx_Users_Id") that Index. A second CreateIndex (idx_users_age on age, IndexBTree) SHALL come second in Indexes
+- WHEN one column gets several indexes with distinct names (HASH, HASH, BTREE), each SHALL succeed, and Indexes SHALL list them in creation order. Indexes of other tables SHALL NOT appear in this table's Indexes
+- WHEN CreateIndex fails, its Err SHALL be: for a missing table, a *dberr.BindError `bind error: table "nope" does not exist`; for a missing column, a *dberr.BindError `bind error: column "nope" does not exist` (lowercase, as with Column "NOPE"); for a name an index has, in any case and on any table, a *dberr.ExecError `exec error: index "idx_users_id" already exists`; for a name a table has, `exec error: table "cities" already exists`. Each SHALL store nothing: Indexes and Index are unchanged, and a name that failed stays free
+- WHEN CreateIndex has several faults, the first in the order method, table, column, name SHALL be reported: {Method: IndexMethod(7), Table: "nope"} → *dberr.ExecError `exec error: unknown index method 7`; {Name: "cities", Table: "nope"} → the table error; {Name: "idx_users_id", Table: "users", Column: "nope"} → the column error
+- WHEN CreateTable names an index in any case, it SHALL return a *dberr.ExecError `exec error: index "idx_users_id" already exists` and create nothing. The name is checked before the columns: CreateTable("idx_users_id", nil), and a CreateTable with that name and a repeated column, SHALL give the same error
+- WHEN DropTable drops a table with indexes, Index of each SHALL give a *dberr.BindError `bind error: index "<name>" does not exist`. Each name SHALL then be free for CreateIndex on another table and for CreateTable. A table created again under the dropped name SHALL have Indexes of len 0, and other tables' indexes SHALL be unchanged
+- WHEN an index's name is used as a table name, DropTable, Table and AddColumn SHALL return `bind error: table "idx_users_id" does not exist` and the index SHALL stay. TableNames SHALL NOT list index names
+- WHEN AddColumn adds a column to an indexed table, Indexes SHALL be unchanged, and CreateIndex on the new column SHALL succeed
+- WHEN Indexes names a missing table, it SHALL return a *dberr.BindError `bind error: table "nope" does not exist`. For a table without indexes it SHALL return len 0 and a nil error. Index("nope") SHALL return a *dberr.BindError `bind error: index "nope" does not exist`. Changing the slice or the struct returned SHALL NOT change the catalog
+- WHEN IndexMethod is used, IndexHash SHALL be 0 and IndexBTree 1, and String SHALL return "HASH", "BTREE", and for IndexMethod(7) "IndexMethod(7)"
+- WHEN 3000 seeded random calls of CreateTable, DropTable, AddColumn and CreateIndex run over names drawn from one small pool shared by tables, indexes and columns, in mixed case: each call's error type and Error(), and Indexes, Index and TableNames after it, SHALL equal the test's model of the rules above
+acceptance command: go test -count=1 ./internal/catalog
+out of scope:
+- Index structures and building them (Steps 46–48, 50)
+- Persisting the catalog (Phase 7, D-30)
+- DROP INDEX (GRAMMAR §5)
+fix budget: 3
+models: default
+
+## Step 50: CREATE INDEX through Execute, built from the table's existing rows
+status: todo
+depends: 46, 48, 49
+decisions: D-33, D-05, D-16, D-37, D-38, D-39, D-40, D-41, D-43, D-46
+mode: single
+goal: Run CREATE INDEX through Execute so that it builds a hash or B+ tree index over the table's current rows, checkable through Engine.IndexLookup.
+notes: Follow the Phase 4, 5 and 6 conventions (names, CREATE INDEX, key size and errors bullets; decided by the user 2026-12-08). CREATE INDEX runs under the write lock. It binds in the order table, column, name (catalog.CreateIndex's messages). It creates the structure in a new file of the engine's pool and scans the heap, inserting each row whose value isn't NULL: into a hash index the key value.Hash(v) with the row's RID, and into a B+ tree the entry (v, RID). A B+ tree value with index.KeySize(v) over index.MaxKeySize fails the statement with `exec error: index row size N exceeds maximum 1312 for index "<name>"`. On any failure nothing is left behind: no catalog entry, no structure, and the name stays free. The Result has Tag TagCreateIndex, Count 0, and Columns, Rows and Plan of len 0, as for any DDL. DROP TABLE drops the table's indexes (their pool files too) along with its heap. (IndexLookup) A Go API for tests (D-43), and the probe Step 52's IndexScan will use. It takes the read lock and finds the index in any case (catalog.Index's BindError otherwise). A NULL key returns no rows and a nil error. A key whose kind differs from the column's gives a *dberr.TypeError `cannot compare <COLUMN KIND> with <KEY KIND>`. Otherwise it returns the full rows (heap.Get with the current schema, so after ALTER the new columns read NULL) that the index's entries for key point to. A hash index returns only rows whose value compares equal to key (the recheck), and a B+ tree the rows of its entries with value key. Rows come in no particular order. Until Step 51, INSERT, UPDATE and DELETE don't maintain indexes, so no test may look an index up after DML that followed its CREATE INDEX.
+files: internal/engine/ddl.go, internal/engine/engine.go, internal/engine/index.go
+interface:
+- internal/engine: func (e *Engine) IndexLookup(index string, key value.Value) ([][]value.Value, error)
+acceptance:
+- WHEN battery lines 153 and 154 run on the battery fixture (lines 39–44), each SHALL give Tag TagCreateIndex, Err nil, Columns, Rows and Plan of len 0, and Count 0. IndexLookup("idx_users_id", Int(1000)) SHALL then return [[1000, 'Zoe', 30, NULL]]; IndexLookup("IDX_USERS_AGE", Int(30)) the rows of Ada and Zoe (D-37); Int(40) Cy's row; and Int(999) and Int(31) no rows. SELECT * FROM users, RowCount("users") and Table("users") SHALL be unchanged
+- WHEN CREATE INDEX runs on a table that already holds rows, the index SHALL cover each row whose value isn't NULL. The table is t(id INTEGER, s TEXT, f BOOLEAN) with 1000 rows across several pages, including duplicates, NULLs in each column, slots freed by DELETE and reused by INSERT, rows forwarded by a growing UPDATE (D-16), and TEXT values of 300 and 1312 bytes. For a HASH and a BTREE index on each column, IndexLookup of every value present and of 20 absent ones SHALL return the same multiset of rows as the test's model. The same SHALL hold for a HASH index on a second such table whose s also holds 100000-byte values. IndexLookup with a NULL key SHALL return no rows and a nil error
+- WHEN the table is empty, or the column was added by ALTER TABLE ADD COLUMN so that every row holds NULL, CREATE INDEX SHALL succeed and every IndexLookup SHALL return no rows
+- WHEN CREATE INDEX names a missing table, Err SHALL be a *dberr.BindError `bind error: table "nope" does not exist`. A missing column SHALL give `bind error: column "nope" does not exist` (`CREATE INDEX i ON users(NOPE) USING HASH;` too). The table comes before the column, and both before the name: `CREATE INDEX idx_users_id ON nope(nope) USING HASH;` → the table error; `CREATE INDEX users ON users(nope) USING HASH;` → the column error. In each case no index SHALL exist (IndexLookup("i", …) → `bind error: index "i" does not exist`), and the name SHALL stay free
+- WHEN a CREATE INDEX or CREATE TABLE name is taken, in any case, Err SHALL be a *dberr.ExecError and nothing SHALL change: a second index named idx_users_id, on any table or column → `exec error: index "idx_users_id" already exists`, and the first index still finds Zoe; `CREATE INDEX cities ON users(id) USING HASH;` → `exec error: table "cities" already exists`; `CREATE TABLE IDX_users_age (a INTEGER);` → `exec error: index "idx_users_age" already exists`, with no table created. `CREATE TABLE idx_users_age (a FOO);` SHALL give `type error: unknown type "foo"` (types come first)
+- WHEN a statement other than CREATE INDEX names an index as a table, it SHALL give `bind error: table "idx_users_id" does not exist`: DROP TABLE, ALTER TABLE ADD COLUMN, INSERT, UPDATE, DELETE, SELECT and `.plan`. DROP TABLE IF EXISTS idx_users_id SHALL give Err nil and leave the index working. Table("idx_users_id") and RowCount("idx_users_id") SHALL give the same BindError
+- WHEN one column gets several indexes (`CREATE INDEX h1 ON users(id) USING HASH; CREATE INDEX h2 ON users(id) USING HASH; CREATE INDEX b1 ON users(id) USING BTREE;`), each SHALL succeed, and IndexLookup through each SHALL return the same rows
+- WHEN DROP TABLE drops a table with indexes, IndexLookup of each SHALL give `bind error: index "<name>" does not exist`, and each name SHALL be free again for CREATE INDEX on another table and for CREATE TABLE. A table created again under the old name SHALL have no indexes (its old index names give the BindError) until a CREATE INDEX runs on it. Other tables' indexes SHALL be unchanged
+- WHEN ALTER TABLE ADD COLUMN runs on an indexed table, every index SHALL keep working, and IndexLookup SHALL return full rows in the new schema, with the new column NULL
+- WHEN CREATE INDEX … USING BTREE meets an existing value whose KeySize is over 1312 (one row's TEXT of 1313 bytes, or of 100000 bytes, with every other row short), Err SHALL be a *dberr.ExecError `exec error: index row size 1313 exceeds maximum 1312 for index "ib"` (`… size 100000 …`). No index SHALL exist and the name SHALL stay free; after that row is deleted, the same statement SHALL succeed. A value of exactly 1312 bytes SHALL be indexed. A HASH index on that column SHALL succeed with the 100000-byte value, find its row by the full value, and find nothing for a value that differs only in its last byte. The name comes first: an oversized value under a taken name SHALL give the name's ExecError
+- WHEN IndexLookup gets a key whose kind differs from the column's, it SHALL return a *dberr.TypeError `type error: cannot compare INTEGER with TEXT` (the column's type first) and no rows. An unknown index name, in any case, SHALL give `bind error: index "nope" does not exist`
+- WHEN 4 goroutines repeatedly run IndexLookup and SELECT * on the fixture's indexed users table, while 2 goroutines each run 25 rounds of creating, indexing, looking up and dropping tables only they use, the race detector SHALL report nothing. Every lookup on users SHALL return its fixed rows, and each goroutine's lookups SHALL return its own rows (D-41)
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Index maintenance by INSERT, UPDATE and DELETE, and their key-size errors (Step 51). Tests SHALL NOT assert IndexLookup results after an INSERT, UPDATE or DELETE that ran after the index was created, nor INSERT or UPDATE outcomes with values over 1312 bytes in a B+ tree-indexed column
+- Index scans in SELECT and `.plan` (Steps 52–53): SELECT results and Plans stay as Phase 5 gives them
+- Persisting index definitions and rebuilding indexes at startup (Phase 7, D-30/D-40)
+- DROP INDEX and CREATE INDEX IF NOT EXISTS (GRAMMAR §5: parse errors)
+fix budget: 3
+models: default
+supersedes:
+- internal/engine/execute_test.go: in TestScriptResultsInSourceOrderAndErrorsDontStop, rs[5] (`CREATE INDEX i ON a(x) USING HASH;`) SHALL be asserted with wantOK(t, rs[5], engine.TagCreateIndex) instead of `exec error: CREATE INDEX is not supported yet`. TestCreateIndexBatteryLine153 SHALL expect Err nil with Tag TagCreateIndex (its wantSchema check stays). TestCreateIndexMissingTable SHALL expect *dberr.BindError `bind error: table "nope" does not exist` with Tag TagCreateIndex (its wantNoTable and wantSchema checks stay)
+- internal/engine/battery_test.go: in TestBatterySections4To7, the loop asserting `exec error: CREATE INDEX is not supported yet` for lines 153 and 154 SHALL instead assert Err nil with Tag TagCreateIndex (the line 162, 164 and 166 plans stay until Steps 52–53). fzPinned SHALL drop `^exec error: CREATE INDEX is not supported yet$` and add `^exec error: index "[a-z_][a-z0-9_]*" already exists$`, which TestBatteryRandomScripts SHALL require to be matched at least once; the test-writer may extend fzGen so that it is (for example, by repeating an index name)
+- internal/cli/format_test.go: TestFormatEngineErrorsOfEachKind SHALL expect "CREATE INDEX\n" for its fifth statement
+- internal/cli/testdata/errors.out: line 9 SHALL become `CREATE INDEX` (errors.sql keeps an ExecError of its own on line 7). Lines 10–13 stay until Step 52
+unspecified:
+- What IndexLookup returns when another stored value has the same 64-bit value.Hash as the key. It must return no such row (the recheck), but no test can construct a collision, so a mutant that only removes the recheck may be claimed
+- Which size N the CREATE INDEX error reports when several rows hold values over 1312 bytes of different sizes (tests use one such row, or rows of one size)
+
+## Step 51: Index maintenance on INSERT, UPDATE and DELETE through the D-09 path, with the key-size check while planning
+status: todo
+depends: 50
+
+## Step 52: Index scans for single-table SELECT, shown in `.plan`
+status: todo
+depends: 51
+
+## Step 53: Index nested loop and index-aware join order
+status: todo
+depends: 52
+
+## Step 54: The indexes golden file and the Phase 6 checkpoint
+status: todo
+mode: checkpoint
+depends: 53
