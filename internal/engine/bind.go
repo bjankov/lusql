@@ -62,12 +62,18 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		if err != nil {
 			return err
 		}
+		name := scopeOf(ref)
+		for _, st := range sc {
+			if st.name == name {
+				return &dberr.BindError{Msg: fmt.Sprintf("table name %q specified more than once", name)}
+			}
+		}
 		offset := 0
 		if len(sc) > 0 {
 			last := sc[len(sc)-1]
 			offset = last.offset + len(last.table.Columns)
 		}
-		sc = append(sc, scopeTable{name: scopeOf(ref), table: t, offset: offset})
+		sc = append(sc, scopeTable{name: name, table: t, offset: offset})
 		b.tables = append(b.tables, boundTable{table: t, heap: heap})
 		return nil
 	}
@@ -130,10 +136,10 @@ func scopeOf(from ast.TableRef) string {
 
 // bindColumn returns the position in the combined row of the column ref
 // names, and that column. A qualified column resolves to the visible table
-// with that scope name, a bare one to the first visible table that has it.
-// A qualifier that is no visible table's scope name, or a column no
-// candidate table has, yields a *dberr.BindError naming the reference as
-// written, lowercase.
+// with that scope name, a bare one to the one visible table that has it.
+// A qualifier that is no visible table's scope name, a column no candidate
+// table has, or a bare column two or more visible tables have, yields a
+// *dberr.BindError naming the reference as written, lowercase.
 func bindColumn(sc scope, ref ast.ColumnRef) (int, catalog.Column, error) {
 	if ref.Table != "" {
 		for _, st := range sc {
@@ -148,12 +154,24 @@ func bindColumn(sc scope, ref ast.ColumnRef) (int, catalog.Column, error) {
 		}
 		return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("unknown table or alias %q", ref.Table)}
 	}
+	found := false
+	var pos int
+	var col catalog.Column
 	for _, st := range sc {
-		if idx, err := st.table.ColumnIndex(ref.Column); err == nil {
-			return st.offset + idx, st.table.Columns[idx], nil
+		idx, err := st.table.ColumnIndex(ref.Column)
+		if err != nil {
+			continue
 		}
+		if found {
+			return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("column %q is ambiguous", ref.Column)}
+		}
+		found = true
+		pos, col = st.offset+idx, st.table.Columns[idx]
 	}
-	return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", ref.Column)}
+	if !found {
+		return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", ref.Column)}
+	}
+	return pos, col, nil
 }
 
 // checkFits accepts v as a value of col when it is NULL or of col's kind;

@@ -234,6 +234,7 @@ func TestBatterySections8To9(t *testing.T) {
 	bErr[*dberr.TypeError](t, rs, 212, engine.TagCreateTable, `type error: unknown type "foo"`)
 	bErr[*dberr.TypeError](t, rs, 213, engine.TagUpdate, `type error: column "age" is INTEGER but the value is TEXT`)
 	bErr[*dberr.TypeError](t, rs, 214, engine.TagSelect, `type error: cannot compare INTEGER with TEXT`)
+	bErr[*dberr.BindError](t, rs, 215, engine.TagSelect, `bind error: column "name" is ambiguous`)
 	bErr[*dberr.BindError](t, rs, 216, engine.TagSelect, `bind error: column "nope" does not exist`)
 	bErr[*dberr.BindError](t, rs, 217, engine.TagSelect, `bind error: table "nope" does not exist`)
 	bErr[*dberr.ParseError](t, rs, 218, engine.TagNone, `parse error at 218:1: unexpected "SELET"`)
@@ -275,11 +276,9 @@ var fzPinned = []*regexp.Regexp{
 
 // fzOptional are the forms of fzPinned that TestBatteryRandomScripts allows
 // but doesn't require to be matched (Step 41: the joins message is gone from
-// SELECT and only rare `.plan`s keep it; Step 42 requires the other two).
+// SELECT and only rare `.plan`s keep it).
 var fzOptional = map[string]bool{
-	`^exec error: joins are not supported yet$`:                            true,
-	`^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$`:                 true,
-	`^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$`: true,
+	`^exec error: joins are not supported yet$`: true,
 }
 
 type fzGen struct {

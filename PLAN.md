@@ -1639,7 +1639,7 @@ unspecified:
 - What a SELECT whose FROM/JOIN list repeats a scope name does (Step 42 pins `bind error: table name "u" specified more than once`). Execute must not panic, and any Err must match a Phase 4 or Phase 5 form
 
 ## Step 42: Ambiguous columns and repeated scope names in joins
-status: todo
+status: done
 depends: 41
 decisions: D-46, D-13
 mode: single
