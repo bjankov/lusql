@@ -70,6 +70,15 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   Phase 5, when a nested-loop join re-opens its inner input (D-08), test
   a sorted inner input read twice. If ORDER BY ever takes expressions
   that can mix kinds, test that the TypeError comes back.
+- **Steps 34–35 · `internal/engine/expr.go` runtime type errors**:
+  `cmpExpr.eval` passes on value.Compare's `cannot compare kind …`, and
+  `truthOf` returns `condition must be BOOLEAN, got kind %d`. Neither
+  message is in the Phase 4 table, and both print kind numbers.
+  *Fine for now:* Step 35's checker rejects every mistyped WHERE before
+  a row is read, so both paths are unreachable. *Close it:* in Phase 5,
+  make sure JOIN … ON goes through the same checker, and test a mistyped
+  ON on an empty table. Any new place expressions appear needs the same
+  check.
 - **Step 20 · `internal/tokenizer/tokenizer.go` `next`**: a truncated
   multi-byte sequence (a lone `"\xc3"`) becomes one Illegal token per
   byte. Only the random test reaches it, and it checks general rules, not
