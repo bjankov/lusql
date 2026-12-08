@@ -1472,6 +1472,7 @@ fix budget: 3
 models: default
 
 ## Step 40: The CLI: script mode, REPL and `.exit;`/EOF
+status: done
 depends: 39
 decisions: D-44, D-45, D-46, D-43
 mode: single

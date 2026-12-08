@@ -1,0 +1,192 @@
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 4
+INSERT 3
+INSERT 4
+CREATE TABLE
+INSERT 1
+ALTER TABLE
+a | b | c
+--+---+-----
+1 | x | NULL
+(1 row)
+INSERT 1
+INSERT 1
+a | b | c
+--+---+-----
+2 | y | true
+(1 row)
+DROP TABLE
+DROP TABLE
+id   | name | age  | city_id
+-----+------+------+--------
+1    | Ada  | 30   | 10
+2    | Ben  | NULL | 10
+3    | Cy   | 40   | 20
+1000 | Zoe  | 30   | NULL
+(4 rows)
+age  | name
+-----+-----
+30   | Ada
+NULL | Ben
+40   | Cy
+30   | Zoe
+(4 rows)
+name | age
+-----+----
+Cy   | 40
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+1000 | Zoe  | 30  | NULL
+(2 rows)
+id | name | age | city_id
+---+------+-----+--------
+3  | Cy   | 40  | 20
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+1000 | Zoe  | 30  | NULL
+(2 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+1000 | Zoe  | 30  | NULL
+(2 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(3 rows)
+id | name | age | city_id
+---+------+-----+--------
+1  | Ada  | 30  | 10
+(1 row)
+id   | name | age  | city_id
+-----+------+------+--------
+2    | Ben  | NULL | 10
+3    | Cy   | 40   | 20
+1000 | Zoe  | 30   | NULL
+(3 rows)
+id | name | age  | city_id
+---+------+------+--------
+1  | Ada  | 30   | 10
+2  | Ben  | NULL | 10
+(2 rows)
+id | name | age  | city_id
+---+------+------+--------
+1  | Ada  | 30   | 10
+2  | Ben  | NULL | 10
+3  | Cy   | 40   | 20
+(3 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+1000 | Zoe  | 30  | NULL
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(2 rows)
+id | name | age | city_id
+---+------+-----+--------
+1  | Ada  | 30  | 10
+(1 row)
+id | name | age  | city_id
+---+------+------+--------
+1  | Ada  | 30   | 10
+2  | Ben  | NULL | 10
+3  | Cy   | 40   | 20
+(3 rows)
+id | name | age | city_id
+---+------+-----+--------
+1  | Ada  | 30  | 10
+3  | Cy   | 40  | 20
+(2 rows)
+id | name | age | city_id
+---+------+-----+--------
+1  | Ada  | 30  | 10
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1000 | Zoe  | 30  | NULL
+(1 row)
+id | name | age | city_id
+---+------+-----+--------
+(0 rows)
+id | name | age  | city_id
+---+------+------+--------
+2  | Ben  | NULL | 10
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(3 rows)
+id   | name | age  | city_id
+-----+------+------+--------
+1    | Ada  | 30   | 10
+2    | Ben  | NULL | 10
+3    | Cy   | 40   | 20
+1000 | Zoe  | 30   | NULL
+(4 rows)
+name | age
+-----+----
+Ada  | 30
+Zoe  | 30
+Cy   | 40
+(3 rows)
+INSERT 1
+UPDATE 1
+DELETE 1
+UPDATE 0
+DELETE 0
+INSERT 1
+UPDATE 1
+INSERT 1
+UPDATE 4
+UPDATE 1
+id | name | age | city_id
+---+------+-----+--------
+3  | Cy   | 40  | 20
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1000 | Zed  | 31  | NULL
+(1 row)
+DELETE 1
+id | name | age | city_id
+---+------+-----+--------
+(0 rows)
+CREATE TABLE
+INSERT 2
+a | b
+--+--
+(0 rows)
+INSERT 1
+name
+--------
+L'Aquila
+(1 row)
+CREATE TABLE
+exec error: table "t" already exists
+DROP TABLE
+bind error: table "nope" does not exist
+exec error: column "a" specified more than once in table "t"
+type error: unknown type "foo"
+type error: column "age" is INTEGER but the value is TEXT
+type error: cannot compare INTEGER with TEXT
+bind error: column "nope" does not exist
+bind error: table "nope" does not exist
+parse error at 120:1: unexpected "SELET"
+bind error: INSERT row 1 has 2 values, expected 4
+type error: column "id" is INTEGER but the value is TEXT
+DELETE 5
+id | name | age | city_id
+---+------+-----+--------
+(0 rows)
