@@ -421,7 +421,7 @@ func TestScriptResultsInSourceOrderAndErrorsDontStop(t *testing.T) {
 	wantErr[*dberr.TypeError](t, rs[2], engine.TagCreateTable, `type error: unknown type "foo"`)
 	wantErr[*dberr.ExecError](t, rs[3], engine.TagCreateTable, `exec error: table "a" already exists`)
 	wantErr[*dberr.ExecError](t, rs[4], engine.TagAlterTable, `exec error: column "x" of table "a" already exists`)
-	wantErr[*dberr.ExecError](t, rs[5], engine.TagCreateIndex, `exec error: CREATE INDEX is not supported yet`)
+	wantOK(t, rs[5], engine.TagCreateIndex)
 	wantOK(t, rs[6], engine.TagAlterTable)
 	wantOK(t, rs[7], engine.TagCreateTable)
 	wantSchema(t, e, "a", cols("x", value.KindInt, "w", value.KindBool))
@@ -578,15 +578,15 @@ func TestExitAfterErrorsAndBeforeUnterminated(t *testing.T) {
 func TestCreateIndexBatteryLine153(t *testing.T) {
 	e := engine.New()
 	mustOK(t, e, batteryLine(t, 39))
-	wantErr[*dberr.ExecError](t, one(t, e, batteryLine(t, 153)), engine.TagCreateIndex, `exec error: CREATE INDEX is not supported yet`)
+	wantOK(t, one(t, e, batteryLine(t, 153)), engine.TagCreateIndex)
 	wantSchema(t, e, "users", usersCols)
 }
 
 func TestCreateIndexMissingTable(t *testing.T) {
 	e := engine.New()
 	mustOK(t, e, "CREATE TABLE t (a INTEGER);")
-	wantErr[*dberr.ExecError](t, one(t, e, "CREATE INDEX i ON nope(a) USING BTREE;"), engine.TagCreateIndex,
-		`exec error: CREATE INDEX is not supported yet`)
+	wantErr[*dberr.BindError](t, one(t, e, "CREATE INDEX i ON nope(a) USING BTREE;"), engine.TagCreateIndex,
+		`bind error: table "nope" does not exist`)
 	wantNoTable(t, e, "nope")
 	wantNoTable(t, e, "i")
 	wantSchema(t, e, "t", cols("a", value.KindInt))

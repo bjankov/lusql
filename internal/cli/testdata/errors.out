@@ -6,7 +6,7 @@ type error: column "a" is INTEGER but the value is TEXT
 type error: cannot compare TEXT with INTEGER
 exec error: table "t" already exists
 bind error: INSERT row 1 has 3 values, expected 2
-exec error: CREATE INDEX is not supported yet
+CREATE INDEX
 Project t.a, t.b
   Sort t.b DESC
     Filter t.a = 1

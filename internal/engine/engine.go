@@ -43,14 +43,17 @@ type Result struct {
 	Err     error
 }
 
-// Engine is one database: a catalog, one heap per table in an in-memory
-// pool, each table's live row count and the statement log, guarded by one
+// Engine is one database: a catalog, one heap per table and one structure
+// per index in an in-memory pool, each table's live row count and the statement log, guarded by one
 // engine-wide read/write lock (D-41).
 type Engine struct {
 	mu    sync.RWMutex
 	cat   *catalog.Catalog
 	pool  *storage.Pool
 	heaps map[string]*storage.Heap // keyed by lowercase table name
+	// indexes holds each index's structure, keyed by lowercase index name;
+	// the catalog holds the definitions.
+	indexes map[string]structure
 	// counts is derived state (D-40): each heap's live rows, kept by the
 	// changes applied after COMMIT (D-09 step 4), never persisted.
 	counts map[storage.FileID]int
@@ -60,11 +63,12 @@ type Engine struct {
 // New returns an empty engine.
 func New() *Engine {
 	return &Engine{
-		cat:    catalog.New(),
-		pool:   storage.NewMemPool(),
-		heaps:  map[string]*storage.Heap{},
-		counts: map[storage.FileID]int{},
-		log:    wal.NewMem(),
+		cat:     catalog.New(),
+		pool:    storage.NewMemPool(),
+		heaps:   map[string]*storage.Heap{},
+		indexes: map[string]structure{},
+		counts:  map[storage.FileID]int{},
+		log:     wal.NewMem(),
 	}
 }
 
@@ -132,7 +136,7 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.CreateIndex:
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return Result{Tag: TagCreateIndex, Err: notSupported("CREATE INDEX")}
+		return Result{Tag: TagCreateIndex, Err: e.createIndex(s)}
 	case ast.Insert:
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -163,12 +167,6 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	default:
 		panic(fmt.Sprintf("unhandled node %T", s))
 	}
-}
-
-// notSupported is the Phase 4 ExecError for a statement kind that doesn't
-// run yet.
-func notSupported(what string) error {
-	return &dberr.ExecError{Msg: what + " is not supported yet"}
 }
 
 // table returns the named table's schema and its heap. A missing table

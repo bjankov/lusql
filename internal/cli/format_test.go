@@ -427,7 +427,7 @@ func TestFormatEngineErrorsOfEachKind(t *testing.T) {
 		"exec error: table \"t\" already exists\n",
 		"bind error: table \"nope\" does not exist\n",
 		"type error: cannot compare INTEGER with TEXT\n",
-		"exec error: CREATE INDEX is not supported yet\n",
+		"CREATE INDEX\n",
 	}
 	if len(rs) != len(want) {
 		t.Fatalf("got %d results, want %d", len(rs), len(want))

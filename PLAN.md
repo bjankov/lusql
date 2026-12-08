@@ -2120,7 +2120,7 @@ fix budget: 3
 models: default
 
 ## Step 50: CREATE INDEX through Execute, built from the table's existing rows
-status: todo
+status: done
 depends: 46, 48, 49
 decisions: D-33, D-05, D-16, D-37, D-38, D-39, D-40, D-41, D-43, D-46
 mode: single

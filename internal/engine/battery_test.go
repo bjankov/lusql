@@ -186,7 +186,7 @@ func TestBatterySections4To7(t *testing.T) {
 		wantColumns(t, r.Columns, c.cols...)
 	}
 	for _, l := range []int{153, 154} {
-		bErr[*dberr.ExecError](t, rs, l, engine.TagCreateIndex, "exec error: CREATE INDEX is not supported yet")
+		bOK(t, rs, l, engine.TagCreateIndex)
 	}
 	bUsers(t, rs, 156, uZoe)
 	bUsers(t, rs, 157, uAda, uCy, uZoe)
@@ -259,7 +259,7 @@ var fzPinned = []*regexp.Regexp{
 	regexp.MustCompile(`^exec error: table "[a-z_][a-z0-9_]*" already exists$`),
 	regexp.MustCompile(`^exec error: column "[a-z_][a-z0-9_]*" specified more than once in table "[a-z_][a-z0-9_]*"$`),
 	regexp.MustCompile(`^exec error: column "[a-z_][a-z0-9_]*" of table "[a-z_][a-z0-9_]*" already exists$`),
-	regexp.MustCompile(`^exec error: CREATE INDEX is not supported yet$`),
+	regexp.MustCompile(`^exec error: index "[a-z_][a-z0-9_]*" already exists$`),
 	regexp.MustCompile(`^bind error: table "[a-z_][a-z0-9_]*" does not exist$`),
 	regexp.MustCompile(`^bind error: column "([a-z_][a-z0-9_]*\.)?[a-z_][a-z0-9_]*" does not exist$`),
 	regexp.MustCompile(`^bind error: unknown table or alias "[a-z_][a-z0-9_]*"$`),
