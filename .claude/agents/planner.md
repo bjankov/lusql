@@ -27,7 +27,7 @@ DECISIONS.md fixes. The implementer owns those.
     ## Step <N>: <title>
     depends: <step numbers, or none>
     decisions: <D-numbers this step implements, or none>
-    mode: single | council
+    mode: single | council | checkpoint
     goal: <one sentence>
     files: <paths this step creates or changes>
     interface:

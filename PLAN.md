@@ -1730,10 +1730,9 @@ supersedes:
 - internal/engine/join_test.go: TestJoinPlanNotYet (Step 41) SHALL be deleted; this step's lines replace it
 
 ## Step 45: The joins golden file and the Phase 5 checkpoint
-status: blocked
 depends: 44
 decisions: D-45, D-46, D-11, D-10
-mode: single
+mode: checkpoint
 goal: Pin Phase 5's printed output in a joins golden file, and check the whole phase with the battery and random scripts.
 notes: The Phase 4 golden rules apply (decided by the user 2026-12-07): the test-writer writes joins.out by hand from the spec, every query returns at most one row or has an ORDER BY with no ties among its printed rows, nothing is sorted and there is no -update flag. joins.sql starts with battery lines 39–44. Step 39's TestGolden and Step 40's TestRunScriptGolden glob internal/cli/testdata/*.sql, so they pick it up unchanged. The battery golden file (internal/cli/testdata/battery.sql, Step 40) stays as it is: it leaves out sections 4–5 and line 215. The random-script test is new and goes in a new file (it may copy Step 38's generator); Step 38's test is not changed. No engine change is expected: the implementer changes engine code only where a failing test shows a bug.
 files: internal/cli/testdata/joins.sql, internal/cli/testdata/joins.out (both written by the test-writer); engine files only if a test exposes a bug

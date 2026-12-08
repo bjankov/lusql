@@ -63,6 +63,10 @@ Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
    the test files the report names, and allows 2 such rounds per step. The
    verifier checks that no fixed test was weakened. Before this, one wrong
    test meant blocking and rerunning the whole step (steps 13 and 15).
+   **Checkpoint steps** (`mode: checkpoint`, added 2026-12-08 after Step 45
+   blocked) only add tests over existing code, so passing at once is expected:
+   the implementer runs only if the gate fails, and the verifier is told no
+   failing run vouches for the tests.
 4. **Mutation gate**: Gremlins mutates the lines changed since the step's
    base. Surviving mutants go back to the test-writer (up to 2 rounds), which
    adds tests or claims a mutant equivalent in `equivalent.json` (max 3).

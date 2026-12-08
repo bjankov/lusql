@@ -58,6 +58,9 @@ before they ship. A blocked step becomes a new case: objective failures go
 straight into cases.md, judgement calls into pending.md for you.
 
 Limits (on purpose): steps run one at a time; mode: council runs the normal flow.
+mode: checkpoint is for steps that only add tests over code that already exists
+(golden files, battery reruns): its tests are expected to pass at once, and the
+implementer runs only if one fails, because then a test has found a real bug.
 """
 import argparse
 import asyncio
@@ -248,7 +251,7 @@ def parse_plan(text):
         for d in s.depends:
             if d not in steps:
                 errors.append(f"Step {s.n} depends on missing step {d}")
-        if s.mode not in ("single", "council"):
+        if s.mode not in ("single", "council", "checkpoint"):
             errors.append(f"Step {s.n} has unknown mode '{s.mode}'")
         if s.status not in ("todo", "done", "blocked"):
             errors.append(f"Step {s.n} has unknown status '{s.status}'")
@@ -1825,6 +1828,13 @@ async def run_verifier(step, n, base, wd, log, rel, earlier=(), label="verifier"
         + (f"An earlier verifier run failed the step with these findings, and the implementer "
            f"has since changed the code: {'; '.join(earlier)}. Check that each is fixed, then "
            f"check the whole step again as above. " if earlier else "")
+        + (f"This is a checkpoint step (`mode: checkpoint`): its tests were written over code "
+           f"that already existed, and passed against it"
+           + (" without an implementer run" if not log.stats.get("impl_rounds") else "")
+           + f". So no failing run vouches for them: for each acceptance line, check that a "
+           f"test would fail if the behaviour it names were wrong (e.g. a golden .out file "
+           f"that matches the spec, not just the current output). "
+           if step.mode == "checkpoint" else "")
         + f"Also fail it if tests added to catch mutants assert implementation quirks "
         f"rather than behaviour the step specifies. End your reply with one JSON object: "
         f'{{"pass": true|false, "findings": ["..."]}}'
@@ -1870,6 +1880,11 @@ async def run_step(step, home):
             f"lines of earlier steps' tests only as the step's `supersedes:` field says; "
             f"any other such change blocks the step. If blocked, write "
             f"{rel('questions.md')} and stop."
+            + (f"\n\nThis is a checkpoint step (`mode: checkpoint`): the code it checks "
+               f"already exists, so your tests are expected to pass against it. Write them "
+               f"from the spec all the same, never from what the code does. If one fails, "
+               f"keep it only if the spec says the code is wrong: the implementer then "
+               f"fixes the code." if step.mode == "checkpoint" else "")
             + lessons_block("test-writer")
         ), log, "test-writer", model=step.models.get("test-writer"))
         files = checkpoint("test-writer", n, "test-writer", log)
@@ -1881,17 +1896,24 @@ async def run_step(step, home):
         if not re.search(r"^## Interface", notes.read_text(encoding="utf-8"), re.MULTILINE):
             raise StepBlocked("tests.md has no '## Interface' section")
         ok, out = run_tests()
-        if ok:
+        if ok and step.mode != "checkpoint":
             # Tests for code that doesn't exist must fail. Passing means they
             # weren't collected, or don't test the new behaviour.
             raise StepBlocked("new tests pass before any implementation: they weren't "
                               "collected, or they don't test the new behaviour")
+        if step.mode == "checkpoint":
+            # The code exists, so the tests should pass. The full gate (with the
+            # acceptance command) decides whether the implementer is needed.
+            ok, out = run_gate(step)
+            log("checkpoint: the new tests pass against the existing code; no implementer run"
+                if ok else "checkpoint: the gate fails, so a test found a bug; the implementer fixes it")
 
-        # 2. Implement until the tests pass.
+        # 2. Implement until the tests pass (a checkpoint whose gate passes skips this).
         budget = step.fix_budget or DEFAULT_FIX_BUDGET
         log.stats["fix_budget"] = budget
+        log.stats.setdefault("impl_rounds", 0)
         test_fixes = 0
-        for r in range(1, budget + 1):
+        for r in range(1, (0 if step.mode == "checkpoint" and ok else budget) + 1):
             await run_agent("implementer", (
                 f"Your step from PLAN.md:\n\n{step.text}\n\n"
                 f"Tests for it are listed in {rel('tests.md')}. Match the package paths "
@@ -1921,7 +1943,8 @@ async def run_step(step, home):
             if ok:
                 break
         else:
-            raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
+            if not ok:
+                raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
 
         # 3. Mutation gate. The implementer writes no tests, so every mutant
         #    has to be caught by the independent tests.

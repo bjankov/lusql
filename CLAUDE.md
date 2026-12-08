@@ -56,7 +56,9 @@ step in its task message. Do that step only. Later steps will be handled by
 later runs, so don't start on them.
 
 Each step in PLAN.md also names its files, its decisions, an **acceptance
-command** and a **fix budget**. The implementer is done only when both
+command** and a **fix budget**. A step with `mode: checkpoint` only adds tests
+over code that already exists (golden files, battery reruns): its tests are
+expected to pass at once, and the implementer runs only if one fails. The implementer is done only when both
 `./scripts/run_tests.sh` and the acceptance command pass; the fix budget is
 how many implementer rounds the step gets before it's blocked.
 
