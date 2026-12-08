@@ -2195,7 +2195,7 @@ unspecified:
 - What IndexLookup returns when another stored value has the same 64-bit value.Hash as the key: it must return no such row, but no test can construct a collision, so a mutant that only removes the recheck may be claimed (as in Step 50)
 
 ## Step 52: Index scans for single-table SELECT, shown in `.plan`
-status: todo
+status: blocked
 depends: 51
 decisions: D-12, D-08, D-05, D-13, D-33, D-37, D-38, D-45, D-46
 mode: single
