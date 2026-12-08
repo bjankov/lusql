@@ -103,3 +103,9 @@ Retrospective after step 35: lessons unchanged.
 
 ## 2026-12-08 11:51
 - **For you:** step 39 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-39/questions.md).
+
+## 2026-12-08 11:52
+Retrospective after step 39: lessons updated to a2e7d4dd: added ['L8'], removed none, revised none.
+- **For you:** Step 39 is still blocked on .work/step-39/questions.md: should the unknown-Kind error from Format (internal/cli/format.go:71) contain `row k` (counted from 1), the same as the row-width error you pinned in eb76be5? If yes, add a 'decided' line to the step and the test-writer will add cases. If no, the mutant k+1→k-1 can't be caught or claimed equivalent, so the gate needs a way to accept it.
+- **For you:** Steps 18, 21 and 39 all blocked because a mutant or a check touched behaviour the spec left open on purpose (a defensive bound, error-message details). There is still no plan field or gate rule for 'deliberately unspecified', so each case costs a blocked attempt. This repeats the step-18 flag: consider letting a step mark error-text details or defensive checks as unspecified, and letting the mutation gate accept survivors on those lines.
+- **For you:** Steps 31–39 were planned before the new planner lesson about error text existed, so it won't reach them. Consider checking the remaining steps whose errors carry row numbers, positions or user input in their text, and stating those details before the steps run.
