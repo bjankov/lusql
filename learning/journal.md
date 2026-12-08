@@ -112,3 +112,6 @@ Retrospective after step 39: lessons updated to a2e7d4dd: added ['L8'], removed 
 
 ## 2026-12-08 14:05
 Evals: test-writer: 6/6 pass (prompt or lessons changed); verifier: 2/2 pass (prompt or lessons changed).
+
+## 2026-12-08 15:07
+Lessons update a2e7d4dd was kept: penalty 1.20 per step over steps 39–43 with it, vs 2.50 over steps 36–39 before (lower is better).
