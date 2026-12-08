@@ -40,6 +40,10 @@ func (e *Engine) update(s ast.Update) (int, error) {
 		}
 	}
 	cols := kinds(t)
+	ixs, err := e.tableIndexes(t)
+	if err != nil {
+		return 0, err
+	}
 	batch, err := heap.Begin()
 	if err != nil {
 		return 0, storageErr(err)
@@ -71,12 +75,15 @@ func (e *Engine) update(s ast.Update) (int, error) {
 		if err != nil {
 			return 0, e.abort(batch, storageErr(err))
 		}
+		if err := checkKeys(ixs, row); err != nil {
+			return 0, e.abort(batch, err)
+		}
 		if err := e.log.Append(wal.Record{File: heap.File(), Data: change.Encode()}); err != nil {
 			return 0, e.abort(batch, err)
 		}
 		n++
 	}
-	if err := e.commit(heap, batch); err != nil {
+	if err := e.commit(heap, batch, cols, ixs); err != nil {
 		return 0, err
 	}
 	return n, nil

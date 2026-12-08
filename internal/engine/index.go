@@ -16,6 +16,11 @@ import (
 type structure interface {
 	// insert adds the entry for a non-NULL value v of the row at rid.
 	insert(v value.Value, rid storage.RID) error
+	// remove deletes the entry for a non-NULL value v of the row at rid.
+	remove(v value.Value, rid storage.RID) error
+	// check reports whether a non-NULL value v can be inserted: a B+ tree
+	// rejects a key over index.MaxKeySize, a hash index accepts any value.
+	check(v value.Value) error
 	// candidates returns the RIDs of the entries for a non-NULL key of the
 	// column's kind. A hash index may return rows of other values with the
 	// same hash, so the caller rechecks each row (D-05).
@@ -33,6 +38,16 @@ func (x hashIndex) insert(v value.Value, rid storage.RID) error {
 	}
 	return x.h.Insert(k, rid)
 }
+
+func (x hashIndex) remove(v value.Value, rid storage.RID) error {
+	k, err := value.Hash(v)
+	if err != nil {
+		return err
+	}
+	return x.h.Delete(k, rid)
+}
+
+func (hashIndex) check(value.Value) error { return nil }
 
 func (x hashIndex) candidates(key value.Value) ([]storage.RID, error) {
 	k, err := value.Hash(key)
@@ -52,10 +67,21 @@ type btreeIndex struct {
 }
 
 func (x btreeIndex) insert(v value.Value, rid storage.RID) error {
+	if err := x.check(v); err != nil {
+		return err
+	}
+	return x.t.Insert(v, rid)
+}
+
+func (x btreeIndex) remove(v value.Value, rid storage.RID) error {
+	return x.t.Delete(v, rid)
+}
+
+func (x btreeIndex) check(v value.Value) error {
 	if n := index.KeySize(v); n > index.MaxKeySize {
 		return &dberr.ExecError{Msg: fmt.Sprintf("index row size %d exceeds maximum %d for index %q", n, index.MaxKeySize, x.name)}
 	}
-	return x.t.Insert(v, rid)
+	return nil
 }
 
 func (x btreeIndex) candidates(key value.Value) ([]storage.RID, error) {
@@ -124,6 +150,46 @@ func (e *Engine) createIndex(s ast.CreateIndex) error {
 		return err
 	}
 	e.indexes[s.Name] = st
+	return nil
+}
+
+// tableIndex is one index of a table as maintenance sees it: its structure
+// and the position of its column in the table's rows.
+type tableIndex struct {
+	st  structure
+	pos int
+}
+
+// tableIndexes returns t's indexes in creation order.
+func (e *Engine) tableIndexes(t catalog.Table) ([]tableIndex, error) {
+	defs, err := e.cat.Indexes(t.Name)
+	if err != nil {
+		return nil, err
+	}
+	ixs := make([]tableIndex, len(defs))
+	for i, def := range defs {
+		pos, err := t.ColumnIndex(def.Column)
+		if err != nil {
+			return nil, err
+		}
+		st, ok := e.indexes[def.Name]
+		if !ok {
+			return nil, &dberr.ExecError{Msg: fmt.Sprintf("index %q has no structure", def.Name)}
+		}
+		ixs[i] = tableIndex{st: st, pos: pos}
+	}
+	return ixs, nil
+}
+
+// checkKeys checks a planned row image against ixs before COMMIT (D-09
+// step 1): the first index, in creation order, that rejects the row's value
+// gives the error. A NULL's KeySize is 0, so no index rejects it.
+func checkKeys(ixs []tableIndex, row []value.Value) error {
+	for _, ix := range ixs {
+		if err := ix.st.check(row[ix.pos]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

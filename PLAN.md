@@ -2160,7 +2160,7 @@ unspecified:
 - Which size N the CREATE INDEX error reports when several rows hold values over 1312 bytes of different sizes (tests use one such row, or rows of one size)
 
 ## Step 51: Index maintenance on INSERT, UPDATE and DELETE through the D-09 path, with the key-size check while planning
-status: todo
+status: done
 depends: 50
 decisions: D-09, D-05, D-16, D-17, D-37, D-38, D-40, D-41, D-46
 mode: single

@@ -23,11 +23,16 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 			return 0, err
 		}
 	}
+	cols := kinds(t)
+	ixs, err := e.tableIndexes(t)
+	if err != nil {
+		return 0, err
+	}
 	batch, err := heap.Begin()
 	if err != nil {
 		return 0, storageErr(err)
 	}
-	cur := heap.Scan(kinds(t))
+	cur := heap.Scan(cols)
 	defer cur.Close()
 	n := 0
 	for {
@@ -56,7 +61,7 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 		}
 		n++
 	}
-	if err := e.commit(heap, batch); err != nil {
+	if err := e.commit(heap, batch, cols, ixs); err != nil {
 		return 0, err
 	}
 	return n, nil
