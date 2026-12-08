@@ -1500,3 +1500,254 @@ out of scope:
 - Joins, indexes and their golden files (Phases 5–6)
 fix budget: 3
 models: default
+
+## Phase 5 conventions
+
+Phase 5 (joins, grade 3, Steps 41–45). The Phase 4 conventions still apply;
+this section adds to them and says where it replaces them. Step notes point
+here as "the Phase 5 conventions". Everything below was decided by the user
+2026-12-08, except where a bullet says the planner pinned it at the user's
+request.
+
+- **What the phase builds.** The plain nested-loop join (D-10's first half)
+  and join order by table size (D-11's "the smaller table goes on the inner
+  side"). Index nested loop (D-10's second half) and "the indexed table goes
+  inner" (D-11) move to Phase 6, once indexes exist. CREATE INDEX stays
+  `exec error: CREATE INDEX is not supported yet` throughout Phase 5.
+- **Scope names.** Each table in FROM and JOIN is known by its scope name:
+  its alias, or its name when it has no alias (GRAMMAR §3). The scope names
+  of one SELECT must all differ, otherwise `table name "u" specified more
+  than once`. A table may appear more than once under distinct scope names:
+  `users a JOIN users b` and `users JOIN users u` (scopes `users` and `u`)
+  are allowed.
+- **Column resolution.** What a reference can see: the select list, WHERE
+  and ORDER BY see every table; an ON sees the FROM table and the JOIN tables
+  up to and including its own JOIN's table. A qualified column resolves to
+  the visible table with that scope name; a qualifier that is no visible
+  table's scope name gives `unknown table or alias "c"`, and a column that
+  table lacks gives `column "c.x" does not exist`. A bare column resolves to
+  the one visible table that has it: none gives `column "x" does not
+  exist`, two or more give `column "x" is ambiguous` (a table appearing
+  twice counts twice).
+- **Semantics.** Inner join only. A combined row is one row from each table
+  in FROM/JOIN. It is in the result once for each such combination for
+  which every ON and the WHERE are TRUE; FALSE and UNKNOWN drop it, so NULL
+  join keys never match (three-valued logic, GRAMMAR §3).
+- **Output.** `Result.Columns` holds bare column names in select-list
+  order, as in Phase 4: `SELECT u.name, c.name` gives the header
+  `name | name`. `SELECT *` gives every column of each table in FROM/JOIN
+  written order, whatever the physical join order. The Phase 4 result-order
+  rule applies unchanged: without ORDER BY, tests compare rows as multisets.
+- **Operators (D-08).** A left-deep tree of NestedLoopJoin nodes: the outer
+  child is the tree so far, the inner child is one table's SeqScan, which
+  the join re-opens and reads whole for each outer row (never buffered).
+  WHERE is one Filter above the whole join tree (no predicate pushdown).
+  The chain is Project, Sort (with ORDER BY), Filter (with WHERE), then the
+  join tree. Steps 41–43 join in written order (FROM outermost).
+- **Join order (D-11; Step 44).** On every execution (D-13) the tables are
+  ordered by their current row count, descending (largest outermost,
+  smallest innermost); equal counts keep the written order. Each ON is
+  evaluated at the lowest join where every table it references is present;
+  an ON that references no table goes to the first (lowest) join. Several
+  ONs on one join are combined with AND in written order. The physical
+  order never changes what a SELECT returns.
+- **Row counts (D-40; Step 43).** Per-table live row counts are derived
+  state: never persisted, kept current by INSERT, UPDATE and DELETE through
+  the D-09 path, so a statement that aborts changes nothing. Pinned by the
+  planner at the user's request (2026-12-08): tests read them through
+  `func (e *Engine) RowCount(table string) (int, error)`.
+- **`.plan` (Step 44).** A join node prints `NestedLoopJoin <condition>`,
+  with the condition in the Phase 4 SQL-form expression printing (an OR
+  that is an operand of the combining AND gets parentheses), then its outer
+  child and then its inner child, each indented two spaces more. Pinned by
+  the planner at the user's request (2026-12-08): a join on which no ON
+  lands prints `NestedLoopJoin` alone, with no trailing space. Every column
+  is qualified by its own table's scope name. Battery line 166 on the
+  fixture prints:
+
+      Project u.name, o.total
+        NestedLoopJoin o.user_id = u.id
+          SeqScan orders o
+          SeqScan users u
+
+  In Steps 41–43, a `.plan` of a SELECT with a JOIN binds and type-checks
+  like the SELECT and, if that succeeds, gives Plan of len 0 and
+  `exec error: joins are not supported yet`.
+- **Errors (D-46).** The Phase 4 table still holds, with these changes
+  (the random-script tests match names with `[a-z_][a-z0-9_]*`):
+
+  | Kind | Msg (after the prefix) | Where |
+  |---|---|---|
+  | BindError | `column "name" is ambiguous` | a bare column that two or more visible tables have (Step 42) |
+  | BindError | `table name "u" specified more than once` | a FROM/JOIN list that repeats a scope name (Step 42) |
+  | BindError | `unknown table or alias "c"` (Phase 4 text) | now: a qualifier that is no visible table's scope name |
+  | BindError | `column "x" does not exist` (Phase 4 text) | now also: a bare column that no visible table has |
+  | TypeError | `argument of ON must be BOOLEAN, not INTEGER` | ON (Step 41); AND/OR inside an ON keep `argument of AND/OR …` |
+  | ExecError | `joins are not supported yet` | Steps 41–43: only a `.plan` of a SELECT with a JOIN that binds. Step 44 removes it |
+
+  Names are folded to lowercase, as written. No Phase 5 message carries a
+  row number or a literal value.
+- **Error order.** The FROM table, then each JOIN in turn (its table, then
+  whether its scope name repeats an earlier one, then its ON), then the select list, WHERE and ORDER BY: Phase 4's order with
+  the joins counted as part of FROM. Within an ON, Phase 4's one
+  depth-first, left-to-right pass applies. The Phase 4 "JOIN test first"
+  is gone.
+- **Type rules.** An ON is bound and type-checked by the same one-pass
+  checker as WHERE (Step 35), before any row is read, so a mistyped ON on
+  empty tables is still a TypeError. An ON must be BOOLEAN or NULL.
+- **Golden files.** Phase 5 adds `internal/cli/testdata/joins.sql` with its
+  `.out` (Step 45), under the Phase 4 golden rules.
+
+## Step 41: Nested-loop joins in written order, with columns resolved across the joined tables
+status: todo
+depends: 40
+decisions: D-08, D-10, D-05, D-13, D-18, D-45, D-46
+mode: single
+goal: Run a SELECT with JOIN … ON as a left-deep tree of nested-loop joins in FROM/JOIN written order, resolving each column against the tables it can see.
+notes: Follow the Phase 4 and Phase 5 conventions (decided by the user 2026-12-08): scope names, column resolution, ON visibility, semantics, output columns, operators and error order are defined there. Join order is the written order until Step 44. (Out of this step) Ambiguous bare columns and repeated scope names are Step 42's: this step's tests use only bare columns that exactly one visible table has, and distinct scope names. Whatever those two cases give here, Execute must not panic and any Err must match a form in the Phase 4 or Phase 5 tables, because Step 38's random-script test already generates joins. (ON) Each ON is bound and type-checked by Step 35's one-pass checker as an argument of ON, before any row is read, so no runtime type error can reach Filter or the join (docs/BACKLOG.md, Steps 34–35). (Operators, D-08) The join re-opens its inner SeqScan for each outer row and reads it whole; it never buffers the inner rows. Where each ON is evaluated in the tree is not observable until Step 44's `.plan`. (`.plan`) A `.plan` of a SELECT with a JOIN binds and type-checks exactly like the SELECT. If that fails it gives Tag TagPlan, Plan len 0 and the SELECT's Err; if it succeeds, Plan len 0 and `exec error: joins are not supported yet` until Step 44. (Shared binder) Single-table SELECT, `.plan`, UPDATE and DELETE keep their Phase 4 behaviour and messages exactly. (Tests) Put this step's tests in internal/engine/join_test.go, with every assertion about `.plan` of a join that binds in one test named TestJoinPlanNotYet, which Step 44 supersedes.
+files: internal/engine/bind.go, internal/engine/join.go, internal/engine/select.go, internal/engine/expr.go, internal/engine/typecheck.go, internal/engine/plan.go, internal/engine/update.go, internal/engine/delete.go
+interface:
+- (no new exported API; Execute runs SELECTs with JOIN)
+acceptance:
+- WHEN battery lines 112–142 run on the battery fixture (lines 39–44), each SHALL give Tag TagSelect and Err nil with, as multisets: 112 and 119 → Columns [name, name] and rows [Ada, Zagreb], [Ben, Zagreb], [Cy, Split]; 115 → [Ada, Zagreb], [Cy, Split] (Ben's age is NULL); 122 → Columns [name, name] and 0 rows (Zoe's NULL city_id matches no city); 126 → Columns [name] and [[Cy]]; 131 and 135 → Columns [name, name, total] and [Ada, Zagreb, 50], [Ada, Zagreb, 20], [Cy, Split, 99]; 139 → [[Ada, Zagreb, 50]]
+- WHEN a join selects *, `SELECT * FROM users u JOIN cities c ON u.city_id = c.id;` SHALL give Columns [id, name, age, city_id, id, name] and each matching user's four values followed by its city's two; with cities written first, the cities columns SHALL come first; a three-table `SELECT *` SHALL give all nine columns in FROM/JOIN order. A table given a column by ALTER TABLE ADD COLUMN SHALL contribute it, NULL for its old rows (D-18), and after `DROP TABLE cities; CREATE TABLE cities (id INTEGER, label TEXT);` and an INSERT, the same SELECT text SHALL give the new columns (D-13)
+- WHEN ON is TRUE for every pair (`ON TRUE`, `ON 1 = 1`), the result SHALL be every combination exactly once: a 3-row table joined with a 2-row table gives 6 rows. WHEN the inner table holds 300 rows across several pages (100-byte TEXT), with deleted slots, rows forwarded by a growing UPDATE and one 100000-byte TEXT, and the outer table 4 rows, the result SHALL be 1200 rows with each (outer, inner) pair exactly once (the inner input is re-opened and read whole for each outer row, D-08). WHEN 2 identical outer rows and 3 identical inner rows share a key, `ON a.k = b.k` SHALL give 6 rows
+- WHEN a side has no rows or no pair passes ON, Err SHALL be nil with the usual Columns and 0 rows: for an empty outer table, an empty inner table, both, the middle table of a three-table join, `ON FALSE`, `ON NULL` and `ON u.city_id = NULL`
+- WHEN join keys hold NULL, `ON a.k = b.k` SHALL never pair a NULL key with anything, NULL included; `ON a.k <> b.k` SHALL drop every pair with a NULL key; `ON a.k IS NULL` SHALL pair each NULL-key row of a with every row of b; and `ON (a.k = b.k) IS NULL` SHALL give exactly the pairs where either key is NULL. WHEN keys compare by value (D-05), the INTEGER keys -9223372036854775808, -1, 0 and 9223372036854775807 SHALL each match only themselves; TEXT '' SHALL NOT match NULL and 'a' SHALL NOT match 'A'; two 100000-byte TEXT values that share their first 256 bytes SHALL NOT match each other, while each matches an identical copy; BOOLEAN keys SHALL match FALSE to FALSE and TRUE to TRUE; and `ON b.v BETWEEN a.lo AND a.hi` and `ON a.x < b.y` SHALL follow Step 34's semantics
+- WHEN more tables are joined, `CREATE TABLE items (order_id INTEGER, sku TEXT); INSERT INTO items VALUES (1, 'p'), (1, 'q'), (3, 'r'), (9, 's');` then `SELECT u.name, c.name, o.total, i.sku FROM users u JOIN cities c ON u.city_id = c.id JOIN orders o ON o.user_id = u.id JOIN items i ON i.order_id = o.id;` SHALL give [Ada, Zagreb, 50, p], [Ada, Zagreb, 50, q], [Cy, Split, 99, r]. WHEN a table appears under distinct scope names, `SELECT a.name, b.name FROM users a JOIN users b ON a.age = b.age;` SHALL give [Ada, Ada], [Ada, Zoe], [Zoe, Ada], [Zoe, Zoe], [Cy, Cy]; `SELECT users.name, u.name FROM users JOIN users u ON users.id = u.id;` each user paired with itself; and `SELECT a.name, b.name, x.name FROM users a JOIN users b ON a.id = b.id JOIN users x ON x.id = b.id JOIN cities c ON c.id = a.city_id JOIN orders o ON o.user_id = x.id;` [Ada, Ada, Ada] twice and [Cy, Cy, Cy]. Names SHALL match in any case: `SELECT U.NAME, C.Name FROM Users U JOIN CITIES c ON U.city_id = C.ID;` gives line 112's rows
+- WHEN a join has WHERE, only combined rows for which it is TRUE SHALL be returned, with columns of any table: `SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id WHERE c.name = 'Zagreb' AND u.age IS NULL;` → [[Ben]]. WHEN it has ORDER BY, keys of any table SHALL sort the combined rows, also when not selected: `SELECT u.name, c.name FROM users u JOIN cities c ON u.city_id = c.id ORDER BY c.name, u.name DESC;` → [Cy, Split], [Ben, Zagreb], [Ada, Zagreb] in that order, and `SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id ORDER BY u.age DESC;` → Ben, Cy, Ada in that order
+- WHEN a name in a join is wrong, `SELECT * FROM users JOIN nope ON TRUE;` SHALL give `bind error: table "nope" does not exist`; a qualifier that is no table's scope name, in the select list, an ON, WHERE or ORDER BY, SHALL give `bind error: unknown table or alias "x"`, and so SHALL an aliased table's own name (`SELECT users.name FROM users u JOIN cities c ON TRUE;` → "users"); `SELECT c.age FROM users u JOIN cities c ON TRUE;` SHALL give `bind error: column "c.age" does not exist`; and a bare column no table has SHALL give `bind error: column "nope" does not exist`
+- WHEN an ON names a table joined after it, `SELECT * FROM users u JOIN cities c ON o.user_id = u.id JOIN orders o ON TRUE;` SHALL give `bind error: unknown table or alias "o"`, and `SELECT * FROM users u JOIN cities c ON total > 1 JOIN orders o ON TRUE;` (total is only in orders) `bind error: column "total" does not exist`. The same references SHALL work in the later JOIN's ON, the select list, WHERE and ORDER BY: `SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id JOIN orders o ON o.user_id = u.id AND total > 30;` → [Ada], [Cy]. An ON naming only the FROM table SHALL work (`SELECT u.name, c.name FROM users u JOIN cities c ON u.age > 35;` → Cy with each of the three cities), and so SHALL an ON naming no table
+- WHEN an ON is mistyped, Err SHALL be a *dberr.TypeError: `SELECT * FROM users u JOIN cities c ON u.id;` → `type error: argument of ON must be BOOLEAN, not INTEGER`; `ON c.name` → `type error: argument of ON must be BOOLEAN, not TEXT`; `ON u.id = c.name` → `type error: cannot compare INTEGER with TEXT`; `ON 1 AND TRUE` → `type error: argument of AND must be BOOLEAN, not INTEGER`; and a second JOIN's mistyped ON likewise. Each SHALL be given on empty tables too, and where it could never decide the result (`ON FALSE AND u.id > 'x'`), with Rows len 0. `ON NULL`, `ON c.id = NULL` and `ON u.age IS NULL` SHALL be well-typed
+- WHEN a join has several errors, the first in the Phase 5 error order SHALL be reported: `SELECT nope FROM nope JOIN x ON a = b;` and `SELECT nope FROM users u JOIN nope n ON n.a = 1;` → `bind error: table "nope" does not exist`; `SELECT nope FROM users u JOIN cities c ON u.id = 'x';` and `SELECT * FROM users u JOIN cities c ON u.id = 'x' JOIN nope n ON TRUE;` → `type error: cannot compare INTEGER with TEXT`; `SELECT * FROM users u JOIN cities c ON c.nope = 1 JOIN orders o ON o.id = 'x';` → `bind error: column "c.nope" does not exist`; `SELECT x.a FROM users u JOIN cities c ON TRUE WHERE u.age > 'hi';` → `bind error: unknown table or alias "x"`; `SELECT u.name FROM users u JOIN cities c ON TRUE WHERE u.age > 'hi' ORDER BY nope;` → the TypeError. `.plan` of each SHALL give Tag TagPlan, Plan len 0 and the same Err, and `.plan` of a join that binds (battery lines 166–167) SHALL give `exec error: joins are not supported yet` with Plan len 0 (TestJoinPlanNotYet)
+- WHEN 300 seeded random queries join 2 or 3 of t1(a INTEGER, b TEXT), t2(c INTEGER, d BOOLEAN) and t3(e INTEGER, f TEXT), or one of them under two aliases (columns then qualified), each table holding 0–6 rows with duplicates and NULLs, with a random well-typed ON per JOIN naming only tables it can see, an optional random well-typed WHERE, and `SELECT *` or a random column list: the rows SHALL equal, as a multiset, what the test's own nested-loop evaluation with three-valued logic gives, and Columns SHALL be the selected bare names (for `*`, every column of each table in written order)
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- `column "x" is ambiguous` and `table name "u" specified more than once` (Step 42): tests SHALL NOT assert the outcome of a SELECT with an ambiguous bare column or a repeated scope name
+- Join order by row count, ON placement and join nodes in `.plan` (Steps 43–44): tests SHALL NOT assert `.plan` of a join that binds, except in TestJoinPlanNotYet
+- Index nested loop (Phase 6, decided by the user 2026-12-08)
+- The joins golden file (Step 45)
+fix budget: 4
+models: default
+supersedes:
+- internal/engine/select_test.go: TestSelectJoinBatteryLines112To142 SHALL assert Err nil and Tag TagSelect for each of its 8 Results instead of `exec error: joins are not supported yet` (this step's tests check the rows). TestSelectJoinBatteryLine215 SHALL be deleted (Step 42 pins line 215). In TestSelectJoinBeforeBinding the expected Err of each statement SHALL become: `SELECT nope FROM nope JOIN x ON a = b;` (both engines), `SELECT * FROM nope JOIN x ON a = b;`, `SELECT x.a FROM users JOIN nope ON a = b;` and `SELECT * FROM users u JOIN cities c ON u.city_id = c.id JOIN nope n ON n.a = u.id;` → *dberr.BindError `bind error: table "nope" does not exist`; `SELECT nope FROM users u JOIN cities c ON u.city_id = c.id;` → *dberr.BindError `bind error: column "nope" does not exist`; `SELECT * FROM users JOIN cities ON 1 = 'x';` → *dberr.TypeError `type error: cannot compare INTEGER with TEXT`; `SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id;` → Err nil
+- internal/engine/typecheck_test.go: in TestTypeCheckClauseOrder, `SELECT name FROM users JOIN c ON 1 WHERE age > 'hi';` SHALL expect *dberr.BindError `bind error: table "c" does not exist`, and `SELECT nope FROM nope JOIN cities ON 'x' WHERE 1;` SHALL expect *dberr.BindError `bind error: table "nope" does not exist`
+- internal/engine/battery_test.go: in TestBatterySections4To7 the loop asserting `exec error: joins are not supported yet` for lines 112, 115, 119, 122, 126, 131, 135 and 139 SHALL instead assert Err nil and this step's rows for each line (acceptance line 1); the line-166 assertion stays. In TestBatterySections8To9 the line-215 assertion SHALL be deleted (Step 42 restores it). In fzPinned the form `argument of (WHERE|AND|OR)` SHALL become `argument of (WHERE|ON|AND|OR)`, and the forms `^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$` and `^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$` SHALL be added. TestBatteryRandomScripts SHALL no longer require those two forms or `^exec error: joins are not supported yet$` to be matched at least once (all three stay allowed)
+- internal/engine/plan_test.go: TestPlanErrorsMatchSelect SHALL drop batteryLine(t, 215) from its list (that SELECT may succeed until Step 42)
+unspecified:
+- Which table an ambiguous bare column resolves to, or whether it is an error (Step 42 pins `bind error: column "x" is ambiguous`). Execute must not panic, and any Err must match a Phase 4 or Phase 5 form
+- What a SELECT whose FROM/JOIN list repeats a scope name does (Step 42 pins `bind error: table name "u" specified more than once`). Execute must not panic, and any Err must match a Phase 4 or Phase 5 form
+
+## Step 42: Ambiguous columns and repeated scope names in joins
+status: todo
+depends: 41
+decisions: D-46, D-13
+mode: single
+goal: Reject a bare column that two or more visible tables have, and a FROM/JOIN list that repeats a scope name, with the Phase 5 BindErrors in the Phase 5 error order.
+notes: Follow the Phase 4 and Phase 5 conventions (decided by the user 2026-12-08: both messages, what an ON can see, and the error order). A bare column is ambiguous when two or more of the tables it can see have it: every table for the select list, WHERE and ORDER BY; for an ON, the FROM table and the JOIN tables up to and including its own. A table appearing twice under different scope names counts twice. Ambiguity is found when the column is bound, in Step 35's one depth-first, left-to-right pass, so it is reported before any type check of the expressions above it, exactly as `column "x" does not exist` is. A repeated scope name is found at the JOIN that repeats it, after that JOIN's table is looked up and before its ON (decided by the user 2026-12-08, as in PostgreSQL: a JOIN whose table doesn't exist and whose scope name repeats an earlier one gives `table "nope" does not exist`). Scope names, not table names, must differ: `users u JOIN cities users` is allowed. Both messages carry the name as folded (lowercase) and no row number. Everything is checked before any row is read, so empty tables give the same Err, and `.plan` gives the SELECT's Err with Plan len 0.
+files: internal/engine/bind.go, internal/engine/expr.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery line 215 runs on the fixture, and on empty users and cities tables, Err SHALL be a *dberr.BindError with Error() `bind error: column "name" is ambiguous`, Tag TagSelect, Rows len 0 and Count 0; `.plan` of it SHALL give Tag TagPlan, Plan len 0 and the same Err
+- WHEN a bare column is in two joined tables, `SELECT id FROM users u JOIN cities c ON u.city_id = c.id;` SHALL give `bind error: column "id" is ambiguous`, and so SHALL the same bare column in an ON (`SELECT u.name FROM users u JOIN cities c ON id = 1;`), in WHERE (`… ON u.city_id = c.id WHERE id = 1;`) and in ORDER BY (`… ON u.city_id = c.id ORDER BY id;`); `SELECT NAME FROM users JOIN cities ON TRUE;` SHALL name "name". Qualified columns (`u.id`, `c.name`) and bare columns only one table has (battery line 126; `SELECT total FROM users u JOIN orders o ON u.id = o.user_id;` → 50, 20, 99, 5) SHALL succeed
+- WHEN a bare column in an ON is in one table the ON can see and in a table joined later, it SHALL resolve to the visible one: `SELECT u.name FROM users u JOIN orders o ON o.user_id = u.id AND name = 'Ada' JOIN cities c ON c.id = u.city_id;` SHALL give Err nil and [Ada], [Ada]. Moving `AND name = 'Ada'` into the cities ON, or into a WHERE, SHALL give `bind error: column "name" is ambiguous`
+- WHEN one table appears twice, `SELECT name FROM users a JOIN users b ON a.id = b.id;` and `SELECT id FROM users JOIN users u ON users.id = u.id;` SHALL give the ambiguity error for "name" and "id"; `SELECT a.name FROM users a JOIN users b ON a.id = b.id;` SHALL give the four names, and `SELECT * FROM users a JOIN users b ON a.id = b.id;` 8 Columns and 4 rows. A column three tables have SHALL give the same message
+- WHEN a FROM/JOIN list repeats a scope name, Err SHALL be a *dberr.BindError: `SELECT * FROM users u JOIN cities u ON TRUE;` → `bind error: table name "u" specified more than once`; `SELECT * FROM users JOIN users ON TRUE;` → `… "users" …`; `SELECT * FROM users JOIN cities users ON TRUE;` → "users"; `SELECT * FROM users u JOIN cities c ON TRUE JOIN orders U ON TRUE;` → "u". Each SHALL be given on empty tables too, and `.plan` SHALL give the same Err
+- WHEN scope names differ, repeated tables and names SHALL be allowed: `users a JOIN users b`, `users JOIN users u`, and `SELECT users.name FROM users u JOIN cities users ON u.city_id = users.id;` → Zagreb, Zagreb, Split (the alias "users" names cities)
+- WHEN a SELECT has several errors, the first in the Phase 5 error order SHALL be reported: `SELECT nope FROM users u JOIN cities u ON nope = 1;` → the repeated name (before the ON and the select list); `SELECT * FROM nope u JOIN cities u ON TRUE;` and `SELECT * FROM users u JOIN nope u ON TRUE;` → `bind error: table "nope" does not exist`; `SELECT * FROM users u JOIN cities c ON u.id = 'x' JOIN orders c ON TRUE;` → `type error: cannot compare INTEGER with TEXT`; `SELECT * FROM users u JOIN cities c ON id = 1 JOIN orders c ON TRUE;` → the ambiguity of "id"; `SELECT * FROM users u JOIN cities c ON TRUE JOIN orders u ON id = 1;` → the repeated name "u"; `SELECT name, nope FROM users JOIN cities ON TRUE;` → ambiguous "name"; `SELECT nope, name FROM users JOIN cities ON TRUE;` → `column "nope" does not exist`; `SELECT u.name FROM users u JOIN cities c ON TRUE WHERE nope = 1 ORDER BY name;` → `column "nope" does not exist`; `SELECT u.name FROM users u JOIN cities c ON TRUE WHERE u.age = 1 ORDER BY name;` → ambiguous "name"
+- WHEN an ambiguous column sits inside an expression, it SHALL be reported where Step 35's pass binds it: `WHERE name = 1` → the ambiguity BindError, not a TypeError; `WHERE u.age > 'hi' AND name = 1` → `type error: cannot compare INTEGER with TEXT`; `WHERE name = 1 AND u.age > 'hi'` → the ambiguity error; `ON 1 AND id = 2` → `type error: argument of AND must be BOOLEAN, not INTEGER`; `ON id = 2 AND 1` → the ambiguity error (on `users u JOIN cities c`)
+- WHEN Step 38's 10000 random scripts run, the ambiguity form and the repeated-scope-name form SHALL each be matched at least once, and every other check of that test SHALL still hold
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Join order and join nodes in `.plan` (Steps 43–44): tests SHALL NOT assert `.plan` of a join that binds
+- Executing joins differently: Step 41's results stand
+fix budget: 3
+models: default
+supersedes:
+- internal/engine/battery_test.go: TestBatterySections8To9 SHALL assert line 215 → *dberr.BindError `bind error: column "name" is ambiguous` with Tag TagSelect (the assertion Step 41 deleted). TestBatteryRandomScripts SHALL require the forms `^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$` and `^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$` to be matched at least once each; the test-writer may extend fzGen (for example, let a JOIN reuse the FROM alias) so that they are
+
+## Step 43: Per-table row counts, kept current through the D-09 path
+status: todo
+depends: 42
+decisions: D-40, D-11, D-09, D-41, D-42, D-43, D-46
+mode: single
+goal: Keep each table's live row count as derived state that every committed INSERT and DELETE updates, readable through Engine.RowCount.
+notes: Decided by the user 2026-12-08 (the API pinned by the planner at the user's request): row counts are D-40 derived state, one per table, never persisted (Phase 7 rebuilds them from the heap at startup), and kept current by INSERT, UPDATE and DELETE through the D-09 path. A statement's changes reach the count only when they are applied after COMMIT (D-09 step 4): each applied insert adds 1, each applied delete subtracts 1, and an update adds nothing. So a statement that aborts changes nothing, and a forwarded row counts once. RowCount returns the kept count and never scans the heap (the verifier checks this). The engine keeps the counts; storage is unchanged in this step. CREATE TABLE starts its table at 0, DROP TABLE removes the count with the heap, and ALTER leaves it. RowCount takes the read lock (D-41), matches the name in any case, and for a missing table returns the catalog's *dberr.BindError (`table "nope" does not exist`). Step 44 orders joins by these counts (D-11).
+files: internal/engine/engine.go, internal/engine/apply.go, internal/engine/ddl.go
+interface:
+- internal/engine: func (e *Engine) RowCount(table string) (int, error)
+acceptance:
+- WHEN battery lines 39–44 have run, RowCount SHALL return 4 for "users", 3 for "cities", 4 for "orders" and 4 for "USERS", each with a nil error; a table just created SHALL give 0; RowCount("nope") SHALL return a *dberr.BindError with Error() `bind error: table "nope" does not exist`
+- WHEN an INSERT stores n rows, the table's RowCount SHALL grow by exactly n: for n = 1, for 3 rows in one statement, for 1000 rows of 100-byte TEXT spanning several pages, for rows holding a 100000-byte TEXT, and for a column-list INSERT
+- WHEN an UPDATE runs, RowCount SHALL be unchanged: when it matches 0 rows, 1 row and every row; when it grows 400 rows so that they forward (as in Step 36's Halloween line) and then shrinks them; and when it changes spilled TEXT values
+- WHEN a DELETE matches k rows, RowCount SHALL fall by exactly k: k = 1; 0 (WHERE matches nothing); a WHERE that is UNKNOWN for some rows (only TRUE rows count); every row without WHERE (→ 0); forwarded rows (each counted once). After five rounds of deleting 500 of 1000 rows and inserting 500 (D-17 slot reuse), RowCount SHALL be 1000
+- WHEN a statement fails, RowCount SHALL be unchanged: an INSERT whose last row has the wrong type, the wrong number of values, or an EncodeRow length of MaxRowSize+1 while the earlier rows are valid; an UPDATE where exactly one matched row's new image is MaxRowSize+1 bytes; and an UPDATE or DELETE with a BindError or TypeError (D-09: an aborted statement changes nothing)
+- WHEN DDL runs, ALTER TABLE ADD COLUMN SHALL leave RowCount unchanged; after DROP TABLE, RowCount SHALL return the BindError; a CREATE TABLE of the same name SHALL then give 0; after a failed CREATE TABLE (unknown type) the name SHALL give the BindError; and DROP TABLE IF EXISTS on a missing table, like every statement on one table, SHALL leave every other table's RowCount unchanged
+- WHEN SELECT (with or without JOIN, WHERE and ORDER BY) or `.plan` runs, every RowCount SHALL be unchanged
+- WHEN one Execute call runs `INSERT INTO t VALUES (1), (2); INSERT INTO t VALUES (3), ('x'); DELETE FROM t WHERE a = 1; UPDATE t SET a = 5;` on an empty t(a INTEGER), RowCount("t") SHALL then be 1 (D-42: each statement on its own)
+- WHEN a seeded random sequence of 2000 INSERT, UPDATE and DELETE statements over two tables runs, about one in five failing (wrong type, wrong count, unknown column, mistyped WHERE, a row of MaxRowSize+1 bytes), then after every statement each table's RowCount SHALL equal len(Rows) of `SELECT * FROM` that table
+- WHEN 2 goroutines each run 25 rounds of inserting 10 rows of a new group and then deleting that group, while 4 goroutines call RowCount and run SELECT * on a table that starts with 300 rows, every RowCount SHALL be 300 plus a multiple of 10, the final RowCount SHALL be 300, and the race detector SHALL report nothing (D-41). WHEN two Engines come from New, statements in one SHALL NOT change the other's counts
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Ordering joins by the counts (Step 44)
+- Rebuilding the counts from the heap at startup (Phase 7, D-40)
+- Index maintenance (Phase 6)
+- A failing Apply after COMMIT (in memory it cannot fail; Phase 7)
+fix budget: 3
+models: default
+
+## Step 44: Join order by row count, and join nodes in `.plan`
+status: todo
+depends: 43
+decisions: D-11, D-10, D-08, D-13, D-40, D-45, D-46
+mode: single
+goal: Order each SELECT's joined tables by their current row counts and print the resulting join tree in `.plan`.
+notes: Follow the Phase 5 conventions' join-order and `.plan` bullets (decided by the user 2026-12-08; the bare `NestedLoopJoin` pinned by the planner at the user's request). On every execution (D-13), the FROM/JOIN tables are ordered by RowCount (Step 43) descending, largest outermost; equal counts keep the written order. The tree is left-deep over that order: the first join's children are the first two tables, and each later join has the tree so far as its outer child and the next table's SeqScan as its inner child. Each ON is evaluated at the lowest join where every table it references is present; an ON that references no table, or only the outermost table, goes to the first join; several ONs on one join are combined with AND in written order. WHERE stays one Filter above the tree. The physical order changes nothing a SELECT returns: Columns and each row's values stay in select-list order, and `*` stays in written order (D-11). `.plan` prints Project, Sort (with ORDER BY), Filter (with WHERE), then the join tree: `NestedLoopJoin <condition>` (Phase 4 SQL-form printing; an OR that is an operand of the combining AND gets parentheses), or `NestedLoopJoin` alone with no trailing space when no ON lands on it; then its outer child and its inner child, each indented two spaces more; the leaves are `SeqScan <table>` plus ` <alias>` when there is one. Every column is qualified by its own table's scope name. `.plan` binds like the SELECT, reads RowCount, never opens a scan and changes nothing. Single-table `.plan` output is unchanged. Index nested loop is Phase 6.
+files: internal/engine/plan.go, internal/engine/join.go, internal/engine/select.go, internal/engine/bind.go
+interface:
+- (no new exported API)
+acceptance:
+- WHEN battery lines 166–167 run on the battery fixture (orders and users both 4 rows), the Result SHALL have Tag TagPlan, Err nil, Columns and Rows len 0, Count 0, and Plan exactly ["Project u.name, o.total", "  NestedLoopJoin o.user_id = u.id", "    SeqScan orders o", "    SeqScan users u"]
+- WHEN `.plan` gets battery lines 112, 126, 131, 135 and 139 on the fixture (users 4, cities 3, orders 4 rows), Plan SHALL be exactly: 112 → ["Project u.name, c.name", "  NestedLoopJoin u.city_id = c.id", "    SeqScan users u", "    SeqScan cities c"]; 126 → ["Project u.name", "  Filter u.age > 30", "    NestedLoopJoin u.id = o.user_id", "      SeqScan users u", "      SeqScan orders o"]; 131 → ["Project u.name, c.name, o.total", "  NestedLoopJoin u.city_id = c.id", "    NestedLoopJoin o.user_id = u.id", "      SeqScan users u", "      SeqScan orders o", "    SeqScan cities c"]; 135 → ["Project u.name, c.name, o.total", "  NestedLoopJoin u.city_id = c.id", "    NestedLoopJoin o.user_id = u.id", "      SeqScan orders o", "      SeqScan users u", "    SeqScan cities c"]; 139 → ["Project u.name, c.name, o.total", "  Filter o.total > 30 AND c.name = 'Zagreb'", "    NestedLoopJoin u.city_id = c.id", "      NestedLoopJoin o.user_id = u.id", "        SeqScan users u", "        SeqScan orders o", "      SeqScan cities c"]
+- WHEN row counts change, the order SHALL follow them: after `INSERT INTO cities VALUES (40, 'Pula'), (50, 'Zadar');` (5 cities), line 112's Plan SHALL list "    SeqScan cities c" before "    SeqScan users u", and its SELECT SHALL return the same rows as before; after `DELETE FROM cities WHERE id >= 40;` users SHALL come first again. A failing `INSERT INTO cities VALUES (60, 'Osijek'), ('x', 'y');` and an UPDATE of every city SHALL NOT change the Plan. With 4 cities (one insert) the counts tie and the written order SHALL be kept, and with both tables empty too. WHEN one Execute call runs `.plan <line 112>; INSERT INTO cities VALUES (40, 'Pula'), (50, 'Zadar'); .plan <line 112>;`, the two Plans SHALL differ as above (D-13)
+- WHEN tables a(x INTEGER) with 3 rows, b(x INTEGER, y INTEGER) with 1 row and c(y INTEGER) with 2 rows exist, `.plan SELECT * FROM a JOIN b ON a.x = b.x JOIN c ON c.y = b.y;` SHALL give exactly ["Project a.x, b.x, b.y, c.y", "  NestedLoopJoin a.x = b.x AND c.y = b.y", "    NestedLoopJoin", "      SeqScan a", "      SeqScan c", "    SeqScan b"]; with the first ON `a.x = b.x OR b.x IS NULL` the top condition SHALL be `(a.x = b.x OR b.x IS NULL) AND c.y = b.y`, and with `a.x = b.x AND b.y = 1` it SHALL be `a.x = b.x AND b.y = 1 AND c.y = b.y`; `.plan SELECT * FROM a JOIN c ON TRUE JOIN b ON a.x = b.x;` SHALL print `NestedLoopJoin TRUE` for the lower join and `NestedLoopJoin a.x = b.x` for the upper; and `.plan SELECT * FROM c JOIN a ON a.x > 1 JOIN b ON b.x = a.x;` SHALL give ["Project c.y, a.x, b.x, b.y", "  NestedLoopJoin b.x = a.x", "    NestedLoopJoin a.x > 1", "      SeqScan a", "      SeqScan c", "    SeqScan b"]
+- WHEN the physical order differs from the written order, a SELECT SHALL return exactly what written order gives: on those a, b and c tables with values that differ across tables, `SELECT * FROM a JOIN b ON a.x <= b.x JOIN c ON c.y >= b.y;` SHALL give Columns [x, x, y, y] and every row's values in the order a.x, b.x, b.y, c.y; a qualified column list in any order, WHERE and ORDER BY over such a join SHALL give the rows the written-order evaluation gives
+- WHEN the same tables and conditions are written in every FROM/JOIN order, with all conditions ANDed in the last JOIN's ON and `ON TRUE` before it, and a fixed list of qualified columns, every order SHALL return the same multiset: battery line 131's three tables in all 6 orders on the fixture, and three tables of 0, 2 and 5 rows, and of equal sizes (D-11: identical however the FROM list is ordered)
+- WHEN a join has ORDER BY, WHERE or `*`, the chain SHALL be Project, Sort, Filter, then the join tree, every column qualified by its own scope name: `.plan SELECT * FROM cities c JOIN users u ON u.city_id = c.id WHERE u.age > 1 ORDER BY u.name;` → ["Project c.id, c.name, u.id, u.name, u.age, u.city_id", "  Sort u.name ASC", "    Filter u.age > 1", "      NestedLoopJoin u.city_id = c.id", "        SeqScan users u", "        SeqScan cities c"]; `.plan SELECT a.name FROM users a JOIN users b ON a.id = b.id ORDER BY b.name DESC;` → ["Project a.name", "  Sort b.name DESC", "    NestedLoopJoin a.id = b.id", "      SeqScan users a", "      SeqScan users b"]
+- WHEN `.plan` of a join runs, nothing SHALL be read or changed: every RowCount and every table's SELECT * rows SHALL be the same afterwards. WHEN its SELECT fails (battery line 215, a repeated scope name, a mistyped ON, an ON naming a later table), `.plan` SHALL give Tag TagPlan, Plan len 0 and the SELECT's Err
+- WHEN 200 seeded random joins of 2–4 tables (some repeated under aliases) with random row counts from 0 to 6 (ties included) and random well-typed ONs naming only tables they can see are planned and run: the `SeqScan` lines of each Plan, top to bottom, SHALL name the tables in RowCount-descending order with ties in written order; each `NestedLoopJoin` line SHALL carry exactly the ONs the placement rule assigns to it, ANDed in written order (nothing when none); and the SELECT SHALL return, as a multiset, what the test's own written-order nested-loop evaluation gives, with Columns in select-list order
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Index nested loop and index-scan nodes (Phase 6)
+- Predicate pushdown of WHERE into the join tree (not planned; user decision 2026-12-08)
+- The joins golden file (Step 45)
+fix budget: 3
+models: default
+supersedes:
+- internal/engine/plan_test.go: TestPlanErrors SHALL drop its assertion `planErr[*dberr.ExecError](t, e, batteryLines(t, 166, 167), "exec error: joins are not supported yet")`, because line 166 now gives a Plan (this step's first acceptance line)
+- internal/engine/battery_test.go: in TestBatterySections4To7 the line-166 assertion SHALL become bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin o.user_id = u.id", "    SeqScan orders o", "    SeqScan users u"); fzPinned SHALL drop `^exec error: joins are not supported yet$`, which no statement gives any more
+- internal/engine/join_test.go: TestJoinPlanNotYet (Step 41) SHALL be deleted; this step's lines replace it
+
+## Step 45: The joins golden file and the Phase 5 checkpoint
+status: todo
+depends: 44
+decisions: D-45, D-46, D-11, D-10
+mode: single
+goal: Pin Phase 5's printed output in a joins golden file, and check the whole phase with the battery and random scripts.
+notes: The Phase 4 golden rules apply (decided by the user 2026-12-07): the test-writer writes joins.out by hand from the spec, every query returns at most one row or has an ORDER BY with no ties among its printed rows, nothing is sorted and there is no -update flag. joins.sql starts with battery lines 39–44. Step 39's TestGolden and Step 40's TestRunScriptGolden glob internal/cli/testdata/*.sql, so they pick it up unchanged. The battery golden file (internal/cli/testdata/battery.sql, Step 40) stays as it is: it leaves out sections 4–5 and line 215. The random-script test is new and goes in a new file (it may copy Step 38's generator); Step 38's test is not changed. No engine change is expected: the implementer changes engine code only where a failing test shows a bug.
+files: internal/cli/testdata/joins.sql, internal/cli/testdata/joins.out (both written by the test-writer); engine files only if a test exposes a bug
+interface:
+- (no new exported API)
+acceptance:
+- WHEN internal/cli/testdata/joins.sql runs through one Execute call on a New engine and Format is concatenated over its Results, the text SHALL equal joins.out byte for byte, and Run in script mode SHALL write exactly joins.out and return nil
+- WHEN joins.out is written, it SHALL cover: each of battery lines 112–139 with an ORDER BY added that leaves no ties among the printed rows (line 112 with `ORDER BY u.name` prints "name | name\n-----+-------\nAda  | Zagreb\nBen  | Zagreb\nCy   | Split\n(3 rows)\n"); line 122's `(0 rows)`; a `SELECT *` join whose header repeats names (`id | name | age | city_id | id | name`) and shows a NULL; a join with an empty table; `.plan` of battery lines 166 and 131; a `.plan` with a bare `NestedLoopJoin` line; and the errors `bind error: column "name" is ambiguous` (line 215), `bind error: table name "u" specified more than once`, `type error: argument of ON must be BOOLEAN, not INTEGER` and `bind error: unknown table or alias "o"` (an ON naming a later table)
+- WHEN Execute runs the whole of acceptance/battery.sql on a New engine, it SHALL return 94 Results, lines 112–142 SHALL give Step 41's rows, line 166 Step 44's Plan, line 215 Step 42's ambiguity error, and every other line what Step 38 pinned; and Run on internal/cli/testdata/battery.sql SHALL still write exactly battery.out
+- WHEN 5000 seeded random scripts of 1–8 statements run on fresh engines holding battery lines 39–44, with SELECT and `.plan` having 0–3 JOINs over the fixture's tables and unknown ones (self-joins, repeated and fresh aliases, ONs naming later tables, ambiguous and unknown columns, mistyped ONs) mixed with INSERT, UPDATE, DELETE, CREATE and DROP: Execute SHALL NOT panic; every non-ParseError message SHALL match a form in the Phase 4 or Phase 5 tables (without `joins are not supported yet`), and each Phase 5 form SHALL occur at least once; every SELECT Result SHALL have Count == len(Rows) and len(Columns) values per row; and every successful SELECT with a JOIN and a column list SHALL return the same multiset as the same statement with its tables in reverse written order, all ONs ANDed (in written order) into the last JOIN's ON and `ON TRUE` elsewhere, run right after it (D-11)
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- Index golden files and the battery's section 5 (Phase 6)
+- Changing Step 40's battery golden file (it leaves out sections 4–5 and line 215 on purpose)
+- Persistence (Phase 7)
+fix budget: 3
+models: default
