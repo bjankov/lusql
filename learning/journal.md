@@ -97,3 +97,6 @@ Retrospective after step 30: lessons unchanged.
 
 ## 2026-12-08 10:07
 Retrospective after step 35: lessons unchanged.
+
+## 2026-12-08 11:37
+- **For you:** step 39 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-39/questions.md).
