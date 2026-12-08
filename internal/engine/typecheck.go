@@ -4,24 +4,23 @@ import (
 	"fmt"
 
 	"lusql/internal/ast"
-	"lusql/internal/catalog"
 	"lusql/internal/dberr"
 	"lusql/internal/value"
 )
 
-// bindWhere binds and type-checks the condition e of a WHERE against t,
-// known by scope, in one depth-first, left-to-right pass (Phase 4 type
+// bindWhere binds and type-checks the condition e of a WHERE against the
+// tables in sc, in one depth-first, left-to-right pass (Phase 4 type
 // rules), so every error is found before any row is read and the table's
 // contents never change the outcome. The result is BOOLEAN or NULL, so
 // Filter never meets a mistyped condition or comparison.
-func bindWhere(t catalog.Table, scope string, e ast.Expr) (expr, error) {
-	return bindCondition(t, scope, e, "WHERE")
+func bindWhere(sc scope, e ast.Expr) (expr, error) {
+	return bindCondition(sc, e, "WHERE")
 }
 
 // bindCondition binds e fully, then checks that its type is acceptable as
-// the argument of parent (WHERE, AND or OR).
-func bindCondition(t catalog.Table, scope string, e ast.Expr, parent string) (expr, error) {
-	b, typ, err := bindExpr(t, scope, e)
+// the argument of parent (WHERE, ON, AND or OR).
+func bindCondition(sc scope, e ast.Expr, parent string) (expr, error) {
+	b, typ, err := bindExpr(sc, e)
 	if err != nil {
 		return nil, err
 	}

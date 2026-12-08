@@ -405,12 +405,12 @@ func TestTypeCheckClauseOrder(t *testing.T) {
 	tcErrBoth[*dberr.TypeError](t, "SELECT * FROM users WHERE age > 'hi' ORDER BY nope;", cmpIT)
 	tcErrBoth[*dberr.TypeError](t, "SELECT * FROM users WHERE age ORDER BY nope;", argMsg("WHERE", "INTEGER"))
 	tcErrBoth[*dberr.BindError](t, "SELECT * FROM nope WHERE 1;", `bind error: table "nope" does not exist`)
-	tcErrBoth[*dberr.ExecError](t, "SELECT name FROM users JOIN c ON 1 WHERE age > 'hi';", "exec error: joins are not supported yet")
+	tcErrBoth[*dberr.BindError](t, "SELECT name FROM users JOIN c ON 1 WHERE age > 'hi';", `bind error: table "c" does not exist`)
 	// More of the same order.
 	tcErrBoth[*dberr.BindError](t, "SELECT name, x.age FROM users WHERE 1;", `bind error: unknown table or alias "x"`)
 	tcErrBoth[*dberr.TypeError](t, "SELECT name FROM users WHERE name = 1 ORDER BY x.age;", cmpMsg("TEXT", "INTEGER"))
 	tcErrBoth[*dberr.BindError](t, "SELECT * FROM nope WHERE age > 'hi' ORDER BY nope;", `bind error: table "nope" does not exist`)
-	tcErrBoth[*dberr.ExecError](t, "SELECT nope FROM nope JOIN cities ON 'x' WHERE 1;", "exec error: joins are not supported yet")
+	tcErrBoth[*dberr.BindError](t, "SELECT nope FROM nope JOIN cities ON 'x' WHERE 1;", `bind error: table "nope" does not exist`)
 	// A well-typed WHERE before a bad ORDER BY key: the key's error.
 	tcErrBoth[*dberr.BindError](t, "SELECT * FROM users WHERE age > 1 ORDER BY nope;", nopeMsg)
 }

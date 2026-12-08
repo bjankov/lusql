@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	"lusql/internal/ast"
-	"lusql/internal/catalog"
 	"lusql/internal/dberr"
 	"lusql/internal/value"
 )
@@ -40,60 +39,60 @@ type isNullExpr struct {
 	not bool
 }
 
-// bindExpr resolves e against t, known by scope, and returns it with its
+// bindExpr resolves e against the tables in sc and returns it with its
 // type: a column's declared type, a literal's kind (KindNull for NULL), and
 // BOOLEAN for every predicate. Binding and type checking are one
 // depth-first, left-to-right pass, so the first error in that order is the
 // one reported. BETWEEN becomes x >= low AND x <= high (GRAMMAR §3), checked
 // as x, low, x against low, high, x against high.
-func bindExpr(t catalog.Table, scope string, e ast.Expr) (expr, value.Kind, error) {
+func bindExpr(sc scope, e ast.Expr) (expr, value.Kind, error) {
 	switch n := e.(type) {
 	case ast.ColumnRef:
-		idx, err := bindColumn(t, scope, n)
+		pos, col, err := bindColumn(sc, n)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
-		return colExpr{pos: idx}, t.Columns[idx].Type, nil
+		return colExpr{pos: pos}, col.Type, nil
 	case ast.Literal:
 		return litExpr{v: n.Value}, n.Value.Kind, nil
 	case ast.Compare:
-		l, lt, err := bindExpr(t, scope, n.Left)
+		l, lt, err := bindExpr(sc, n.Left)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
-		r, err := bindCompared(t, scope, lt, n.Right)
+		r, err := bindCompared(sc, lt, n.Right)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
 		return cmpExpr{op: n.Op, left: l, right: r}, value.KindBool, nil
 	case ast.And:
-		l, r, err := bindConditions(t, scope, n.Left, n.Right, "AND")
+		l, r, err := bindConditions(sc, n.Left, n.Right, "AND")
 		if err != nil {
 			return nil, value.KindNull, err
 		}
 		return andExpr{left: l, right: r}, value.KindBool, nil
 	case ast.Or:
-		l, r, err := bindConditions(t, scope, n.Left, n.Right, "OR")
+		l, r, err := bindConditions(sc, n.Left, n.Right, "OR")
 		if err != nil {
 			return nil, value.KindNull, err
 		}
 		return orExpr{left: l, right: r}, value.KindBool, nil
 	case ast.IsNull:
-		inner, _, err := bindExpr(t, scope, n.Expr)
+		inner, _, err := bindExpr(sc, n.Expr)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
 		return isNullExpr{e: inner, not: n.Not}, value.KindBool, nil
 	case ast.Between:
-		x, xt, err := bindExpr(t, scope, n.Expr)
+		x, xt, err := bindExpr(sc, n.Expr)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
-		low, err := bindCompared(t, scope, xt, n.Low)
+		low, err := bindCompared(sc, xt, n.Low)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
-		high, err := bindCompared(t, scope, xt, n.High)
+		high, err := bindCompared(sc, xt, n.High)
 		if err != nil {
 			return nil, value.KindNull, err
 		}
@@ -108,8 +107,8 @@ func bindExpr(t catalog.Table, scope string, e ast.Expr) (expr, value.Kind, erro
 
 // bindCompared binds e, the right operand of a comparison whose left
 // operand has type left, then checks the two types are comparable.
-func bindCompared(t catalog.Table, scope string, left value.Kind, e ast.Expr) (expr, error) {
-	b, typ, err := bindExpr(t, scope, e)
+func bindCompared(sc scope, left value.Kind, e ast.Expr) (expr, error) {
+	b, typ, err := bindExpr(sc, e)
 	if err != nil {
 		return nil, err
 	}
@@ -121,12 +120,12 @@ func bindCompared(t catalog.Table, scope string, left value.Kind, e ast.Expr) (e
 
 // bindConditions binds a then b as the arguments of parent (AND or OR),
 // each fully and checked against parent before the next.
-func bindConditions(t catalog.Table, scope string, a, b ast.Expr, parent string) (expr, expr, error) {
-	l, err := bindCondition(t, scope, a, parent)
+func bindConditions(sc scope, a, b ast.Expr, parent string) (expr, expr, error) {
+	l, err := bindCondition(sc, a, parent)
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := bindCondition(t, scope, b, parent)
+	r, err := bindCondition(sc, b, parent)
 	if err != nil {
 		return nil, nil, err
 	}

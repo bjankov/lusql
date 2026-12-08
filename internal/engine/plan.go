@@ -6,22 +6,28 @@ import (
 	"strings"
 
 	"lusql/internal/ast"
+	"lusql/internal/dberr"
 	"lusql/internal/value"
 )
 
-// planSelect binds and type-checks s exactly as selectRows does, then
-// returns the operator chain selectRows would run (Project, Sort with ORDER
-// BY, Filter with WHERE, SeqScan) as Plan lines in the Phase 4 `.plan`
-// format, each child indented two spaces more than its parent. Nothing is
-// opened or read. The caller holds the read lock.
+// planSelect binds and type-checks s exactly as selectRows does. A SELECT
+// with a JOIN that binds gives an ExecError until join nodes print (Step
+// 44). Otherwise it returns the operator chain selectRows would run
+// (Project, Sort with ORDER BY, Filter with WHERE, SeqScan) as Plan lines in
+// the Phase 4 `.plan` format, each child indented two spaces more than its
+// parent. Nothing is opened or read. The caller holds the read lock.
 func (e *Engine) planSelect(s ast.Select) Result {
 	b, err := e.bindSelect(s)
 	if err != nil {
 		return Result{Tag: TagPlan, Err: err}
 	}
+	if len(s.Joins) > 0 {
+		return Result{Tag: TagPlan, Err: &dberr.ExecError{Msg: "joins are not supported yet"}}
+	}
 	scope := scopeOf(s.From)
+	t := b.tables[0].table
 	qualified := func(pos int) string {
-		return scope + "." + b.table.Columns[pos].Name
+		return scope + "." + t.Columns[pos].Name
 	}
 	cols := make([]string, len(b.positions))
 	for i, pos := range b.positions {

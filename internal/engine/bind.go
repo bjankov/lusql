@@ -10,62 +10,111 @@ import (
 	"lusql/internal/value"
 )
 
-// boundSelect is a single-table SELECT resolved against the catalog: the
-// table, its heap, and for each output column its bare name and its index in
-// the table's rows, plus the ORDER BY keys.
+// boundSelect is a SELECT resolved against the catalog: its tables in
+// FROM/JOIN written order with their heaps and ON conditions, and for each
+// output column its bare name and its position in the combined row (the
+// tables' rows concatenated in written order), plus the WHERE and the
+// ORDER BY keys.
 type boundSelect struct {
-	table     catalog.Table
-	heap      *storage.Heap
+	tables    []boundTable
 	names     []string
 	positions []int
 	where     expr
 	keys      []sortKey
 }
 
+// boundTable is one table of a SELECT: its schema, its heap and, for a
+// JOIN's table, its bound ON (nil for the FROM table).
+type boundTable struct {
+	table catalog.Table
+	heap  *storage.Heap
+	on    expr
+}
+
+// scope is what a column reference can see: tables in FROM/JOIN written
+// order, each with the position of its first column in the combined row.
+type scope []scopeTable
+
+// scopeTable is one visible table and the name that qualifies its columns.
+type scopeTable struct {
+	name   string
+	table  catalog.Table
+	offset int
+}
+
+// singleScope is the scope of a statement over the one table t, known by
+// name.
+func singleScope(t catalog.Table, name string) scope {
+	return scope{{name: name, table: t}}
+}
+
 // bindSelect resolves s against the catalog as it is now (D-13). The order
-// is fixed: any JOIN is an ExecError before anything is bound (Phase 4),
-// then the FROM table, then the select list left to right, then WHERE
-// depth-first left to right, then the ORDER BY
-// keys left to right, so the leftmost wrong item is the one reported. The caller holds the read lock.
+// is fixed (Phase 5 conventions): the FROM table, then each JOIN in turn
+// (its table, then its ON, which sees the tables up to and including its
+// own), then the select list left to right, then WHERE depth-first left to
+// right, then the ORDER BY keys left to right, so the leftmost wrong item is
+// the one reported. The caller holds the read lock.
 func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
-	if len(s.Joins) > 0 {
-		return boundSelect{}, &dberr.ExecError{Msg: "joins are not supported yet"}
+	var b boundSelect
+	var sc scope
+	add := func(ref ast.TableRef) error {
+		t, heap, err := e.table(ref.Name)
+		if err != nil {
+			return err
+		}
+		offset := 0
+		if len(sc) > 0 {
+			last := sc[len(sc)-1]
+			offset = last.offset + len(last.table.Columns)
+		}
+		sc = append(sc, scopeTable{name: scopeOf(ref), table: t, offset: offset})
+		b.tables = append(b.tables, boundTable{table: t, heap: heap})
+		return nil
 	}
-	t, heap, err := e.table(s.From.Name)
-	if err != nil {
+	if err := add(s.From); err != nil {
 		return boundSelect{}, err
 	}
-	b := boundSelect{table: t, heap: heap}
-	scope := scopeOf(s.From)
-	if s.Star {
-		for i, col := range t.Columns {
-			b.names = append(b.names, col.Name)
-			b.positions = append(b.positions, i)
+	for _, j := range s.Joins {
+		if err := add(j.Table); err != nil {
+			return boundSelect{}, err
 		}
-	}
-	for _, ref := range s.Columns {
-		idx, err := bindColumn(t, scope, ref)
+		on, err := bindCondition(sc, j.On, "ON")
 		if err != nil {
 			return boundSelect{}, err
 		}
-		b.names = append(b.names, t.Columns[idx].Name)
-		b.positions = append(b.positions, idx)
+		b.tables[len(b.tables)-1].on = on
+	}
+	if s.Star {
+		for _, st := range sc {
+			for i, col := range st.table.Columns {
+				b.names = append(b.names, col.Name)
+				b.positions = append(b.positions, st.offset+i)
+			}
+		}
+	}
+	for _, ref := range s.Columns {
+		pos, col, err := bindColumn(sc, ref)
+		if err != nil {
+			return boundSelect{}, err
+		}
+		b.names = append(b.names, col.Name)
+		b.positions = append(b.positions, pos)
 	}
 	if s.Where != nil {
-		where, err := bindWhere(t, scope, s.Where)
+		where, err := bindWhere(sc, s.Where)
 		if err != nil {
 			return boundSelect{}, err
 		}
 		b.where = where
 	}
-	// ORDER BY binds against the table, not the select list, because Sort
+	// ORDER BY binds against the tables, not the select list, because Sort
 	// runs below the projection.
 	for _, item := range s.OrderBy {
-		idx, err := bindColumn(t, scope, item.Column)
+		pos, _, err := bindColumn(sc, item.Column)
 		if err != nil {
 			return boundSelect{}, err
 		}
-		b.keys = append(b.keys, sortKey{pos: idx, desc: item.Desc})
+		b.keys = append(b.keys, sortKey{pos: pos, desc: item.Desc})
 	}
 	return b, nil
 }
@@ -79,22 +128,32 @@ func scopeOf(from ast.TableRef) string {
 	return from.Name
 }
 
-// bindColumn returns the index in t of the column ref names, where scope is
-// the name t is known by. A qualifier other than scope, or a column t lacks,
-// yields a *dberr.BindError naming the reference as written, lowercase.
-func bindColumn(t catalog.Table, scope string, ref ast.ColumnRef) (int, error) {
-	written := ref.Column
+// bindColumn returns the position in the combined row of the column ref
+// names, and that column. A qualified column resolves to the visible table
+// with that scope name, a bare one to the first visible table that has it.
+// A qualifier that is no visible table's scope name, or a column no
+// candidate table has, yields a *dberr.BindError naming the reference as
+// written, lowercase.
+func bindColumn(sc scope, ref ast.ColumnRef) (int, catalog.Column, error) {
 	if ref.Table != "" {
-		if ref.Table != scope {
-			return 0, &dberr.BindError{Msg: fmt.Sprintf("unknown table or alias %q", ref.Table)}
+		for _, st := range sc {
+			if st.name != ref.Table {
+				continue
+			}
+			idx, err := st.table.ColumnIndex(ref.Column)
+			if err != nil {
+				return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", ref.Table+"."+ref.Column)}
+			}
+			return st.offset + idx, st.table.Columns[idx], nil
 		}
-		written = ref.Table + "." + ref.Column
+		return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("unknown table or alias %q", ref.Table)}
 	}
-	idx, err := t.ColumnIndex(ref.Column)
-	if err != nil {
-		return 0, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", written)}
+	for _, st := range sc {
+		if idx, err := st.table.ColumnIndex(ref.Column); err == nil {
+			return st.offset + idx, st.table.Columns[idx], nil
+		}
 	}
-	return idx, nil
+	return 0, catalog.Column{}, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", ref.Column)}
 }
 
 // checkFits accepts v as a value of col when it is NULL or of col's kind;

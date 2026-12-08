@@ -34,7 +34,7 @@ func (e *Engine) update(s ast.Update) (int, error) {
 	var where expr
 	if s.Where != nil {
 		// Only the table name qualifies columns: UPDATE has no alias.
-		where, err = bindWhere(t, s.Table, s.Where)
+		where, err = bindWhere(singleScope(t, s.Table), s.Where)
 		if err != nil {
 			return 0, err
 		}

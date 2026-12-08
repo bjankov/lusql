@@ -555,7 +555,6 @@ func TestPlanErrorsMatchSelect(t *testing.T) {
 		"SELECT * FROM users WHERE nope = 1 AND age > 'hi'",
 		"SELECT name FROM users JOIN c ON 1 WHERE age > 'hi'",
 		"SELECT nope FROM nope JOIN x ON a = b",
-		batteryLine(t, 215),
 	} {
 		sel = strings.TrimSuffix(strings.TrimSpace(sel), ";")
 		if i := strings.Index(sel, ";"); i >= 0 {

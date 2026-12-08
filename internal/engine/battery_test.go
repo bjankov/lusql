@@ -165,8 +165,25 @@ func TestBatterySections1To3(t *testing.T) {
 
 func TestBatterySections4To7(t *testing.T) {
 	_, rs := batteryRun(t)
-	for _, l := range []int{112, 115, 119, 122, 126, 131, 135, 139} {
-		bErr[*dberr.ExecError](t, rs, l, engine.TagSelect, "exec error: joins are not supported yet")
+	three := [][]value.Value{
+		row(S("Ada"), S("Zagreb"), I(50)), row(S("Ada"), S("Zagreb"), I(20)), row(S("Cy"), S("Split"), I(99)),
+	}
+	for _, c := range []struct {
+		line int
+		cols []string
+		want [][]value.Value
+	}{
+		{112, nn, line112Rows()},
+		{115, nn, pairs([2]string{"Ada", "Zagreb"}, [2]string{"Cy", "Split"})},
+		{119, nn, line112Rows()},
+		{122, nn, nil},
+		{126, []string{"name"}, names("Cy")},
+		{131, nnt, three},
+		{135, nnt, three},
+		{139, nnt, grp(row(S("Ada"), S("Zagreb"), I(50)))},
+	} {
+		r := bRows(t, rs, c.line, c.want...)
+		wantColumns(t, r.Columns, c.cols...)
 	}
 	for _, l := range []int{153, 154} {
 		bErr[*dberr.ExecError](t, rs, l, engine.TagCreateIndex, "exec error: CREATE INDEX is not supported yet")
@@ -217,7 +234,6 @@ func TestBatterySections8To9(t *testing.T) {
 	bErr[*dberr.TypeError](t, rs, 212, engine.TagCreateTable, `type error: unknown type "foo"`)
 	bErr[*dberr.TypeError](t, rs, 213, engine.TagUpdate, `type error: column "age" is INTEGER but the value is TEXT`)
 	bErr[*dberr.TypeError](t, rs, 214, engine.TagSelect, `type error: cannot compare INTEGER with TEXT`)
-	bErr[*dberr.ExecError](t, rs, 215, engine.TagSelect, `exec error: joins are not supported yet`)
 	bErr[*dberr.BindError](t, rs, 216, engine.TagSelect, `bind error: column "nope" does not exist`)
 	bErr[*dberr.BindError](t, rs, 217, engine.TagSelect, `bind error: table "nope" does not exist`)
 	bErr[*dberr.ParseError](t, rs, 218, engine.TagNone, `parse error at 218:1: unexpected "SELET"`)
@@ -252,7 +268,18 @@ var fzPinned = []*regexp.Regexp{
 	regexp.MustCompile(`^type error: unknown type "[a-z_][a-z0-9_]*"$`),
 	regexp.MustCompile(`^type error: column "[a-z_][a-z0-9_]*" is (INTEGER|TEXT|BOOLEAN) but the value is (INTEGER|TEXT|BOOLEAN)$`),
 	regexp.MustCompile(`^type error: cannot compare (INTEGER|TEXT|BOOLEAN) with (INTEGER|TEXT|BOOLEAN)$`),
-	regexp.MustCompile(`^type error: argument of (WHERE|AND|OR) must be BOOLEAN, not (INTEGER|TEXT)$`),
+	regexp.MustCompile(`^type error: argument of (WHERE|ON|AND|OR) must be BOOLEAN, not (INTEGER|TEXT)$`),
+	regexp.MustCompile(`^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$`),
+	regexp.MustCompile(`^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$`),
+}
+
+// fzOptional are the forms of fzPinned that TestBatteryRandomScripts allows
+// but doesn't require to be matched (Step 41: the joins message is gone from
+// SELECT and only rare `.plan`s keep it; Step 42 requires the other two).
+var fzOptional = map[string]bool{
+	`^exec error: joins are not supported yet$`:                            true,
+	`^bind error: column "[a-z_][a-z0-9_]*" is ambiguous$`:                 true,
+	`^bind error: table name "[a-z_][a-z0-9_]*" specified more than once$`: true,
 }
 
 type fzGen struct {
@@ -568,7 +595,7 @@ func TestBatteryRandomScripts(t *testing.T) {
 		}
 	}
 	for k, re := range fzPinned {
-		if forms[k] == 0 {
+		if forms[k] == 0 && !fzOptional[re.String()] {
 			t.Errorf("no error matched %s", re)
 		}
 	}

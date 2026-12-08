@@ -18,7 +18,7 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 	var where expr
 	if s.Where != nil {
 		// Only the table name qualifies columns: DELETE has no alias.
-		where, err = bindWhere(t, s.Table, s.Where)
+		where, err = bindWhere(singleScope(t, s.Table), s.Where)
 		if err != nil {
 			return 0, err
 		}

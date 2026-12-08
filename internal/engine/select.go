@@ -35,15 +35,23 @@ func (p *project) Close() {
 	p.input.Close()
 }
 
-// selectRows binds s, then runs it as SeqScan → Filter → Sort → Project:
+// selectRows binds s, then runs it as Project → Sort → Filter → join tree:
 // the Filter only when s has WHERE, the Sort only when it has ORDER BY keys,
-// so ORDER BY sorts only the rows that pass. The caller holds the read lock.
+// so ORDER BY sorts only the rows that pass. The join tree is left-deep in
+// written order: the FROM table's SeqScan, then for each JOIN a
+// NestedLoopJoin of the tree so far with that table's SeqScan under its ON
+// (Phase 5 conventions). The caller holds the read lock.
 func (e *Engine) selectRows(s ast.Select) Result {
 	b, err := e.bindSelect(s)
 	if err != nil {
 		return Result{Tag: TagSelect, Err: err}
 	}
-	var input operator = &seqScan{heap: b.heap, cols: kinds(b.table)}
+	first := b.tables[0]
+	var input operator = &seqScan{heap: first.heap, cols: kinds(first.table)}
+	for _, bt := range b.tables[1:] {
+		inner := &seqScan{heap: bt.heap, cols: kinds(bt.table)}
+		input = &nestedLoopJoin{outer: input, inner: inner, on: bt.on}
+	}
 	if b.where != nil {
 		input = &filter{input: input, cond: b.where}
 	}

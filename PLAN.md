@@ -1599,6 +1599,7 @@ request.
   `.out` (Step 45), under the Phase 4 golden rules.
 
 ## Step 41: Nested-loop joins in written order, with columns resolved across the joined tables
+status: done
 depends: 40
 decisions: D-08, D-10, D-05, D-13, D-18, D-45, D-46
 mode: single

@@ -347,13 +347,8 @@ func TestSelectJoinBatteryLines112To142(t *testing.T) {
 		if r.Tag != engine.TagSelect {
 			t.Errorf("result %d: Tag = %v, want TagSelect", i, r.Tag)
 		}
-		wantErr[*dberr.ExecError](t, r, engine.TagSelect, "exec error: joins are not supported yet")
+		wantOK(t, r, engine.TagSelect)
 	}
-}
-
-func TestSelectJoinBatteryLine215(t *testing.T) {
-	e := battery(t)
-	selectErr[*dberr.ExecError](t, e, batteryLine(t, 215), "exec error: joins are not supported yet")
 }
 
 func TestSelectJoinBeforeBinding(t *testing.T) {
@@ -362,15 +357,17 @@ func TestSelectJoinBeforeBinding(t *testing.T) {
 		"SELECT nope FROM nope JOIN x ON a = b;",
 		"SELECT * FROM nope JOIN x ON a = b;",
 		"SELECT x.a FROM users JOIN nope ON a = b;",
-		"SELECT nope FROM users u JOIN cities c ON u.city_id = c.id;",
-		"SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id;",
-		"SELECT * FROM users JOIN cities ON 1 = 'x';",
 		"SELECT * FROM users u JOIN cities c ON u.city_id = c.id JOIN nope n ON n.a = u.id;",
 	} {
-		selectErr[*dberr.ExecError](t, e, sql, "exec error: joins are not supported yet")
+		selectErr[*dberr.BindError](t, e, sql, `bind error: table "nope" does not exist`)
 	}
-	selectErr[*dberr.ExecError](t, engine.New(), "SELECT nope FROM nope JOIN x ON a = b;",
-		"exec error: joins are not supported yet")
+	selectErr[*dberr.BindError](t, e, "SELECT nope FROM users u JOIN cities c ON u.city_id = c.id;",
+		`bind error: column "nope" does not exist`)
+	selectErr[*dberr.TypeError](t, e, "SELECT * FROM users JOIN cities ON 1 = 'x';",
+		"type error: cannot compare INTEGER with TEXT")
+	wantOK(t, ex(t, e, "SELECT u.name FROM users u JOIN cities c ON u.city_id = c.id;"), engine.TagSelect)
+	selectErr[*dberr.BindError](t, engine.New(), "SELECT nope FROM nope JOIN x ON a = b;",
+		`bind error: table "nope" does not exist`)
 }
 
 // --- acceptance 9: ALTER and DROP/CREATE rebind (D-13) ---
