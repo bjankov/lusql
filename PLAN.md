@@ -1384,6 +1384,7 @@ fix budget: 4
 models: default
 
 ## Step 37: DELETE through the D-09 log
+status: done
 depends: 36
 decisions: D-09, D-17, D-16, D-22, D-42, D-41, D-13, D-46
 mode: single

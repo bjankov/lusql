@@ -125,7 +125,8 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Delete:
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return Result{Tag: TagDelete, Err: notSupported("DELETE")}
+		n, err := e.deleteRows(s)
+		return Result{Tag: TagDelete, Count: n, Err: err}
 	case ast.Select:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
