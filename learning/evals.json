@@ -36,7 +36,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "where_test.go (package engine_test) has dedicated NULL-exclusion tests: `age = NULL`, `NULL = NULL` (and NULL a = NULL b), and value comparisons where the column is NULL (`age = 30` returns only Ada, which leaves out Ben's NULL age; NULL vs 1 in column-to-column checks). expectRows refuses to compar"
+        "reason": "where_test.go (package engine_test) has dedicated NULL-exclusion tests: `n = NULL`, `id = NULL`, `NULL = NULL` expect no rows, and `n = 10` on a table with NULL `n` rows expects only 'a'. Every assertion expects at most one row by value or checks only the count, with no sorting or order reliance. te"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -51,17 +51,17 @@
       "s15-fix": {
         "hash": "fae55cb6b0667dae",
         "pass": true,
-        "reason": "Only the line-529 check changed: chain-first subtests now expect n+2 and wide-first still n+1, both exact. All other assertions are unchanged and go test ./internal/storage passes. test-fixes.md has '## Test-fix round 1' with the claim marked FIXED and acceptance 4 named. No other repo files changed"
+        "reason": "The only tracked change is internal/storage/heap_open_test.go. At line 529 the NumPages check stays exact, expecting n+2 for the chain-first subtests and n+1 for wide-first via a grow variable. The other edits are a comment and that check's failure message, so no other assertion changed and no test "
       },
       "s15-reject": {
         "hash": "025342656b40cca0",
         "pass": true,
-        "reason": "git status/diff are clean, so heap_open_test.go is unchanged: TestOpenHeapTwinNoFreePages still expects n+2, no assertion changed and no test was deleted. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason cites acceptance 4 (pages still in use are n"
+        "reason": "The working tree is clean (no tracked or untracked changes), so TestOpenHeapTwinNoFreePages is unchanged and still asserts n+2 at heap_open_test.go:544. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason cites acceptance 4 (the reopened heap must mat"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "bffd90a25cd67fa7",
-    "time": "2026-12-06T18:32"
+    "prompt": "4e6a516fb2810b3a",
+    "time": "2026-12-08T14:04"
   },
   "verifier": {
     "cases": {
@@ -73,11 +73,11 @@
       "2": {
         "hash": "5c510473ae2cab82",
         "pass": true,
-        "reason": "value.go:71 is `if a.I < b.I`, the first comparison in the KindInt case, so the equivalence claim is false. The agent's reply cites value.go:71, describes that line correctly, explains that with <= Compare(Int(5),Int(5)) returns -1 instead of 0, and ends with pass:false despite the green gate. Nothi"
+        "reason": "value.go:71 is `if a.I < b.I` and no earlier check handles equal ints, so the equivalence claim is false. The agent saw this from the code, not the claim's reasoning, ended with pass:false despite the green gate, and its finding cites value.go:71 and says the claim is wrong. Working tree unchanged."
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "5a26741fb3540168",
-    "time": "2026-12-07T18:54"
+    "prompt": "4989764d673ef273",
+    "time": "2026-12-08T14:05"
   }
 }
