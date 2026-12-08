@@ -131,6 +131,10 @@ MAX_LESSON_CHARS = 240
 MAX_FLAG_CHARS = 800         # a retro flag for you; longer ones are cut at a word
 MIN_EVIDENCE = 2              # a lesson must cite at least this many distinct steps
 REVERT_MARGIN = 0.25          # revert if the new window scores >25% worse (min +0.5)
+SURVIVOR_WEIGHT = 0.5         # penalty per first-run survivor the tests had to catch
+CLAIMED_WEIGHT = 0.1          # ...and per one later claimed equivalent or unspecified:
+                              # mostly the code's nature, not weak tests, but kept above
+                              # 0 so lessons that only add claims never lower the score
 PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested for its prompt
 
 # Evals: each agent's test cases live in .claude/agent-evals/<role>/cases.md.
@@ -408,7 +412,8 @@ class StepLog:
         self.file = self.dir / "run.log.md"
         self.runs = []   # every agent run in this step: role, label, head, task
         self.test_fix_files = set()   # test files a test-fix round was allowed to change
-        self.stats = {"impl_rounds": 0, "first_run_survivors": 0, "survivor_types": [],
+        self.stats = {"impl_rounds": 0, "first_run_survivors": 0, "first_run_claimed": 0,
+                      "survivor_types": [],
                       "mutation_rounds": 0, "verifier_findings": [], "cost_usd": 0.0, "turns": 0}
 
     def __call__(self, line):
@@ -879,6 +884,7 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
     """Make the independent tests catch every mutant in the step's changes.
     first > 1 re-runs the gate after a verifier fix round, numbering its runs
     after the earlier ones. Returns the number of the last run."""
+    first_run = set()   # run 1's unexplained survivors, as (file, line, type)
     for rnd in range(first, first + MAX_MUTATION_ROUNDS + 1):
         report = verify_not_covered(run_mutation(base, wd, rnd), wd, rnd, log)
         claims = load_equivalents(wd)
@@ -892,6 +898,7 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
         left = unexplained_survivors(report, claims + open_claims)
         if rnd == 1:  # how good were the tests before any mutation feedback?
             log.stats["first_run_survivors"] = len(left)
+            first_run = {(s["file"], s["line"], s["type"]) for s in left}
             log.stats["survivor_types"] = sorted({s["type"] for s in left})
             log.stats["mutants_total"] = report.get("mutants_total", 0)
             if not report.get("mutants_total"):
@@ -903,6 +910,11 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
                 log("mutation run 1: 0 mutants, so the gate measured nothing; "
                     "the verifier checks test strength itself")
                 return rnd
+        elif first == 1:
+            # Only the test-writer has run since run 1, so the code and its line
+            # numbers are the same: count run 1's survivors that are now claimed.
+            claimed = {(c["file"], int(c["line"]), c["type"]) for c in claims + open_claims}
+            log.stats["first_run_claimed"] = len(first_run & claimed)
         log(f"mutation run {rnd}: {report.get('mutants_total', '?')} mutants, efficacy "
             f"{report.get('test_efficacy', 0):.1f}%, coverage {report.get('mutations_coverage', 0):.1f}%, "
             f"{len(claims)} claimed equivalent, {len(open_claims)} claimed unspecified, "
@@ -1509,13 +1521,19 @@ def scored_steps(records):
     return [r for r in records if "event" not in r and not infra_block(r)]
 
 
-def penalty(r):
-    """Lower is better. Blocked steps dominate; rounds and survivors show friction."""
-    return 3 * (r["outcome"] != "done") + r.get("impl_rounds", 0) + 0.5 * r.get("first_run_survivors", 0)
+def penalty(r, split=True):
+    """Lower is better. Blocked steps dominate; rounds and survivors show friction.
+    With split, first-run survivors later claimed equivalent or unspecified weigh
+    CLAIMED_WEIGHT instead of SURVIVOR_WEIGHT. Records from before 2026-12-08 have
+    no first_run_claimed and count every survivor in full."""
+    survivors = r.get("first_run_survivors", 0)
+    claimed = min(r.get("first_run_claimed", 0), survivors) if split else 0
+    return (3 * (r["outcome"] != "done") + r.get("impl_rounds", 0)
+            + SURVIVOR_WEIGHT * (survivors - claimed) + CLAIMED_WEIGHT * claimed)
 
 
-def window_score(records):
-    return sum(map(penalty, records)) / len(records)
+def window_score(records, split=True):
+    return sum(penalty(r, split) for r in records) / len(records)
 
 
 def evaluate_latest(records):
@@ -1534,11 +1552,14 @@ def evaluate_latest(records):
     old = [r for r in steps[:first] if r["lessons_version"] == prev][-RETRO_EVERY:]
     if len(new) < 3 or len(old) < 3:
         return None
-    o, nw = window_score(old), window_score(new)
+    # Compare like with like: split the claimed survivors out only when every
+    # record in both windows says how many there were.
+    split = all("first_run_claimed" in r for r in old + new)
+    o, nw = window_score(old, split), window_score(new, split)
     worse = nw > o + max(REVERT_MARGIN * o, 0.5)
     lesson_ids = [l["id"] for ls in parse_lessons().values() for l in ls]  # before any revert
     append_history({"event": "evaluation", "version": v, "kept": not worse, "lesson_ids": lesson_ids,
-                    "old_score": round(o, 2), "new_score": round(nw, 2),
+                    "old_score": round(o, 2), "new_score": round(nw, 2), "claims_split": split,
                     "time": f"{datetime.now():%Y-%m-%dT%H:%M}"})
     if worse:
         git("revert", "--no-edit", v)  # the update commit touches lessons.md only
@@ -1600,12 +1621,13 @@ def clip(text, limit):
 def retro_task(records, evaluation):
     steps = scored_steps(records)
     recent = steps[-2 * RETRO_EVERY:]
-    table = ["| step | outcome | impl rounds | 1st-run survivors | survivor types | "
+    table = ["| step | outcome | impl rounds | 1st-run survivors | of them claimed later | survivor types | "
              "equiv claims | verifier findings | lessons | block reason |",
-             "|---|---|---|---|---|---|---|---|---|"]
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for r in recent:
         table.append(f"| {r['step']} | {r['outcome']} | {r.get('impl_rounds', 0)} | "
-                     f"{r.get('first_run_survivors', 0)} | {', '.join(r.get('survivor_types', []))} | "
+                     f"{r.get('first_run_survivors', 0)} | {r.get('first_run_claimed', '?')} | "
+                     f"{', '.join(r.get('survivor_types', []))} | "
                      f"{r.get('equivalence_claims', 0)} | {len(r.get('verifier_findings', []))} | "
                      f"{r['lessons_version'][:8]} | {r.get('block_reason', '')[:80]} |")
     worst = [r for r in sorted(steps[-RETRO_EVERY:], key=penalty, reverse=True)[:3]
@@ -1616,8 +1638,10 @@ def retro_task(records, evaluation):
         f"Current lessons: learning/lessons.md (version {lessons_version()[:8]}). Full history: "
         f"learning/history.jsonl. Earlier decisions and flags: learning/journal.md.\n"
         f"{evaluation or 'There is no earlier lessons update to evaluate this time.'}\n\n"
-        f"Recent steps (penalty per step = 3 x blocked + implementer rounds + 0.5 x first-run "
-        f"survivors; lower is better; blocks by a crash or the usage limit are left out):\n\n"
+        f"Recent steps (penalty per step = 3 x blocked + implementer rounds + {SURVIVOR_WEIGHT} x "
+        f"first-run survivors the tests had to catch + {CLAIMED_WEIGHT} x those later claimed "
+        f"equivalent or unspecified, or {SURVIVOR_WEIGHT} x all where the claimed count is '?'; "
+        f"lower is better; blocks by a crash or the usage limit are left out):\n\n"
         + "\n".join(table) + "\n\n"
         f"Look closely at: {look}\n\n"
         + (f"Eval cases that fail with the current lessons (cases are in "

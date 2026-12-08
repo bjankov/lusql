@@ -128,10 +128,17 @@ since 2026-12-05 so are the user's in this repo (see Operating it).
 ## Learning loop
 
 - Every step appends a record to `learning/history.jsonl` (outcome, rounds,
-  first-run mutation survivors, equivalence claims, verifier findings, cost).
+  first-run mutation survivors and how many of them were later claimed
+  equivalent or unspecified, equivalence claims, verifier findings, cost).
 - From 10 recorded steps on, every 5 steps: the newest lessons update is
   **kept or reverted** by comparing the steps run with it to the steps
-  before it (penalty = 3 × blocked + implementer rounds + 0.5 × survivors);
+  before it (penalty = 3 × blocked + implementer rounds + 0.5 × first-run
+  survivors the tests had to catch + 0.1 × those later claimed). A claimed
+  survivor mostly reflects heuristic code, not weak tests, so it weighs
+  little; it still weighs more than 0, so a lesson can't lower the score
+  just by adding claims. Records from before 2026-12-08 lack the claimed
+  count, so a comparison that includes any of them counts every survivor
+  at 0.5 on both sides;
   then the **retro** agent proposes the next `learning/lessons.md`. Blocks
   by a crash, Ctrl-C or the usage limit (`orchestrator stopped:`, or an
   agent ending with an error other than running out of turns) say nothing
