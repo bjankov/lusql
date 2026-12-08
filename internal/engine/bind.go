@@ -7,6 +7,7 @@ import (
 	"lusql/internal/catalog"
 	"lusql/internal/dberr"
 	"lusql/internal/storage"
+	"lusql/internal/value"
 )
 
 // boundSelect is a single-table SELECT resolved against the catalog: the
@@ -90,4 +91,13 @@ func bindColumn(t catalog.Table, scope string, ref ast.ColumnRef) (int, error) {
 		return 0, &dberr.BindError{Msg: fmt.Sprintf("column %q does not exist", written)}
 	}
 	return idx, nil
+}
+
+// checkFits accepts v as a value of col when it is NULL or of col's kind;
+// otherwise it is a *dberr.TypeError (INSERT's and UPDATE's message).
+func checkFits(col catalog.Column, v value.Value) error {
+	if v.Kind != value.KindNull && v.Kind != col.Type {
+		return &dberr.TypeError{Msg: fmt.Sprintf("column %q is %v but the value is %v", col.Name, col.Type, v.Kind)}
+	}
+	return nil
 }

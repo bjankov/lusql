@@ -88,9 +88,8 @@ func bindRow(t catalog.Table, positions []int, k int, vals []value.Value) ([]val
 	}
 	row := make([]value.Value, len(t.Columns))
 	for i, v := range vals {
-		col := t.Columns[positions[i]]
-		if v.Kind != value.KindNull && v.Kind != col.Type {
-			return nil, &dberr.TypeError{Msg: fmt.Sprintf("column %q is %v but the value is %v", col.Name, col.Type, v.Kind)}
+		if err := checkFits(t.Columns[positions[i]], v); err != nil {
+			return nil, err
 		}
 		row[positions[i]] = v
 	}

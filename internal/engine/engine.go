@@ -120,7 +120,8 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Update:
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		return Result{Tag: TagUpdate, Err: notSupported("UPDATE")}
+		n, err := e.update(s)
+		return Result{Tag: TagUpdate, Count: n, Err: err}
 	case ast.Delete:
 		e.mu.Lock()
 		defer e.mu.Unlock()

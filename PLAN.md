@@ -1352,6 +1352,7 @@ fix budget: 3
 models: default
 
 ## Step 36: UPDATE through the D-09 log
+status: done
 depends: 35
 decisions: D-09, D-42, D-41, D-16, D-22, D-18, D-04, D-13, D-46
 mode: single
