@@ -1414,6 +1414,7 @@ fix budget: 3
 models: default
 
 ## Step 38: `.plan` for single-table SELECTs, and the Phase 4 battery checkpoint
+status: done
 depends: 35, 37
 decisions: D-12, D-08, D-13, D-41, D-46
 mode: single

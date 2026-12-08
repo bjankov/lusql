@@ -36,12 +36,7 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		return boundSelect{}, err
 	}
 	b := boundSelect{table: t, heap: heap}
-	// Once a table has an alias, only the alias qualifies its columns
-	// (GRAMMAR §3).
-	scope := s.From.Name
-	if s.From.Alias != "" {
-		scope = s.From.Alias
-	}
+	scope := scopeOf(s.From)
 	if s.Star {
 		for i, col := range t.Columns {
 			b.names = append(b.names, col.Name)
@@ -73,6 +68,15 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		b.keys = append(b.keys, sortKey{pos: idx, desc: item.Desc})
 	}
 	return b, nil
+}
+
+// scopeOf is the name that qualifies from's columns: once a table has an
+// alias, only the alias does (GRAMMAR §3).
+func scopeOf(from ast.TableRef) string {
+	if from.Alias != "" {
+		return from.Alias
+	}
+	return from.Name
 }
 
 // bindColumn returns the index in t of the column ref names, where scope is

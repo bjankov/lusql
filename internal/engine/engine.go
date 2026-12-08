@@ -134,7 +134,7 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	case ast.Plan:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
-		return Result{Tag: TagPlan, Err: notSupported(".plan")}
+		return e.planSelect(s.Select)
 	case ast.Exit:
 		e.mu.Lock()
 		defer e.mu.Unlock()
