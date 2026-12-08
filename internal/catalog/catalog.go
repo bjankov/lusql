@@ -26,6 +26,8 @@ type Table struct {
 // Catalog holds the schemas of all tables, keyed by lowercase name.
 type Catalog struct {
 	tables map[string]Table
+	// indexes holds the index definitions in creation order.
+	indexes []Index
 }
 
 // New returns an empty catalog.
@@ -34,13 +36,13 @@ func New() *Catalog {
 }
 
 // CreateTable adds a table. Names are folded to lowercase. It returns a
-// *dberr.ExecError for an existing table, no columns or a duplicate column
+// *dberr.ExecError for a name a table or an index has, no columns or a duplicate column
 // name, and a *dberr.TypeError for a column type that is not INTEGER, TEXT or
 // BOOLEAN. On error the catalog is unchanged.
 func (c *Catalog) CreateTable(name string, cols []Column) error {
 	key := strings.ToLower(name)
-	if _, ok := c.tables[key]; ok {
-		return &dberr.ExecError{Msg: fmt.Sprintf("table %q already exists", key)}
+	if err := c.nameTaken(key); err != nil {
+		return err
 	}
 	if len(cols) == 0 {
 		return &dberr.ExecError{Msg: fmt.Sprintf("table %q has no columns", key)}
@@ -64,7 +66,7 @@ func (c *Catalog) CreateTable(name string, cols []Column) error {
 	return nil
 }
 
-// DropTable removes a table, ignoring case. It returns a *dberr.BindError if
+// DropTable removes a table and its indexes, ignoring case. It returns a *dberr.BindError if
 // the table does not exist.
 func (c *Catalog) DropTable(name string) error {
 	key := strings.ToLower(name)
@@ -72,6 +74,7 @@ func (c *Catalog) DropTable(name string) error {
 		return unknownTable(key)
 	}
 	delete(c.tables, key)
+	c.dropIndexesOf(key)
 	return nil
 }
 

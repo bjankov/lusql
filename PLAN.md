@@ -2084,7 +2084,7 @@ unspecified:
 - The minimum fill of nodes holding keys of different sizes, beyond "no node but the root is empty"
 
 ## Step 49: Index definitions in the catalog, sharing the table namespace
-status: todo
+status: done
 depends: 5, 6
 decisions: D-33, D-39, D-43, D-46
 mode: single
