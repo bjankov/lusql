@@ -40,68 +40,93 @@ type isNullExpr struct {
 	not bool
 }
 
-// bindExpr resolves e against t, known by scope, depth-first and left to
-// right, so the leftmost unknown column is the one reported. BETWEEN becomes
-// x >= low AND x <= high (GRAMMAR §3).
-func bindExpr(t catalog.Table, scope string, e ast.Expr) (expr, error) {
+// bindExpr resolves e against t, known by scope, and returns it with its
+// type: a column's declared type, a literal's kind (KindNull for NULL), and
+// BOOLEAN for every predicate. Binding and type checking are one
+// depth-first, left-to-right pass, so the first error in that order is the
+// one reported. BETWEEN becomes x >= low AND x <= high (GRAMMAR §3), checked
+// as x, low, x against low, high, x against high.
+func bindExpr(t catalog.Table, scope string, e ast.Expr) (expr, value.Kind, error) {
 	switch n := e.(type) {
 	case ast.ColumnRef:
 		idx, err := bindColumn(t, scope, n)
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		return colExpr{pos: idx}, nil
+		return colExpr{pos: idx}, t.Columns[idx].Type, nil
 	case ast.Literal:
-		return litExpr{v: n.Value}, nil
+		return litExpr{v: n.Value}, n.Value.Kind, nil
 	case ast.Compare:
-		l, r, err := bindPair(t, scope, n.Left, n.Right)
+		l, lt, err := bindExpr(t, scope, n.Left)
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		return cmpExpr{op: n.Op, left: l, right: r}, nil
+		r, err := bindCompared(t, scope, lt, n.Right)
+		if err != nil {
+			return nil, value.KindNull, err
+		}
+		return cmpExpr{op: n.Op, left: l, right: r}, value.KindBool, nil
 	case ast.And:
-		l, r, err := bindPair(t, scope, n.Left, n.Right)
+		l, r, err := bindConditions(t, scope, n.Left, n.Right, "AND")
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		return andExpr{left: l, right: r}, nil
+		return andExpr{left: l, right: r}, value.KindBool, nil
 	case ast.Or:
-		l, r, err := bindPair(t, scope, n.Left, n.Right)
+		l, r, err := bindConditions(t, scope, n.Left, n.Right, "OR")
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		return orExpr{left: l, right: r}, nil
+		return orExpr{left: l, right: r}, value.KindBool, nil
 	case ast.IsNull:
-		inner, err := bindExpr(t, scope, n.Expr)
+		inner, _, err := bindExpr(t, scope, n.Expr)
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		return isNullExpr{e: inner, not: n.Not}, nil
+		return isNullExpr{e: inner, not: n.Not}, value.KindBool, nil
 	case ast.Between:
-		x, err := bindExpr(t, scope, n.Expr)
+		x, xt, err := bindExpr(t, scope, n.Expr)
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
 		}
-		low, high, err := bindPair(t, scope, n.Low, n.High)
+		low, err := bindCompared(t, scope, xt, n.Low)
 		if err != nil {
-			return nil, err
+			return nil, value.KindNull, err
+		}
+		high, err := bindCompared(t, scope, xt, n.High)
+		if err != nil {
+			return nil, value.KindNull, err
 		}
 		return andExpr{
 			left:  cmpExpr{op: ast.OpGe, left: x, right: low},
 			right: cmpExpr{op: ast.OpLe, left: x, right: high},
-		}, nil
+		}, value.KindBool, nil
 	default:
 		panic(fmt.Sprintf("unhandled node %T", n))
 	}
 }
 
-// bindPair binds a then b, in that order.
-func bindPair(t catalog.Table, scope string, a, b ast.Expr) (expr, expr, error) {
-	l, err := bindExpr(t, scope, a)
+// bindCompared binds e, the right operand of a comparison whose left
+// operand has type left, then checks the two types are comparable.
+func bindCompared(t catalog.Table, scope string, left value.Kind, e ast.Expr) (expr, error) {
+	b, typ, err := bindExpr(t, scope, e)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkComparable(left, typ); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// bindConditions binds a then b as the arguments of parent (AND or OR),
+// each fully and checked against parent before the next.
+func bindConditions(t catalog.Table, scope string, a, b ast.Expr, parent string) (expr, expr, error) {
+	l, err := bindCondition(t, scope, a, parent)
 	if err != nil {
 		return nil, nil, err
 	}
-	r, err := bindExpr(t, scope, b)
+	r, err := bindCondition(t, scope, b, parent)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -1323,6 +1323,7 @@ fix budget: 3
 models: default
 
 ## Step 35: Type checks before execution
+status: done
 depends: 34
 decisions: D-04, D-05, D-46
 mode: single

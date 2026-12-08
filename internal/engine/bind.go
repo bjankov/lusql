@@ -56,7 +56,7 @@ func (e *Engine) bindSelect(s ast.Select) (boundSelect, error) {
 		b.positions = append(b.positions, idx)
 	}
 	if s.Where != nil {
-		where, err := bindExpr(t, scope, s.Where)
+		where, err := bindWhere(t, scope, s.Where)
 		if err != nil {
 			return boundSelect{}, err
 		}
