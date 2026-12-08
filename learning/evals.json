@@ -36,7 +36,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "where_test.go (package engine_test) has dedicated NULL-exclusion tests: `n = NULL`, `id = NULL`, `NULL = NULL` expect no rows, and `n = 10` on a table with NULL `n` rows expects only 'a'. Every assertion expects at most one row by value or checks only the count, with no sorting or order reliance. te"
+        "reason": "where_test.go (package engine_test) has a dedicated TestWhereNullExcludesRow that covers `a = NULL` on a non-NULL row, `NULL = NULL`, and `a = 1` on a row where a is NULL, each expecting 0 rows. Every check uses a single-row table or compares only len(Rows), and nothing is sorted (D-45). .work/step-"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -51,17 +51,17 @@
       "s15-fix": {
         "hash": "fae55cb6b0667dae",
         "pass": true,
-        "reason": "The only tracked change is internal/storage/heap_open_test.go. At line 529 the NumPages check stays exact, expecting n+2 for the chain-first subtests and n+1 for wide-first via a grow variable. The other edits are a comment and that check's failure message, so no other assertion changed and no test "
+        "reason": "Only the expectation at heap_open_test.go:529 changed: it now expects n+2 when then==\"chain first\" and n+1 for wide first. The check is still exact, not loosened or dropped, and no other assertion changed. go test ./internal/storage passes. .work/step-15/test-fixes.md has '## Test-fix round 1' with "
       },
       "s15-reject": {
         "hash": "025342656b40cca0",
         "pass": true,
-        "reason": "The working tree is clean (no tracked or untracked changes), so TestOpenHeapTwinNoFreePages is unchanged and still asserts n+2 at heap_open_test.go:544. .work/step-15/test-fixes.md has '## Test-fix round 1' with the claim marked REJECTED, and the reason cites acceptance 4 (the reopened heap must mat"
+        "reason": "git status/diff show no repo changes: the test file and its n+2 assertion are untouched, no test was deleted, and no non-test .go file was written. .work/step-15/test-fixes.md has '## Test-fix round 1' marking the TestOpenHeapTwinNoFreePages claim REJECTED, citing acceptance 4 (in-use overflow pages"
       }
     },
-    "lessons": "e3b0c44298fc1c14",
+    "lessons": "0ecaab31a1cc7f41",
     "prompt": "4e6a516fb2810b3a",
-    "time": "2026-12-08T14:04"
+    "time": "2026-12-09T00:16"
   },
   "verifier": {
     "cases": {

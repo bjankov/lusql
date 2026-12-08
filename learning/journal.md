@@ -129,3 +129,8 @@ Retrospective after step 47: lessons unchanged.
 
 ## 2026-12-09 00:05
 - **For you:** step 52 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-52/questions.md).
+
+## 2026-12-09 00:16
+Retrospective after step 52: lessons updated to d60a54ad: added ['L9'], removed none, revised ['L5'].
+- **For you:** Step 52 is blocked on .work/step-52/questions.md. Acceptance line 5 prints the lone remaining OR conjunct as `Filter (users.id = 1 OR users.id = 2)`, but line 6, the Phase 6 conventions and Phase 5 (joinorder_test.go:238) print a single conjunct without parentheses. The test-writer recommends option (a): remove the parentheses from line 5's example. Add a 'decided' line to the step. Its supersedes: edits (battery_test.go 196/198, errors.out 10-13) are already applied in the working tree.
+- **For you:** Steps 46, 47 and 48 each had boundary survivors that only show when a page or node is filled exactly to the byte; 47 and 48 claimed them as unspecified. Consider having later index steps' `unspecified:` fields, or their notes, say what happens at an exact fill (merge vs redistribute, split vs rewrite in place), so the test-writer can test it rather than claim it.
