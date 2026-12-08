@@ -121,3 +121,8 @@ Retrospective after step 43: lessons unchanged.
 
 ## 2026-12-08 15:39
 - **For you:** step 45 had 0 mutants: the mutation gate measured nothing, so only the verifier vouches for its tests.
+
+## 2026-12-08 21:46
+Retrospective after step 47: lessons unchanged.
+- **For you:** Step 47 used 3 equivalence claims, the most allowed: a 4th blocks the step. All 3 are in the B+ tree's node-capacity and split code, which steps 48-50 (delete, merge, rebalance) will extend. Consider having those steps' `unspecified:` fields name the split point, tie-breaking and exact node capacity above the minimum, so those mutants count as unspecified (limit 5) and don't push the equivalence count past the limit.
+- **For you:** The penalty counts every first-run survivor, including mutants later accepted as equivalent or unspecified. Step 47 scored 4.0 (1 round + 0.5 x 6 survivors), but its tests needed no changes after the first run. Consider counting only survivors that needed a new test or a fix, or the penalty will judge lesson updates by how complex the code is rather than how strong the tests are.
