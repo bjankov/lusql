@@ -2051,7 +2051,7 @@ unspecified:
 - Whether an open Cursor holds a pin between Next calls (Pinned is checked only after Close or the end), and what a Cursor returns after its tree is changed while it is open (the engine never does this: writers hold the write lock)
 
 ## Step 48: B+ tree delete with merge and redistribution
-status: todo
+status: done
 depends: 47
 decisions: D-36, D-34, D-35, D-37, D-26, D-46
 mode: single

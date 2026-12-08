@@ -23,8 +23,8 @@ import (
 // A leaf cell is an entry: key length (2), key bytes, RID page (4) and RID
 // slot (2). An inner cell is a separator entry followed by the page id (4)
 // of the child holding entries from that separator up to the next one; the
-// leftmost child holds the entries below the first separator. Nodes never
-// lose cells in this step, so the cell area has no holes.
+// leftmost child holds the entries below the first separator. A node that
+// loses cells is rewritten whole, so the cell area has no holes.
 const (
 	offNodeKind  = 0
 	offTrailer   = 1
