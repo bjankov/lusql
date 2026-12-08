@@ -1,0 +1,11 @@
+# The orchestrator's Python environment (not the engine, which is Go and
+# standard library only). `uv run python orchestrator.py` builds .venv/ from
+# this file and uv.lock.
+[project]
+name = "lusql-harness"
+version = "0"
+requires-python = "==3.12.*"
+dependencies = ["claude-agent-sdk>=0.2.190"]
+
+[tool.uv]
+package = false

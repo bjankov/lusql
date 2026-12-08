@@ -188,7 +188,14 @@ uv run python orchestrator.py --eval [ROLE]   # run eval cases on purpose
 uv run python orchestrator.py --skip-evals    # start without the eval check
 ```
 
-- Python env is managed with uv (`.venv/`, Python 3.12). Always `uv run`.
+- Python env is managed with uv from `pyproject.toml` and `uv.lock`
+  (Python 3.12, `claude-agent-sdk`). Always `uv run`: it builds `.venv/`
+  when missing. (Before 2026-12-08 there was no pyproject.toml, so on a
+  fresh copy `uv run` fell back to the system Python without the SDK.)
+- A fresh clone also needs the eval base commits, which live under
+  `refs/lusql-evals/*` and aren't fetched by default:
+  `git config --add remote.origin.fetch '+refs/lusql-evals/*:refs/lusql-evals/*' && git fetch origin`.
+  Without them every eval case with a `Base:` fails with "invalid reference".
 - Authentication: the SDK uses the user's Claude Code login (university
   plan); `ANTHROPIC_API_KEY` must be unset. Usage comes from plan limits.
 - Retry a blocked step: fix the cause (prompt, plan, case), delete its

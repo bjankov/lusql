@@ -151,7 +151,7 @@ WRITE_SCOPE = {
 
 # Nobody in the pipeline may touch these. go.mod/go.sum: dependencies are your call.
 PROTECTED = ["PLAN.md", "DECISIONS.md", "CLAUDE.md", "orchestrator.py", "scripts/", ".claude/", "learning/",
-             ".gitignore", "go.mod", "go.sum"]
+             ".gitignore", "go.mod", "go.sum", "pyproject.toml", "uv.lock"]
 
 # Test files from the test-writer must be black-box: `package <name>_test`.
 PACKAGE_CLAUSE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
