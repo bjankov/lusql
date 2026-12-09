@@ -2432,7 +2432,7 @@ planner" were confirmed when the user approved this plan (2026-12-09).
   test, because it needs systemd.
 
 ## Step 56: Disk files for the buffer pool, with page checksums
-status: todo
+status: done
 depends: 55
 decisions: D-23, D-24, D-29, D-31, D-14, D-19, D-46
 mode: single

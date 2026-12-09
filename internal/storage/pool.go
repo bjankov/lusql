@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"os"
 	"sync"
 
 	"lusql/internal/dberr"
@@ -13,21 +14,32 @@ type FileID uint32
 // PageID names a page within a file. Ids count up from 0 per file.
 type PageID uint32
 
-// Pool hands out pinned page handles (D-14, D-26). This is the unbounded
-// in-memory pool used until Track A adds a disk manager and eviction. All
-// methods are safe for concurrent use (D-41).
+// Pool hands out pinned page handles (D-14, D-26). A memory pool
+// (NewMemPool) keeps every file in memory; a disk pool (OpenPool) backs named
+// files with files in its directory and keeps every page it has read or
+// allocated (eviction comes later). All methods are safe for concurrent use
+// (D-41).
 type Pool struct {
 	mu       sync.Mutex
 	files    map[FileID]*poolFile
 	nextFile FileID
 	pinned   int
+	disk     bool
+	dir      string
+	closed   bool
 }
 
+// poolFile is one file. name is empty for CreateFile files; osf is nil
+// unless the file lives on disk.
 type poolFile struct {
 	pages []*poolPage
 	pins  int
+	name  string
+	kind  FileKind
+	osf   *os.File
 }
 
+// poolPage is one page; data is nil until a page of a file on disk is read.
 type poolPage struct {
 	data  []byte
 	dirty bool
@@ -48,18 +60,27 @@ func NewMemPool() *Pool {
 	return &Pool{files: make(map[FileID]*poolFile)}
 }
 
-// CreateFile adds an empty file and returns its id.
+// CreateFile adds an empty file, kept in memory on either kind of pool, and
+// returns its id.
 func (p *Pool) CreateFile() FileID {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.add(&poolFile{})
+}
+
+// add gives pf the next file id; the caller holds p.mu.
+func (p *Pool) add(pf *poolFile) FileID {
 	f := p.nextFile
 	p.nextFile++
-	p.files[f] = &poolFile{}
+	p.files[f] = pf
 	return f
 }
 
 // file returns the named file; the caller holds p.mu.
 func (p *Pool) file(op string, f FileID) (*poolFile, error) {
+	if p.closed {
+		return nil, closedErr(op)
+	}
 	pf, ok := p.files[f]
 	if !ok {
 		return nil, &dberr.ExecError{Msg: fmt.Sprintf("pool: %s: unknown file %d", op, f)}
@@ -67,8 +88,8 @@ func (p *Pool) file(op string, f FileID) (*poolFile, error) {
 	return pf, nil
 }
 
-// DropFile removes a file and its pages. It fails while any page of the file
-// is pinned.
+// DropFile removes a file and its pages, deleting a file on disk too. It
+// fails while any page of the file is pinned.
 func (p *Pool) DropFile(f FileID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -78,6 +99,11 @@ func (p *Pool) DropFile(f FileID) error {
 	}
 	if pf.pins > 0 {
 		return &dberr.ExecError{Msg: fmt.Sprintf("pool: drop: file %d has %d pinned pages", f, pf.pins)}
+	}
+	if pf.osf != nil {
+		if err := p.remove(pf); err != nil {
+			return err
+		}
 	}
 	delete(p.files, f)
 	return nil
@@ -119,7 +145,8 @@ func (p *Pool) Fetch(f FileID, id PageID) (*Handle, error) {
 	return p.pin(pf, pg, id), nil
 }
 
-// page returns the named page; the caller holds p.mu.
+// page returns the named page, reading it from disk on first use; the caller
+// holds p.mu.
 func (p *Pool) page(op string, f FileID, id PageID) (*poolFile, *poolPage, error) {
 	pf, err := p.file(op, f)
 	if err != nil {
@@ -128,7 +155,13 @@ func (p *Pool) page(op string, f FileID, id PageID) (*poolFile, *poolPage, error
 	if uint64(id) >= uint64(len(pf.pages)) {
 		return nil, nil, &dberr.ExecError{Msg: fmt.Sprintf("pool: %s: page %d out of range in file %d (%d pages)", op, id, f, len(pf.pages))}
 	}
-	return pf, pf.pages[id], nil
+	pg := pf.pages[id]
+	if pg.data == nil {
+		if err := p.load(pf, id, pg); err != nil {
+			return nil, nil, err
+		}
+	}
+	return pf, pg, nil
 }
 
 // pin counts a new pin and wraps it in a handle; the caller holds p.mu.
@@ -156,14 +189,26 @@ func (p *Pool) IsDirty(f FileID, id PageID) (bool, error) {
 	return pg.dirty, nil
 }
 
-// FlushFile clears the dirty flag of every page of a file. The in-memory pool
-// has nowhere to write them.
+// FlushFile clears the dirty flag of every page of a file. A durable file on
+// disk first has its dirty pages written, with version and CRC, and fsynced;
+// scratch and in-memory files write nothing.
 func (p *Pool) FlushFile(f FileID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	pf, err := p.file("flush", f)
 	if err != nil {
 		return err
+	}
+	if pf.osf != nil {
+		switch pf.kind {
+		case Durable:
+			if err := p.writeDirty(pf); err != nil {
+				return err
+			}
+		case Scratch:
+		default:
+			return &dberr.ExecError{Msg: fmt.Sprintf("pool: flush: unhandled file kind %d", pf.kind)}
+		}
 	}
 	for _, pg := range pf.pages {
 		pg.dirty = false
