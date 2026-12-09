@@ -47,6 +47,7 @@ func OpenPool(dir string, frames int) (*Pool, error) {
 	p := NewMemPool()
 	p.dir = dir
 	p.disk = true
+	p.frames = frames
 	return p, nil
 }
 
@@ -171,21 +172,27 @@ func (p *Pool) syncDir() error {
 	return nil
 }
 
-// load reads page id of pf from disk and verifies it. Only durable files
-// opened with OpenNamed have pages not yet read. The caller holds p.mu.
-func (p *Pool) load(pf *poolFile, id PageID, pg *poolPage) error {
+// load reads page id of file pf on disk and returns its bytes. A durable
+// page is verified, CRC first, then version; a scratch page has no header.
+// The caller holds p.mu.
+func (p *Pool) load(pf *poolFile, id PageID) ([]byte, error) {
 	buf := make([]byte, PageSize)
 	if _, err := pf.osf.ReadAt(buf, int64(id)*PageSize); err != nil {
-		return osErr("read", pf.name, err)
+		return nil, osErr("read", pf.name, err)
 	}
-	if got, want := binary.LittleEndian.Uint32(buf[offCRC:]), pageCRC(buf); got != want {
-		return &dberr.ExecError{Msg: fmt.Sprintf("pool: file %s page %d: checksum mismatch", pf.name, id)}
+	switch pf.kind {
+	case Durable:
+		if got, want := binary.LittleEndian.Uint32(buf[offCRC:]), pageCRC(buf); got != want {
+			return nil, &dberr.ExecError{Msg: fmt.Sprintf("pool: file %s page %d: checksum mismatch", pf.name, id)}
+		}
+		if v := binary.LittleEndian.Uint16(buf[offVersion:]); v != pageVersion {
+			return nil, &dberr.ExecError{Msg: fmt.Sprintf("pool: file %s page %d: unsupported format version %d", pf.name, id, v)}
+		}
+	case Scratch:
+	default:
+		return nil, &dberr.ExecError{Msg: fmt.Sprintf("pool: read: unhandled file kind %d", pf.kind)}
 	}
-	if v := binary.LittleEndian.Uint16(buf[offVersion:]); v != pageVersion {
-		return &dberr.ExecError{Msg: fmt.Sprintf("pool: file %s page %d: unsupported format version %d", pf.name, id, v)}
-	}
-	pg.data = buf
-	return nil
+	return buf, nil
 }
 
 // pageCRC is the CRC32 of a page with its CRC field taken as zero (D-24).
@@ -195,22 +202,45 @@ func pageCRC(buf []byte) uint32 {
 	return crc32.Update(c, crc32.IEEETable, buf[offCRC+crcSize:])
 }
 
-// writeDirty stamps the version and CRC on every dirty page of durable file
-// pf, writes it, and fsyncs the file. The caller holds p.mu.
+// writePage writes page id of file pf on disk, without fsync. A durable page
+// is first stamped with the version and CRC; a scratch page is written as
+// is. The caller holds p.mu.
+func (p *Pool) writePage(pf *poolFile, id PageID, pg *poolPage) error {
+	switch pf.kind {
+	case Durable:
+		binary.LittleEndian.PutUint16(pg.data[offVersion:], pageVersion)
+		binary.LittleEndian.PutUint32(pg.data[offCRC:], pageCRC(pg.data))
+	case Scratch:
+	default:
+		return &dberr.ExecError{Msg: fmt.Sprintf("pool: write: unhandled file kind %d", pf.kind)}
+	}
+	if _, err := pf.osf.WriteAt(pg.data, int64(id)*PageSize); err != nil {
+		return osErr("write", pf.name, err)
+	}
+	pf.unsynced = true
+	p.stats.Writes++
+	return nil
+}
+
+// writeDirty writes every dirty page of durable file pf, then fsyncs the
+// file if any of its pages was written since its last fsync. Only resident
+// pages are dirty. The caller holds p.mu.
 func (p *Pool) writeDirty(pf *poolFile) error {
 	for i, pg := range pf.pages {
 		if !pg.dirty {
 			continue
 		}
-		binary.LittleEndian.PutUint16(pg.data[offVersion:], pageVersion)
-		binary.LittleEndian.PutUint32(pg.data[offCRC:], pageCRC(pg.data))
-		if _, err := pf.osf.WriteAt(pg.data, int64(i)*PageSize); err != nil {
-			return osErr("write", pf.name, err)
+		if err := p.writePage(pf, PageID(i), pg); err != nil {
+			return err
 		}
+	}
+	if !pf.unsynced {
+		return nil
 	}
 	if err := pf.osf.Sync(); err != nil {
 		return osErr("sync", pf.name, err)
 	}
+	pf.unsynced = false
 	return nil
 }
 
