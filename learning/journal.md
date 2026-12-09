@@ -144,3 +144,8 @@ Retrospective after step 52: lessons updated to d60a54ad: added ['L9'], removed 
 ## 2026-12-09 07:51
 Lessons update d60a54ad was kept: penalty 1.20 per step over steps 52–55 with it, vs 2.00 over steps 48–52 before (lower is better).
 - **For you:** lesson L5 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: Before finalising a step, check each acceptance line's example output against the step's general rules, conventions and earlier steps' tests; if a value is fixed two ways (parentheses, page counts, boundaries), state which wins.
+
+## 2026-12-09 07:52
+Retrospective after step 55: lessons updated to 3402cfe0: added ['L10'], removed none, revised none.
+- **For you:** Promote planner lesson L5 into .claude/agents/planner.md: it has been kept through 3 evaluations, and step 52's block confirms it again.
+- **For you:** Steps 13 and 53 blocked because an earlier test checked output the step changes, and the step had no permission to edit that test (step 53's supersedes: field missed indexscan_test.go:433-435). The new planner lesson only reaches steps planned from now on. Consider an orchestrator or planning-time check that searches existing tests for output a step changes and warns when supersedes: misses one.
