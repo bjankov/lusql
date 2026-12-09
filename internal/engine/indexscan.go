@@ -35,9 +35,10 @@ type ridSource interface {
 	close()
 }
 
-// hashLookup finds the rows whose column pos equals key through a hash
-// index. The index holds only value.Hash of each value, so each candidate
-// row is rechecked with value.Compare (D-05).
+// hashLookup finds the rows whose column pos equals the non-NULL key
+// through an index's candidates. A hash index holds only value.Hash of each
+// value, so each candidate row is rechecked with value.Compare (D-05); a B+
+// tree's candidates are every entry with that value (D-37), all kept.
 type hashLookup struct {
 	st  structure
 	pos int

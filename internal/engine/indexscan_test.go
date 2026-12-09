@@ -430,9 +430,8 @@ func TestIndexScanBatteryPlanLines162To166(t *testing.T) {
 	} {
 		planOK(t, e, batteryLine(t, c.line), c.want...)
 	}
-	// Line 166 is a JOIN: Phase 5's plan, untouched in this step.
-	planOK(t, e, batteryLines(t, 166, 167),
-		"Project u.name, o.total", "  NestedLoopJoin o.user_id = u.id", "    SeqScan orders o", "    SeqScan users u")
+	// Line 166: index nested loop (Step 53).
+	planOK(t, e, batteryLines(t, 166, 167), "Project u.name, o.total", "  NestedLoopJoin", "    SeqScan orders o", "    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id")
 }
 
 // TestIndexScanBatterySection6 runs lines 175–188 after lines 153–154 and

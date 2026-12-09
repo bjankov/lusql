@@ -2229,7 +2229,7 @@ unspecified:
 - Whether a hash IndexScan's recheck ever drops a row: it must return only rows whose value equals the key, but no test can make two values share a 64-bit hash, so a mutant that only removes the recheck may be claimed
 
 ## Step 53: Index nested loop on an indexed inner join column
-status: todo
+status: done
 depends: 52
 decisions: D-10, D-08, D-05, D-37, D-38, D-46
 mode: single

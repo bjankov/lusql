@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 
+	"lusql/internal/ast"
+	"lusql/internal/catalog"
 	"lusql/internal/dberr"
 	"lusql/internal/value"
 )
@@ -14,14 +16,38 @@ import (
 // UNKNOWN pairs are dropped. A combined row is width values wide, laid out
 // in FROM/JOIN written order whatever the physical order (D-11): the outer
 // row is copied in at outerAt and the inner row at innerAt, and the slots
-// of tables not yet joined are never read.
+// of tables not yet joined are never read. With a probe, the inner input
+// is an IndexScan re-aimed at each outer row's key before it is opened.
 type nestedLoopJoin struct {
 	outer, inner     operator
 	on               expr
+	probe            *probe
 	outerAt, innerAt int
 	width            int
 	row              []value.Value // the outer row being paired
 	innerOpen        bool
+}
+
+// probe aims an index nested loop's inner IndexScan at the inner rows whose
+// indexed column, at pos of the inner row, equals the outer row's value at
+// at.
+type probe struct {
+	scan *indexScan
+	st   structure
+	pos  int
+	at   int
+}
+
+// aim points the scan at the inner rows matching outer and reports whether
+// any can match: none can when the outer value is NULL, since NULL equals
+// nothing.
+func (p *probe) aim(outer []value.Value) bool {
+	key := outer[p.at]
+	if key.Kind == value.KindNull {
+		return false
+	}
+	p.scan.path = hashLookup{st: p.st, pos: p.pos, key: key}
+	return true
 }
 
 // Open opens the outer input; the inner one is opened per outer row.
@@ -40,6 +66,9 @@ func (j *nestedLoopJoin) Next() ([]value.Value, bool, error) {
 				return nil, ok, err
 			}
 			j.row = row
+			if j.probe != nil && !j.probe.aim(row) {
+				continue
+			}
 			j.inner.Open()
 			j.innerOpen = true
 		}
@@ -73,22 +102,42 @@ func (j *nestedLoopJoin) Close() {
 	j.outer.Close()
 }
 
-// joinTree is the physical shape of a SELECT (D-11, Phase 5 conventions):
-// a left-deep tree over the tables in order, whose join k (1 ≤ k <
-// len(order)) has the tree over order[:k] as its outer child and the
-// SeqScan of order[k] as its inner child, and evaluates the ONs of the
-// JOINs listed in ons[k].
+// joinTree is the physical shape of a SELECT (D-11, Phase 5 and 6
+// conventions): a left-deep tree over the tables in order, whose join k
+// (1 ≤ k < len(order)) has the tree over order[:k] as its outer child and
+// order[k] as its inner child, read through seeks[k] when that is set and
+// by a SeqScan otherwise, and evaluates conds[k].
 type joinTree struct {
-	order []int   // written indices of the tables, outermost first
-	ons   [][]int // ons[k]: written indices of the tables whose JOIN's ON join k evaluates, in written order
+	order []int        // written indices of the tables, outermost first
+	conds [][]joinCond // conds[k]: the conjuncts join k evaluates, in written order
+	seeks []*seek      // seeks[k]: the index lookup of join k's inner side, or nil
+}
+
+// joinCond is one top-level conjunct of the ON of the JOIN of the table
+// written on-th, as written and bound in that ON's scope.
+type joinCond struct {
+	on    int
+	cond  ast.Expr
+	bound expr
+}
+
+// seek is an index nested loop's inner lookup: the index on the inner
+// column at combined-row position inner, probed with the value at outer, a
+// column of a table already joined.
+type seek struct {
+	def          catalog.Index
+	st           structure
+	inner, outer int
 }
 
 // planJoins orders b's tables by their current row counts (D-13),
 // descending, keeping the written order for equal counts, and places each
 // ON at the lowest join where every table it references is present; an ON
 // that references no table, or only the outermost one, goes to join 1.
-// Nothing is read. The caller holds the read lock.
-func (e *Engine) planJoins(b boundSelect) (joinTree, error) {
+// Each join's ONs are split at top-level AND, and chooseSeek may serve one
+// conjunct with an index of the inner table. Nothing is read. The caller
+// holds the read lock.
+func (e *Engine) planJoins(s ast.Select, b boundSelect) (joinTree, error) {
 	n := len(b.tables)
 	counts := make([]int, n)
 	order := make([]int, n)
@@ -117,12 +166,89 @@ func (e *Engine) planJoins(b boundSelect) (joinTree, error) {
 		}
 		ons[at] = append(ons[at], j)
 	}
-	return joinTree{order: order, ons: ons}, nil
+	t := joinTree{order: order, conds: make([][]joinCond, n), seeks: make([]*seek, n)}
+	for k := 1; k < n; k++ {
+		for _, j := range ons[k] {
+			for _, c := range conjuncts(s.Joins[j-1].On) {
+				bound, _, err := bindExpr(b.scope[:j+1], c)
+				if err != nil {
+					return joinTree{}, err
+				}
+				t.conds[k] = append(t.conds[k], joinCond{on: j, cond: c, bound: bound})
+			}
+		}
+		if err := e.chooseSeek(b, &t, k); err != nil {
+			return joinTree{}, err
+		}
+	}
+	return t, nil
+}
+
+// chooseSeek makes join k's inner side an index lookup when a conjunct of
+// conds[k] equates a column of the inner table that has an index with a
+// column of a table already joined (Phase 6 conventions): a hash-indexed
+// conjunct first, then a B+ tree-indexed one, ties to the conjunct written
+// first, and among indexes of one kind on the column the earliest created.
+// The chosen conjunct leaves conds[k]. Nothing is read.
+func (e *Engine) chooseSeek(b boundSelect, t *joinTree, k int) error {
+	inner := t.order[k]
+	bt := b.tables[inner]
+	defs, err := e.cat.Indexes(bt.table.Name)
+	if err != nil {
+		return err
+	}
+	for _, method := range []catalog.IndexMethod{catalog.IndexHash, catalog.IndexBTree} {
+		for i, c := range t.conds[k] {
+			sk := equiJoin(b.scope, c, inner)
+			if sk == nil {
+				continue
+			}
+			def, ok, err := firstIndex(bt.table, defs, sk.inner-b.scope[inner].offset, method)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			st, found := e.indexes[def.Name]
+			if !found {
+				return &dberr.ExecError{Msg: fmt.Sprintf("index %q has no structure", def.Name)}
+			}
+			sk.def, sk.st = def, st
+			t.seeks[k] = sk
+			t.conds[k] = append(t.conds[k][:i:i], t.conds[k][i+1:]...)
+			return nil
+		}
+	}
+	return nil
+}
+
+// equiJoin returns c as a seek, its index not yet chosen, when c is
+// `T.c = X.d` or `X.d = T.c` with T the table written inner-th and X
+// another table; anything else is nil. The ON's placement makes X a table
+// already joined.
+func equiJoin(sc scope, c joinCond, inner int) *seek {
+	cmp, ok := c.bound.(cmpExpr)
+	if !ok || cmp.op != ast.OpEq {
+		return nil
+	}
+	l, lok := cmp.left.(colExpr)
+	r, rok := cmp.right.(colExpr)
+	if !lok || !rok {
+		return nil
+	}
+	if tableAt(sc, r.pos) == inner {
+		l, r = r, l
+	}
+	if tableAt(sc, l.pos) != inner || tableAt(sc, r.pos) == inner {
+		return nil
+	}
+	return &seek{inner: l.pos, outer: r.pos}
 }
 
 // operator builds t's Volcano tree over b's heaps. Each join's condition is
-// TRUE ANDed with its ONs in written order, which under three-valued logic
-// is the same as the ONs ANDed.
+// TRUE ANDed with its conjuncts in written order, which under three-valued
+// logic is the same as the conjuncts ANDed.
 func (t joinTree) operator(b boundSelect) operator {
 	last := b.scope[len(b.scope)-1]
 	width := last.offset + len(last.table.Columns)
@@ -132,10 +258,10 @@ func (t joinTree) operator(b boundSelect) operator {
 	for k := 1; k < len(t.order); k++ {
 		inner := t.order[k]
 		var on expr = litExpr{v: value.Bool(true)}
-		for _, j := range t.ons[k] {
-			on = andExpr{left: on, right: b.tables[j].on}
+		for _, c := range t.conds[k] {
+			on = andExpr{left: on, right: c.bound}
 		}
-		input = &nestedLoopJoin{
+		j := &nestedLoopJoin{
 			outer:   input,
 			inner:   scanOf(b.tables[inner]),
 			on:      on,
@@ -143,6 +269,13 @@ func (t joinTree) operator(b boundSelect) operator {
 			innerAt: b.scope[inner].offset,
 			width:   width,
 		}
+		if sk := t.seeks[k]; sk != nil {
+			bt := b.tables[inner]
+			scan := &indexScan{heap: bt.heap, cols: kinds(bt.table)}
+			j.inner = scan
+			j.probe = &probe{scan: scan, st: sk.st, pos: sk.inner - j.innerAt, at: sk.outer - outerAt}
+		}
+		input = j
 		outerAt = 0
 	}
 	return input

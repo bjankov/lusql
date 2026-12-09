@@ -197,7 +197,7 @@ func TestBatterySections4To7(t *testing.T) {
 	bPlan(t, rs, 163, usersProject, "  Filter users.name = 'Ada'", "    SeqScan users")
 	bPlan(t, rs, 164, usersProject, "  IndexScan users USING idx_users_age (BTREE): users.age >= 30")
 	bPlan(t, rs, 165, usersProject, "  Filter users.id > 2", "    SeqScan users")
-	bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin o.user_id = u.id", "    SeqScan orders o", "    SeqScan users u")
+	bPlan(t, rs, 166, "Project u.name, o.total", "  NestedLoopJoin", "    SeqScan orders o", "    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id")
 
 	for _, c := range []struct {
 		line int

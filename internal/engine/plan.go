@@ -62,7 +62,7 @@ func (e *Engine) planSource(s ast.Select, b boundSelect) (string, []string, erro
 		return "", nil, err
 	}
 	if a == nil {
-		tree, err := e.planJoins(b)
+		tree, err := e.planJoins(s, b)
 		if err != nil {
 			return "", nil, err
 		}
@@ -104,19 +104,20 @@ func formatConjuncts(sc scope, es []ast.Expr) (string, error) {
 
 // format prints the subtree of t rooted at join k (the outermost table's
 // SeqScan for k == 0) as Plan lines, the root unindented: `NestedLoopJoin`
-// with its ONs, each printed in the scope it was bound in and ANDed in
-// written order, then its outer and its inner child two spaces deeper.
+// with its conjuncts as formatConjuncts prints them, each in the scope of
+// the ON it came from, then its outer child and its inner one (an IndexScan
+// for a seek, else a SeqScan) two spaces deeper.
 func (t joinTree) format(s ast.Select, sc scope, k int) ([]string, error) {
 	if k == 0 {
 		return []string{scanLine(tableRef(s, t.order[0]))}, nil
 	}
-	printOn := formatExpr
-	if len(t.ons[k]) > 1 {
-		printOn = formatAndOperand
+	printOne := formatExpr
+	if len(t.conds[k]) > 1 {
+		printOne = formatAndOperand
 	}
 	head := "NestedLoopJoin"
-	for i, j := range t.ons[k] {
-		cond, err := printOn(sc[:j+1], s.Joins[j-1].On)
+	for i, c := range t.conds[k] {
+		cond, err := printOne(sc[:c.on+1], c.cond)
 		if err != nil {
 			return nil, err
 		}
@@ -130,8 +131,13 @@ func (t joinTree) format(s ast.Select, sc scope, k int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	ref := tableRef(s, t.order[k])
+	innerLine := scanLine(ref)
+	if sk := t.seeks[k]; sk != nil {
+		innerLine = "IndexScan " + tableLabel(ref) + " USING " + sk.def.Name + " (" + sk.def.Method.String() + "): " + columnName(sc, sk.inner) + " = " + columnName(sc, sk.outer)
+	}
 	lines := []string{head}
-	for _, l := range append(outer, scanLine(tableRef(s, t.order[k]))) {
+	for _, l := range append(outer, innerLine) {
 		lines = append(lines, "  "+l)
 	}
 	return lines, nil

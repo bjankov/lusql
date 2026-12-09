@@ -81,7 +81,7 @@ func (e *Engine) rowSource(s ast.Select, b boundSelect) (operator, error) {
 		return nil, err
 	}
 	if a == nil {
-		tree, err := e.planJoins(b)
+		tree, err := e.planJoins(s, b)
 		if err != nil {
 			return nil, err
 		}
