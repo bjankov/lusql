@@ -300,6 +300,99 @@ def size_warnings(steps):
             and (k := acceptance_lines(s)) > LARGE_STEP]
 
 
+BATTERY = "acceptance/battery.sql"
+BATTERY_REF_RE = re.compile(r"\bbattery\s+lines?\s+(\d+(?:\s*(?:[–-]|,|and)\s*\d+)*)", re.IGNORECASE)
+QUERY_LINE_RE = re.compile(r"^\s*(?:\.plan\b|SELECT\b)", re.IGNORECASE)
+
+
+def _numbers(spec):
+    """'153–154' / '39, 40 and 44' -> {153, 154} / {39, 40, 44}."""
+    out = set()
+    for part in re.split(r"\s*(?:,|and)\s*", spec):
+        ends = [int(x) for x in re.split(r"\s*[–-]\s*", part.strip()) if x.isdigit()]
+        if len(ends) == 2:
+            out |= set(range(ends[0], ends[1] + 1))
+        elif len(ends) == 1:
+            out.add(ends[0])
+    return out
+
+
+def _test_functions(text):
+    """Yield (name, first line number, body) for each top-level func in a Go file."""
+    starts = [(m.start(), m.group(1)) for m in re.finditer(r"^func (?:\([^)]*\) )?(\w+)", text, re.MULTILINE)]
+    for i, (pos, name) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else len(text)
+        yield name, text.count("\n", 0, pos) + 1, text[pos:end]
+
+
+def _mentions_line(body, n):
+    """Does a battery-reading func mention battery line n, alone or inside a two-number range call?"""
+    if re.search(rf"(?<![\w.]){n}(?![\w.])", body):
+        return True
+    for a, b in re.findall(r"[Bb]attery\w*\(t,\s*(\d+),\s*(\d+)\)", body):
+        if int(a) <= n <= int(b):
+            return True
+    return False
+
+
+def supersedes_warnings(steps, root=None):
+    """Earlier tests that check a battery query an unfinished step names, in a file
+    its supersedes: field doesn't name. Not an error: the step may leave that
+    query's output alone. Two blocks (Steps 13, 53) came from such a missing entry."""
+    root = Path(root or ROOT)
+    battery = root / BATTERY
+    if not battery.exists():
+        return []
+    lines = battery.read_text(encoding="utf-8").split("\n")
+    # A statement can span lines; it counts as a query if its first line does.
+    query, current = set(), False
+    for i, line in enumerate(lines, 1):
+        code = line.split("--", 1)[0].strip()
+        if code:
+            if not current:
+                current = bool(QUERY_LINE_RE.match(code))
+            if current:
+                query.add(i)
+            if code.endswith(";"):
+                current = False
+    tracked = git("ls-files", "*_test.go", cwd=root).split("\n")
+    files = {}
+    for f in filter(None, tracked):
+        text = (root / f).read_text(encoding="utf-8")
+        if "attery" in text:
+            files[f] = [fn for fn in _test_functions(text) if "attery" in fn[2]]
+    warnings = []
+    for s in steps.values():
+        # A checkpoint step changes no code, so it changes no earlier test's outcome.
+        if s.status == "done" or not s.detailed or s.mode == "checkpoint":
+            continue
+        named = set()
+        for m in BATTERY_REF_RE.finditer(s.text):
+            named |= _numbers(m.group(1))
+        allowed = set(TEST_FILE_RE.findall(s.supersedes))
+        # Only tests in the packages the step changes can see its new output.
+        pkgs = {str(Path(f).parent) for f in re.findall(r"[\w./-]+\.go", _field(s.text, "files"))}
+        hits = {}  # file -> {test name: set of lines}
+        for f, fns in files.items():
+            if f in allowed or str(Path(f).parent) not in pkgs:
+                continue
+            for name, _, body in fns:
+                if name.startswith("Test"):
+                    for n in named & query:
+                        if _mentions_line(body, n):
+                            hits.setdefault(f, {}).setdefault(name, set()).add(n)
+        if hits:
+            where = "; ".join(
+                f"{f}: " + ", ".join(f"{t} (line {', '.join(map(str, sorted(ns)))})"
+                                     for t, ns in sorted(tests.items()))
+                for f, tests in sorted(hits.items()))
+            warnings.append(
+                f"Step {s.n} names battery queries that earlier tests in files its supersedes: "
+                f"doesn't name also check: {where}. If the step changes one's output, "
+                f"add that file and test to supersedes:")
+    return warnings
+
+
 def _cycles(steps):
     state, errors = {}, []
 
@@ -2138,7 +2231,7 @@ def main():
         sys.exit("PLAN.md has no '## Step N: title' sections")
 
     home, problems = preflight(run_baseline=not args.dry_run)
-    for w in size_warnings(steps):
+    for w in size_warnings(steps) + supersedes_warnings(steps):
         print("Warning:", w)
     if args.dry_run:
         print(summary(steps))

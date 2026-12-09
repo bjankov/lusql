@@ -119,7 +119,13 @@ a test-fix round opened up.
 Plus: tests must fail before implementation; `tests.md` must have
 `## Interface`; `questions.md` blocks the step; PLAN.md steps missing a
 required field don't run; a `supersedes:` field must name each `*_test.go`
-file it changes. `--dry-run` warns about steps over 15 acceptance lines. Deny rules (protected paths, git state commands)
+file it changes. `--dry-run` (and every run's start) warns about steps over 15
+acceptance lines, and about a non-checkpoint step that names battery queries
+(`battery line N`) which `Test*` functions in its own packages also check, in
+files its `supersedes:` doesn't name. That warning is a checklist, not a
+verdict: replayed over Steps 20–55 it fired on 6 steps, one of them the real
+Step 53 block. It can't see a value crossing a new threshold (Step 13's
+block), only shared battery lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
 
 The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`), and
@@ -255,6 +261,9 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   words): the next addition needs a cut.
 - Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
   parallel steps.
+
+Done 2026-12-09: planner lesson L5 promoted into `planner.md`; `--dry-run`
+warns when a step's `supersedes:` may miss an earlier battery test.
 
 Done 2026-12-07: the verifier checks that no test sorts query results
 (D-45; a5dc388).

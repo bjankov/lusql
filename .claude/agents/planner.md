@@ -60,6 +60,11 @@ DECISIONS.md fixes. The implementer owns those.
   `unspecified:`, because otherwise its mutants block the step (7–10, 18, 39).
 - When a step changes what an earlier test checks, name the file, test and
   assertion in `supersedes:`, because only that lets the test-writer change it.
+  Read `--dry-run`'s supersedes warnings for each step you write.
+- Before finalising a step, check each acceptance line's example output
+  against the step's own general rules, the conventions and earlier steps'
+  tests. If a value is fixed two ways (parentheses, page counts, boundaries),
+  state which wins, because a contradiction there blocks the step (12, 13, 52).
 - The acceptance command is a `go test` invocation (e.g.
   `go test ./internal/catalog -run TestAlter`) or an existing script, never
   one the step creates, because agents can't write to scripts/.
