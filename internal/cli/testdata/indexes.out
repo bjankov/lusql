@@ -1,0 +1,182 @@
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+INSERT 4
+INSERT 3
+INSERT 4
+CREATE INDEX
+CREATE INDEX
+id   | name | age | city_id
+-----+------+-----+--------
+1000 | Zoe  | 30  | NULL
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(3 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+1000 | Zoe  | 30  | NULL
+(2 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+1    | Ada  | 30  | 10
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(3 rows)
+id   | name | age | city_id
+-----+------+-----+--------
+3    | Cy   | 40  | 20
+1000 | Zoe  | 30  | NULL
+(2 rows)
+Project users.id, users.name, users.age, users.city_id
+  IndexScan users USING idx_users_id (HASH): users.id = 1000
+Project users.id, users.name, users.age, users.city_id
+  Filter users.name = 'Ada'
+    SeqScan users
+Project users.id, users.name, users.age, users.city_id
+  IndexScan users USING idx_users_age (BTREE): users.age >= 30
+Project users.id, users.name, users.age, users.city_id
+  Filter users.id > 2
+    SeqScan users
+Project u.name, o.total
+  NestedLoopJoin
+    SeqScan orders o
+    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id
+Project users.name
+  Filter users.age > 20
+    IndexScan users USING idx_users_id (HASH): users.id = 3
+name
+----
+Cy
+(1 row)
+Project users.name
+  Sort users.name ASC
+    Filter users.age > 20
+      IndexScan users USING idx_users_age (BTREE): users.age = 30
+name
+----
+Ada
+Zoe
+(2 rows)
+Project users.name
+  Filter users.name <> 'x'
+    IndexScan users USING idx_users_age (BTREE): users.age > 20 AND users.age < 40
+name
+----
+Ada
+Zoe
+(2 rows)
+Project users.id, users.name, users.age, users.city_id
+  IndexScan users USING idx_users_age (BTREE): users.age BETWEEN 20 AND 40
+Project users.name
+  IndexScan users USING idx_users_age (BTREE): users.age > 30
+name
+----
+Cy
+(1 row)
+Project users.name
+  Filter users.id = 1 OR users.id = 2
+    SeqScan users
+name
+----
+Ada
+Ben
+(2 rows)
+Project users.name
+  Filter users.age IS NULL
+    SeqScan users
+name
+----
+Ben
+(1 row)
+Project u.name, o.total
+  NestedLoopJoin o.total > 10
+    SeqScan orders o
+    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id
+name | total
+-----+------
+Ada  | 20
+Ada  | 50
+Cy   | 99
+(3 rows)
+Project u.name, o.total
+  NestedLoopJoin
+    SeqScan orders o
+    IndexScan users u USING idx_users_id (HASH): u.id = o.user_id
+name | total
+-----+------
+Zoe  | 5
+Ada  | 20
+Ada  | 50
+Cy   | 99
+(4 rows)
+INSERT 1
+UPDATE 1
+DELETE 1
+UPDATE 0
+DELETE 0
+INSERT 1
+UPDATE 1
+INSERT 1
+UPDATE 4
+UPDATE 1
+id | name | age | city_id
+---+------+-----+--------
+3  | Cy   | 40  | 20
+(1 row)
+id   | name | age | city_id
+-----+------+-----+--------
+1000 | Zed  | 31  | NULL
+(1 row)
+DELETE 1
+id | name | age | city_id
+---+------+-----+--------
+(0 rows)
+id | name | age | city_id
+---+------+-----+--------
+1  | Ada  | 30  | 10
+(1 row)
+name
+----
+Ben
+x
+(2 rows)
+name
+----
+(0 rows)
+exec error: index "idx_users_id" already exists
+exec error: table "users" already exists
+exec error: index "idx_users_age" already exists
+bind error: table "nope" does not exist
+bind error: column "nope" does not exist
+Project cities.name
+  Filter cities.id = 10
+    SeqScan cities
+CREATE TABLE
+INSERT 1
+exec error: index row size 1313 exceeds maximum 1312 for index "big_s"
+DELETE 1
+CREATE INDEX
+exec error: index row size 1313 exceeds maximum 1312 for index "big_s"
+INSERT 1
+exec error: index row size 1313 exceeds maximum 1312 for index "big_s"
+id
+--
+3
+(1 row)
+Project big.id
+  IndexScan big USING big_s (BTREE): big.s = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+id
+--
+3
+(1 row)
+DROP TABLE
+CREATE TABLE
+Project big_s.a
+  Filter big_s.a = 1
+    SeqScan big_s
+exec error: table "big_s" already exists

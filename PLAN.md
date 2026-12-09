@@ -2290,7 +2290,7 @@ unspecified:
 - The order of a join's result rows (the Phase 4 result-order rule)
 
 ## Step 55: The indexes golden file and the Phase 6 checkpoint
-status: todo
+status: done
 depends: 54
 decisions: D-45, D-46, D-10, D-11, D-12, D-33, D-38
 mode: checkpoint
