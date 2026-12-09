@@ -2310,3 +2310,314 @@ out of scope:
 - Persistence and rebuilding indexes at startup (Phase 7)
 fix budget: 3
 models: default
+
+## Phase 7 conventions
+
+Phase 7 (Track A persistence, grade 5, Steps 56–67). The Phase 4–6
+conventions still apply. Step notes point here as "the Phase 7 conventions".
+Decided by the user 2026-12-09: CLI flags with an in-memory default, a
+clean release for reads, crash points plus real kills, and big results kept
+in memory as a documented limitation. Bullets marked "pinned by the
+planner" were confirmed when the user approved this plan (2026-12-09).
+
+- **What the phase builds.** A data directory: one heap file per table,
+  one scratch file per index, a catalog file and a WAL (D-23). A bounded
+  LRU buffer pool with eviction, plus hit, miss, eviction and write counters
+  (D-25, D-32). Page checksums (D-24). Redo-only row-level WAL with pageLSN
+  replay (D-28). Forcing at statement end (D-27, D-29). Atomic catalog
+  replacement (D-30). Derived state rebuilt at startup (D-40). Kill
+  survival, tested at named crash points and with real SIGKILLs.
+- **Out of scope for the whole phase.** Repairing torn pages: power loss
+  can tear one, a process kill can't (D-24's known limitation). Checkpoints
+  (D-28: none). Streaming results and external sorts: a big SELECT or ORDER
+  BY still holds its rows in memory, documented as a limitation (user,
+  2026-12-09). Two processes on one data directory: there is no lock file,
+  documented as a limitation (pinned by the planner). DROP INDEX.
+- **Memory mode stays.** `engine.New()` and `storage.NewMemPool()` keep
+  working exactly as now. Every Phase 1–6 test and golden file runs in
+  memory, untouched. Disk mode is `engine.Open(dir, opts)` and
+  `storage.OpenPool(dir, frames)`.
+- **Files (D-23; names pinned by the planner).** All names are lowercase,
+  inside the data directory:
+  - `catalog`, plus `catalog.tmp` only while it is being replaced
+  - `wal`
+  - `<table>.heap`, one per table (durable)
+  - `<table>.<index>.idx`, one per index (scratch)
+
+  Open creates the directory if it is missing (`os.MkdirAll`).
+- **Page checksums (D-24; layout pinned by the planner).** On every durable
+  page it writes, the pool stamps the format version 1 into bytes 4..6 (u16
+  little-endian). It stamps a CRC32 into bytes 6..10 (u32 little-endian):
+  `crc32.ChecksumIEEE` of the 4096 bytes with bytes 6..10 taken as zero.
+  Each time the pool reads a durable page from disk, it checks the CRC
+  first, then the version. A failure is a `*dberr.ExecError` whose text
+  holds the file name, the page number and `checksum mismatch` or
+  `unsupported format version N`. An all-zero page fails the CRC.
+
+  Scratch (index) pages get no header: their layouts use the whole page.
+  They are truncated at every startup, so they are never read across a
+  crash.
+- **Buffer pool (D-25, D-26, D-32; user decided the clean release
+  2026-12-09).**
+  - The pool holds at most `frames` pages of named files. Fewer than 8
+    frames is a `*dberr.ExecError`. The CLI default is 256 frames (1 MiB).
+  - Eviction is LRU. Hits, misses, evictions and pages written are counted.
+    `Resident` shows which pages are in a frame.
+  - A dirty durable page that is evicted is written without fsync. A dirty
+    scratch page is written to its scratch file. A clean page is dropped.
+  - D-26's `Release` marks the page dirty. `ReleaseClean` doesn't, and
+    every read-only access in heaps and indexes uses it, so a SELECT writes
+    nothing.
+  - When every frame is pinned and a page is needed, the result is a
+    `*dberr.ExecError`.
+  - Files made with the old `CreateFile` live only in memory, even on a
+    disk pool. Their pages take no frame and are never evicted.
+- **Force (D-27, D-29).** `FlushFile` on a durable file writes each dirty
+  page of it. It then fsyncs the file if any of its pages was written since
+  the last fsync, whether by this flush or by eviction. Scratch files are
+  never fsynced.
+- **WAL (D-28; framing pinned by the planner).**
+  - The file `wal` has a header that holds the next LSN.
+  - Records are an LSN, a table name, the `storage.Change` bytes and a
+    CRC32. COMMIT is a record of its own, and Commit fsyncs.
+  - Replay stops at the first record whose CRC fails. Records after the
+    last COMMIT are discarded.
+  - LSNs start at 1 and never go back, across truncations and reopens.
+  - `wal.Record` gains `Table` and `LSN`. On disk, the table name replaces
+    the process-local FileID (BACKLOG "Table identity in the log").
+- **pageLSN (D-28).** Bytes 10..18 of a heap page hold the LSN of the last
+  change applied to it. Replay applies a change to a page only if the
+  change's LSN is greater than that.
+- **Catalog file (D-30).** It holds a magic number, a format version and a
+  CRC32, then the tables with their columns in order, then the indexes in
+  creation order. Each DDL statement replaces it: write `catalog.tmp`, fsync
+  it, rename it over `catalog`, fsync the directory.
+- **Statement protocol (D-09, D-27, D-28, D-29).**
+  - **DML:** plan, append the records, then COMMIT and fsync the WAL. Apply
+    each record with its LSN. FlushFile the heap, then truncate the WAL.
+  - **CREATE TABLE:** create the heap file, then replace the catalog.
+  - **DROP TABLE:** replace the catalog, then delete the table's heap file
+    and its index files.
+  - **CREATE INDEX:** replace the catalog, create the scratch file, then
+    fill it.
+  - **ALTER TABLE:** replace the catalog.
+- **Startup (D-28, D-40).** In this order:
+  1. Delete `catalog.tmp`.
+  2. Load the catalog.
+  3. Open the heaps.
+  4. Replay the WAL's last committed statement, then force and truncate it.
+  5. Delete `.heap` and `.idx` files the catalog doesn't reference.
+  6. Recreate every scratch file empty and rebuild the indexes, row counts
+     and free lists from the heaps.
+- **Errors (D-46, D-29).**
+  - Every `os` error is wrapped in a `*dberr.ExecError` that names the file
+    (closes BACKLOG `storageErr`).
+  - A failed fsync is fatal. That statement returns the error, and every
+    later statement on the engine returns `exec error: engine stopped: an
+    earlier write failed`. The CLI then exits with status 1.
+- **Crash testing (user decided 2026-12-09).**
+  - `engine.Options` carries a hook. The engine calls it at named points of
+    the protocol (pinned in Step 64). A non-nil error from the hook stops
+    the engine there, exactly as a failed fsync would.
+  - The test abandons that engine and opens a new one on the same directory.
+  - Bytes written but not yet fsynced survive a process kill (the OS keeps
+    them), so each point has one defined outcome. A point before the COMMIT
+    record is written yields the old state; any point after it yields the
+    new state.
+  - A few tests run the built `lusql` binary with `-data … -i` and SIGKILL
+    it: battery Section 10.
+- **Bounded memory (D-32).** A test runs a dataset many times the pool's
+  size and checks the counters and `Resident`. The demo under a cgroup
+  memory limit is a documented command the user runs. It isn't a pipeline
+  test, because it needs systemd.
+
+## Step 56: Disk files for the buffer pool, with page checksums
+status: todo
+depends: 55
+decisions: D-23, D-24, D-29, D-31, D-14, D-19, D-46
+mode: single
+goal: Back the pool with named files in a data directory, writing durable pages with a CRC32 and verifying it whenever a page is read back.
+notes: Follow the Phase 7 conventions (files, page checksums and force bullets; decided by the user 2026-12-09). OpenPool creates dir with os.MkdirAll; a frames value below 8 is a *dberr.ExecError and creates nothing. Eviction is Step 57: in this step a disk pool keeps every page it has read or allocated, so tests SHALL NOT assert residency or memory. CreateNamed's name must be non-empty, contain no '/', and not be "." or ".."; Durable requires that no such file exists, creates it empty and fsyncs the directory; Scratch creates the file or truncates it to 0 bytes. OpenNamed opens an existing durable file: NumPages is its size / 4096. Pages are read lazily, on first Fetch or first internal read (Heap.Get reads without pinning), and every durable page read from disk is verified. FlushFile on a durable file writes every dirty page (stamping version and CRC) and fsyncs the file; on a scratch file it clears the dirty flags and writes nothing (scratch pages reach disk only on eviction, Step 57). DropFile of a named file deletes it from disk and fsyncs the directory. Close writes nothing and closes every file; after it every pool call returns a *dberr.ExecError, and Close again returns nil. A memory pool (NewMemPool) accepts CreateNamed without touching disk, still rejecting a name already in use and invalid names; its OpenNamed always returns a *dberr.ExecError. CreateFile works as before on either pool: on a disk pool its file lives only in memory. Every os error is wrapped in a *dberr.ExecError naming the file.
+files: internal/storage/pool.go, internal/storage/disk.go
+interface:
+- internal/storage: func OpenPool(dir string, frames int) (*Pool, error)
+- internal/storage: type FileKind int
+- internal/storage: const ( Durable FileKind = iota; Scratch )
+- internal/storage: func (p *Pool) CreateNamed(name string, kind FileKind) (FileID, error)
+- internal/storage: func (p *Pool) OpenNamed(name string) (FileID, error)
+- internal/storage: func (p *Pool) Close() error
+acceptance:
+- WHEN OpenPool gets a directory that doesn't exist (also two levels deep), it SHALL create it. WHEN frames is 7, 0 or -1, or dir names an existing regular file, it SHALL return a *dberr.ExecError, and a missing directory SHALL NOT be created. 8 frames SHALL work
+- WHEN a durable file gets 5 pages through Allocate, each filled with distinct bytes, then FlushFile and Close, the file SHALL be 5 × 4096 bytes, and a new pool's OpenNamed SHALL give NumPages 5 and Fetch SHALL return each page's bytes as written, except that bytes 4..6 hold 1 (u16 LE) and bytes 6..10 the CRC
+- WHEN a page is flushed, bytes 6..10 of it on disk SHALL be crc32.ChecksumIEEE of the page with those 4 bytes set to zero (u32 LE), so a test that writes a page with a correct CRC by hand (version 1) SHALL be able to read it through OpenNamed and Fetch
+- WHEN any one byte of a flushed page on disk is changed (offsets 0, 4, 6, 9, 10, 100 and 4095 in turn) or the page is all zeros, OpenNamed SHALL succeed, Fetch of that page SHALL return a *dberr.ExecError whose text holds the file name, the page number and `checksum mismatch`, and every other page SHALL Fetch normally. A page with a correct CRC and version 2 SHALL give one holding `unsupported format version 2`. OpenHeap on a file with a corrupt page SHALL return the error too
+- WHEN OpenNamed names a missing file, a file of 4097 bytes, or a file already open in this pool, it SHALL return a *dberr.ExecError. WHEN CreateNamed with Durable names an existing file, it SHALL return a *dberr.ExecError and the file's bytes SHALL be unchanged
+- WHEN CreateNamed or OpenNamed gets the name "", "a/b", "." or "..", it SHALL return a *dberr.ExecError and no file SHALL be created
+- WHEN CreateNamed with Scratch names an existing file, the file SHALL be truncated to 0 bytes. WHEN pages of a scratch file are allocated and FlushFile runs, the file on disk SHALL stay 0 bytes, and Fetch SHALL still return the pages' bytes
+- WHEN DropFile drops a named file, the file SHALL be gone from the directory, OpenNamed of it SHALL return a *dberr.ExecError, and CreateNamed with Durable of the same name SHALL then give a new empty file
+- WHEN a heap lives in a durable file (OpenHeap on a new CreateNamed file), holds 2000 rows including TEXT values of 300 bytes and 1 MiB (overflow chains) and some deleted rows, and is flushed and the pool closed, then a new pool's OpenNamed and OpenHeap SHALL give a heap whose Scan returns the same rows at the same RIDs, and whose next inserts reuse the freed pages and slots as the old heap would have (NumPages unchanged)
+- WHEN NewMemPool's CreateNamed gets a new name, it SHALL work without creating a file in any directory; a second CreateNamed of that name SHALL return a *dberr.ExecError; OpenNamed SHALL always return one. WHEN NewHeap(p) runs on a disk pool, its heap SHALL work as on a memory pool and no file SHALL appear in the directory
+- WHEN Close has run, Fetch, Allocate, NumPages, CreateNamed, OpenNamed and FlushFile SHALL each return a *dberr.ExecError, and Close again SHALL return nil. WHEN any call returns, success or error, Pinned SHALL be 0
+- WHEN 8 goroutines Fetch and read every page of a reopened 200-page durable file concurrently (lazy loading), the race detector SHALL report nothing and every page SHALL be exact
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- A bound on memory, LRU eviction and counters (Step 57)
+- ReleaseClean (Step 59)
+- Index files and the index constructors (Step 58)
+- pageLSN (Step 61) and the WAL (Step 60)
+- Any use by the engine (Step 63)
+fix budget: 3
+models: default
+unspecified:
+- The order in which FlushFile writes pages, and whether it also rewrites pages that aren't dirty
+- Error text beyond the parts the acceptance lines pin (file name, page number, `checksum mismatch`, `unsupported format version N`)
+
+## Step 57: A bounded LRU pool with eviction and counters
+status: todo
+depends: 56
+decisions: D-25, D-26, D-27, D-32, D-23, D-46
+mode: single
+goal: Hold at most `frames` pages of named files in memory, evicting the least recently used unpinned page and writing it back if dirty, and count hits, misses, evictions and writes.
+notes: Follow the Phase 7 conventions (buffer pool and force bullets). Accounting rules (pinned by the planner): a Fetch or an internal read (Heap.Get, planning) of a resident page is a hit and makes the page most recently used; of a non-resident page it is a miss: the page is read and verified into a frame and becomes most recently used. Allocate gives the new zeroed page a frame, most recently used, and counts as neither hit nor miss. Release and ReleaseClean don't change recency. When a frame is needed and every frame holds a page, the least recently used unpinned page is evicted (Evictions + 1): a dirty durable page is written with its CRC (Writes + 1) and not fsynced, a dirty scratch page is written to its scratch file (Writes + 1), a clean page is just dropped. FlushFile writes each dirty resident page of the file (Writes + 1 each) and fsyncs the file if any of its pages was written since its last fsync, by FlushFile or by eviction. When every frame is pinned and a page is needed, the call returns a *dberr.ExecError whose text holds `all <frames> frames are pinned`, and nothing changes, counters included. IsDirty of a non-resident page is false. Pages of CreateFile files (memory only) take no frame and are never evicted. On a memory pool, Resident is true for every page and the counters are unspecified. This step pins what Step 56 left open: FlushFile writes only dirty pages (the Writes line below wins over Step 56's unspecified bullet).
+files: internal/storage/pool.go, internal/storage/disk.go, internal/storage/lru.go
+interface:
+- internal/storage: type PoolStats struct { Hits, Misses, Evictions, Writes uint64 }
+- internal/storage: func (p *Pool) Stats() PoolStats
+- internal/storage: func (p *Pool) Resident(f FileID, id PageID) bool
+acceptance:
+- WHEN a new 8-frame pool opens a flushed 20-page durable file and Fetches and Releases pages 0–7, Stats SHALL be 8 misses, 0 hits, 0 evictions. Fetching page 0 again SHALL count a hit; fetching page 8 then SHALL count a miss and an eviction, and Resident SHALL be false for page 1 and true for pages 0 and 2–8; fetching page 9 SHALL then evict page 2
+- WHEN 9 pages are allocated in a new durable file of an 8-frame pool, the 9th Allocate SHALL evict page 0 (Evictions 1, Writes 1, no hit or miss), and a later Fetch of page 0 SHALL be a miss that returns its bytes as written
+- WHEN 1000 pages with distinct contents pass through an 8-frame pool (allocated, written, released), every page SHALL read back exactly, at most 8 pages SHALL be Resident at any time, and after FlushFile, Close and a reopen every page SHALL still be exact. For a scratch file, every page SHALL read back exactly while the pool is open
+- WHEN a flushed heap is read only through Get, with a pool far smaller than the heap, Writes SHALL NOT change (evicting clean pages writes nothing)
+- WHEN all 8 frames are pinned, Fetch of a non-resident page and Allocate SHALL return a *dberr.ExecError holding `all 8 frames are pinned`, and Stats and Resident SHALL be unchanged. A Fetch of a resident page SHALL still work and count a hit. After one handle is released, the failed Fetch SHALL succeed by evicting that page
+- WHEN a durable page is evicted and then changed on disk behind the pool's back, the next Fetch of it SHALL return the checksum *dberr.ExecError (corruption is detected on every read from disk)
+- WHEN a seeded random sequence of 3000 inserts, updates (including to and from 1 MiB TEXT values) and deletes runs against a durable heap on an 8-frame pool and a model, Get and Scan SHALL match the model throughout, Evictions SHALL be positive, at most 8 pages SHALL be Resident after each operation, and after FlushFile, Close and a reopen on an 8-frame pool Scan SHALL match the model
+- WHEN FlushFile runs after evictions, Writes SHALL grow by exactly the number of dirty resident pages of that file, and after it IsDirty SHALL be false for every page of the file
+- WHEN a heap made with NewHeap (a CreateFile file) holds 100 pages on an 8-frame disk pool next to a durable heap in use, its pages SHALL stay Resident and readable, and only the durable heap's pages SHALL be evicted
+- WHEN any call returns, success or error, Pinned SHALL be 0. WHEN 8 goroutines Get and Scan a 500-page durable heap on a 16-frame pool, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- ReleaseClean (Step 59): in this step a Fetch and Release still dirties the page (D-26)
+- Indexes on scratch files (Step 58)
+- What the engine forces at statement end (Step 63)
+fix budget: 4
+models: default
+unspecified:
+- Which pinned or unpinned frames hold which pages, beyond the LRU order the acceptance lines pin
+- The order of writes and fsyncs inside FlushFile
+
+## Step 58: Indexes in named scratch files on a bounded pool
+status: todo
+depends: 57
+decisions: D-23, D-25, D-26, D-33, D-34, D-36, D-46
+mode: single
+goal: Let each index live in a given empty file, so the engine can give it D-23's scratch file, and keep both index kinds exact on a pool of 8 frames.
+notes: Follow the Phase 7 conventions (files and buffer pool bullets). NewHashIn and NewBTreeIn create the index in file f, which must exist in p and hold no pages; otherwise they return a *dberr.ExecError and the file stays as it was. NewHash and NewBTree keep their behaviour (a new CreateFile file). Every page goes through the pool, and no pin outlives a call (D-26). An index call SHALL never need more than 3 pages pinned at once, so every call works on an 8-frame pool while the caller holds 5 pins of its own in another file.
+files: internal/index/hash.go, internal/index/btree.go
+interface:
+- internal/index: func NewHashIn(p *storage.Pool, f storage.FileID) (*Hash, error)
+- internal/index: func NewBTreeIn(p *storage.Pool, f storage.FileID, kind value.Kind) (*BTree, error)
+acceptance:
+- WHEN NewHashIn or NewBTreeIn gets an empty scratch file of a disk pool, or an empty CreateNamed file of a memory pool, File() SHALL return f. WHEN f holds pages or doesn't exist in p, it SHALL return a *dberr.ExecError and f's NumPages SHALL be unchanged
+- WHEN 50000 entries with seeded random keys go into a hash index in a scratch file of an 8-frame pool, every Lookup SHALL be exact, NumPages SHALL be at most n/32 + 128, Evictions SHALL be positive, and at most 8 pages SHALL be Resident
+- WHEN 50000 INTEGER entries and 3000 TEXT entries of lengths up to index.MaxKeySize go into B+ trees in scratch files of an 8-frame pool, Scan over full, bounded and empty ranges SHALL return exactly the model's entries in (value, RID) order, and deleting every entry in seeded random order (with merges and redistribution) SHALL leave every Scan empty and the trees usable for new inserts
+- WHEN a durable heap, a hash index and a B+ tree index share a 16-frame pool and a seeded random sequence of 20000 inserts and deletes keeps both indexes in step with the heap's rows, every Lookup and Scan SHALL match the model after every 1000 operations
+- WHEN the caller holds 5 pins on pages of another file, Insert, Delete, Lookup and Scan of either index on an 8-frame pool SHALL work, and the 5 pins SHALL still be held afterwards
+- WHEN any index call returns, success or error, the pool's Pinned SHALL be what it was before the call. WHEN 8 goroutines run Lookups and Scans on 20000-entry indexes of a 16-frame pool with no writer, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/index
+out of scope:
+- Rebuilding indexes at startup (Step 63)
+- ReleaseClean in index reads (Step 59)
+- Recovering an index from a call that failed because the pool had no free frame: the engine holds no pins across index calls
+fix budget: 3
+models: default
+unspecified:
+- What an index holds after a call that returned the pool's all-frames-pinned error
+
+## Step 59: Clean release for reads, used by heaps and indexes
+status: todo
+depends: 58
+decisions: D-26, D-27, D-25
+mode: single
+goal: Add a release that unpins without marking the page dirty, and use it for every read-only page access in heaps and indexes, so a read-only workload writes nothing.
+notes: Decided by the user 2026-12-09 (read dirtying). ReleaseClean unpins like Release and leaves the page's dirty flag as it was; a handle released either way ignores the other release. HeapCursor.Next, OpenHeap, Hash.Lookup, BTree.Scan, Cursor.Next, BTree.Shape and the read-only part of index descents use it; every page a call changes is still released with Release (D-26). Calling ReleaseClean after changing a page's bytes is a caller bug, not checked.
+files: internal/storage/pool.go, internal/storage/heap.go, internal/storage/heap_open.go, internal/index/hash.go, internal/index/btree.go
+interface:
+- internal/storage: func (h *Handle) ReleaseClean()
+acceptance:
+- WHEN a page is fetched after FlushFile and released with ReleaseClean, IsDirty SHALL be false and Pinned SHALL drop by one; a Release after that SHALL change nothing (the page stays clean, Pinned unchanged); ReleaseClean after Release SHALL leave the page dirty. A page dirty before the Fetch SHALL stay dirty. This SHALL hold on memory and disk pools
+- WHEN a flushed heap holding forwarded rows and 1 MiB spilled values is read through Scan, Get and Locate, IsDirty SHALL be false for every page afterwards, and on a disk pool a FlushFile then SHALL leave Writes unchanged
+- WHEN OpenHeap opens a reopened durable heap, no page SHALL be dirty, and FlushFile SHALL leave Writes at 0
+- WHEN a flushed index on a memory pool is read through Lookup, Scan with any bounds, Cursor.Next to the end and Shape, IsDirty SHALL be false for every page of its file
+- WHEN a 20000-entry hash index and B+ tree in scratch files of an 8-frame pool have each been read through once fully, a further 1000 Lookups and 10 full Scans SHALL increase Writes by at most 8
+- WHEN Insert, Update or Delete changes a heap, or Insert or Delete changes an index, the pages it changed SHALL be dirty after it, as before (D-26)
+- WHEN any call returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage ./internal/index
+out of scope:
+- Engine use of disk pools (Step 63)
+fix budget: 3
+models: default
+unspecified:
+- Which pages an index Insert or Delete releases dirty beyond the pages it changes
+
+## Step 60: The WAL in a file: LSNs, record checksums, COMMIT and a torn tail
+status: todo
+depends: 29, 56
+decisions: D-28, D-29, D-31, D-46
+mode: single
+goal: Add a file-backed log with the same methods and state rules as the memory log, which numbers records with LSNs that never go back, checksums each record, fsyncs at Commit, and on reopen recovers exactly the last committed statement.
+notes: Follow the Phase 7 conventions (WAL bullet). Open creates the file if it is missing (fsyncing the directory); a 0-byte file is a new empty log. Append gives each record LSN = NextLSN and advances it, whatever LSN the caller set; File is kept in memory only, so records read back after a reopen have File 0. Commit appends a COMMIT record and fsyncs; Discard drops the uncommitted records from the file too; Truncate removes every record, keeps the next LSN in the header and fsyncs. Open of a file whose records end with a COMMIT opens the log committed, with Committed returning those records (Table, Data, LSN) in order; records after the last COMMIT are discarded, and so is everything from the first record whose CRC fails (a torn tail), so a log without an intact COMMIT opens idle. NextLSN after Open is greater than every LSN this log has committed (only committed records can reach a page's pageLSN, so a reused LSN of an uncommitted record is harmless). A non-empty file whose header is shorter than the header size, or whose header magic or checksum is wrong, is a *dberr.ExecError at Open. NewMem keeps every Step 29 behaviour: it copies Table, leaves LSN 0, and NextLSN returns 0.
+files: internal/wal/log.go, internal/wal/file.go
+interface:
+- internal/wal: type Record struct { File storage.FileID; Table string; LSN uint64; Data []byte }
+- internal/wal: func Open(path string) (*Log, error)
+- internal/wal: func (l *Log) NextLSN() uint64
+- internal/wal: func (l *Log) Close() error
+acceptance:
+- WHEN a new file log gets 3 records and Commit, Committed SHALL return them in order with LSNs 1, 2, 3, their Table and Data, and NextLSN SHALL be 4; after Truncate the next record appended SHALL get LSN 4
+- WHEN a file log is closed after Commit and before Truncate, Open SHALL return a committed log whose Committed gives the same records (Table, Data, LSN; File 0); after Truncate and a reopen it SHALL be idle with nothing committed
+- WHEN a file log is closed with records appended but not committed, Open SHALL return an idle log, Committed SHALL return a *dberr.ExecError, and the next record appended SHALL get an LSN greater than every LSN committed before
+- WHEN 100 statements of 1 to 5 records each are committed and truncated, with Close and Open after every 10th, every LSN SHALL be greater than every earlier one
+- WHEN, after a 3-record Commit and Close, the file loses its last k bytes (each k from 1 up to the COMMIT record's size) or one byte of record 2 is flipped, Open SHALL return an idle log; WHEN random bytes are appended after the COMMIT, Open SHALL return the 3 committed records
+- WHEN two statements are each committed and truncated and a third is committed, Open SHALL return only the third statement's records
+- WHEN the log is opened from a file, every Step 29 behaviour SHALL hold as for NewMem: the state rules and their *dberr.ExecError refusals, copies on Append and Next, Discard, and cursors invalidated by Truncate
+- WHEN a record holds 1 MiB of Data or an empty Table, it SHALL round-trip through Commit, Close and Open
+- WHEN Open gets a path in a missing directory, a path naming a directory, or a 100-byte file of random bytes, it SHALL return a *dberr.ExecError. WHEN Close has run, every call SHALL return a *dberr.ExecError and Close again SHALL return nil
+- WHEN the memory log (NewMem) gets records with Table and LSN set, Next SHALL return the Table, LSN SHALL be 0, and NextLSN SHALL return 0
+acceptance command: go test -race -count=1 ./internal/wal
+out of scope:
+- pageLSN and replay onto pages (Steps 61, 63)
+- A failed fsync (fatal at the engine, Step 64)
+fix budget: 4
+models: default
+unspecified:
+- The record and header byte layout, beyond the header's next LSN and a CRC32 per record
+- Whether Append writes to the file at once or only at Commit
+
+## Step 61: pageLSN on heap pages, and replay that skips pages already at a change's LSN
+status: todo
+depends: 60
+
+## Step 62: The catalog file: encode, decode, checksum and atomic replace
+status: todo
+depends: 61
+
+## Step 63: engine.Open and Close on a data directory: the statement protocol, DDL files and the startup rebuild
+status: todo
+depends: 62
+
+## Step 64: Crash points: stop at each point of the protocol and reopen to the statement's before or after state; a failed fsync is fatal
+status: todo
+depends: 63
+
+## Step 65: Bad files at startup: corrupt pages, an unsupported version, a corrupt catalog, a missing heap file
+status: todo
+depends: 64
+
+## Step 66: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
+status: todo
+depends: 65
+
+## Step 67: Bounded memory with a tiny pool and a large dataset, and the Phase 7 checkpoint
+status: todo
+depends: 66
