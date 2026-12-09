@@ -130,10 +130,11 @@ type seek struct {
 	inner, outer int
 }
 
-// planJoins orders b's tables by their current row counts (D-13),
-// descending, keeping the written order for equal counts, and places each
-// ON at the lowest join where every table it references is present; an ON
-// that references no table, or only the outermost one, goes to join 1.
+// planJoins orders b's tables (Phase 6 conventions, D-11): every table no
+// join can reach through an index before every table one can, then by
+// current row count (D-13), descending, then in written order. It places
+// each ON at the lowest join where every table it references is present; an
+// ON that references no table, or only the outermost one, goes to join 1.
 // Each join's ONs are split at top-level AND, and chooseSeek may serve one
 // conjunct with an index of the inner table. Nothing is read. The caller
 // holds the read lock.
@@ -149,12 +150,34 @@ func (e *Engine) planJoins(s ast.Select, b boundSelect) (joinTree, error) {
 		counts[i] = c
 		order[i] = i
 	}
-	sort.SliceStable(order, func(x, y int) bool { return counts[order[x]] > counts[order[y]] })
+	bound := make([][]joinCond, n)
+	var all []joinCond
+	for j := 1; j < n; j++ {
+		for _, c := range conjuncts(s.Joins[j-1].On) {
+			be, _, err := bindExpr(b.scope[:j+1], c)
+			if err != nil {
+				return joinTree{}, err
+			}
+			bound[j] = append(bound[j], joinCond{on: j, cond: c, bound: be})
+		}
+		all = append(all, bound[j]...)
+	}
+	reach, err := e.reachable(b, all)
+	if err != nil {
+		return joinTree{}, err
+	}
+	sort.SliceStable(order, func(x, y int) bool {
+		tx, ty := order[x], order[y]
+		if reach[tx] != reach[ty] {
+			return reach[ty]
+		}
+		return counts[tx] > counts[ty]
+	})
 	rank := make([]int, n)
 	for r, t := range order {
 		rank[t] = r
 	}
-	ons := make([][]int, n)
+	t := joinTree{order: order, conds: make([][]joinCond, n), seeks: make([]*seek, n)}
 	for j := 1; j < n; j++ {
 		positions, err := columnsOf(b.tables[j].on, nil)
 		if err != nil {
@@ -164,24 +187,54 @@ func (e *Engine) planJoins(s ast.Select, b boundSelect) (joinTree, error) {
 		for _, pos := range positions {
 			at = max(at, rank[tableAt(b.scope, pos)])
 		}
-		ons[at] = append(ons[at], j)
+		t.conds[at] = append(t.conds[at], bound[j]...)
 	}
-	t := joinTree{order: order, conds: make([][]joinCond, n), seeks: make([]*seek, n)}
 	for k := 1; k < n; k++ {
-		for _, j := range ons[k] {
-			for _, c := range conjuncts(s.Joins[j-1].On) {
-				bound, _, err := bindExpr(b.scope[:j+1], c)
-				if err != nil {
-					return joinTree{}, err
-				}
-				t.conds[k] = append(t.conds[k], joinCond{on: j, cond: c, bound: bound})
-			}
-		}
 		if err := e.chooseSeek(b, &t, k); err != nil {
 			return joinTree{}, err
 		}
 	}
 	return t, nil
+}
+
+// reachable reports, per table of b in written order, whether some
+// conjunct of conds equates a column of that table that has an index of
+// either kind with a column of another table (Phase 6 conventions).
+func (e *Engine) reachable(b boundSelect, conds []joinCond) ([]bool, error) {
+	reach := make([]bool, len(b.tables))
+	for t, bt := range b.tables {
+		defs, err := e.cat.Indexes(bt.table.Name)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range conds {
+			sk := equiJoin(b.scope, c, t)
+			if sk == nil {
+				continue
+			}
+			ok, err := indexed(bt.table, defs, sk.inner-b.scope[t].offset)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				reach[t] = true
+				break
+			}
+		}
+	}
+	return reach, nil
+}
+
+// indexed reports whether the column at pos of t has an index of either
+// kind among defs.
+func indexed(t catalog.Table, defs []catalog.Index, pos int) (bool, error) {
+	for _, method := range []catalog.IndexMethod{catalog.IndexHash, catalog.IndexBTree} {
+		_, ok, err := firstIndex(t, defs, pos, method)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
 }
 
 // chooseSeek makes join k's inner side an index lookup when a conjunct of

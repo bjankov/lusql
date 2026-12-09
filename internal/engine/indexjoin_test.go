@@ -327,7 +327,7 @@ func TestIndexNestedLoopUnusableConjuncts(t *testing.T) {
 
 func TestIndexNestedLoopOuterColumnOnlyIndexed(t *testing.T) {
 	e := ijEngine(t, "CREATE INDEX io_uid ON orders(user_id) USING HASH;")
-	ijCheck(t, e, ijOU("u.name", "o.user_id = u.city_id"), "Project u.name", "  NestedLoopJoin o.user_id = u.city_id", ijSeqO, ijSeqU)
+	ijCheck(t, e, ijOU("u.name", "o.user_id = u.city_id"), "Project u.name", "  NestedLoopJoin", "    SeqScan users u", "    IndexScan orders o USING io_uid (HASH): o.user_id = u.city_id")
 }
 
 // --- acceptance 5: NULL outer keys and B+ tree duplicates ---

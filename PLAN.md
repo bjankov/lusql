@@ -2262,7 +2262,7 @@ unspecified:
 - Whether an inner hash IndexScan's recheck ever drops a row (as in Step 52: no test can construct a collision)
 
 ## Step 54: Index-aware join order: tables an index can reach go inner
-status: todo
+status: done
 depends: 53
 decisions: D-11, D-10, D-13
 mode: single
