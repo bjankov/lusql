@@ -2561,7 +2561,7 @@ unspecified:
 - Which pages an index Insert or Delete releases dirty beyond the pages it changes
 
 ## Step 60: The WAL in a file: LSNs, record checksums, COMMIT and a torn tail
-status: todo
+status: done
 depends: 29, 56
 decisions: D-28, D-29, D-31, D-46
 mode: single
