@@ -107,13 +107,13 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   (`internal/cli/testdata/battery.sql`) leaves out line 215 and sections
   4–5, so neither phase needs to change it, but Phase 5/6 may add their
   own golden files for joins and indexes.
-- **Result rows in memory vs D-32** (decided 2026-12-07): `Execute`
-  returns every SELECT row in `Result.Rows`, and Sort is in memory. When
-  planning Phase 7, decide how a large SELECT or ORDER BY stays within the
-  memory bound (or state it as a limitation of the large-data demo).
 - **Table identity in the log** (Phase 4 planning): `wal.Record` names the
-  heap by `storage.FileID`, which isn't stable across restarts. Phase 7's
-  catalog must persist the table-to-file mapping before replay can use it.
+  heap by `storage.FileID`, which isn't stable across restarts. *Planned:*
+  the Phase 7 conventions (WAL bullet) give `wal.Record` a `Table` name that
+  the file log stores in place of the FileID, and heap files are named
+  `<table>.heap`. Delete this item when Step 63 merges.
 - **A failing Apply after COMMIT** (Phase 4 planning): the heap stays
   waiting for Applies (Step 18), so later writes to that table fail. It
-  can't happen in memory; Phase 7's recovery must handle it.
+  can't happen in memory; Phase 7's recovery must handle it. *When
+  detailing Steps 63–64:* treat it like a failed fsync (the engine stops;
+  the next startup replays the committed statement), and say so in a step.
