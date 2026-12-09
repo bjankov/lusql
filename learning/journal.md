@@ -140,3 +140,7 @@ Retrospective after step 52: lessons updated to d60a54ad: added ['L9'], removed 
 
 ## 2026-12-09 07:51
 - **For you:** step 55 had 0 mutants: the mutation gate measured nothing, so only the verifier vouches for its tests.
+
+## 2026-12-09 07:51
+Lessons update d60a54ad was kept: penalty 1.20 per step over steps 52–55 with it, vs 2.00 over steps 48–52 before (lower is better).
+- **For you:** lesson L5 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: Before finalising a step, check each acceptance line's example output against the step's general rules, conventions and earlier steps' tests; if a value is fixed two ways (parentheses, page counts, boundaries), state which wins.
