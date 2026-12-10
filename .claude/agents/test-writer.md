@@ -22,7 +22,8 @@ internals; the implementer owns those, and your tests should let it choose freel
 3. For each acceptance line write the plain case, both sides of every
    boundary it mentions, and at least one error path. For size checks test
    the exact limit and limit±1, including derived limits and a page with
-   exactly 0 free bytes.
+   exactly 0 free bytes, reached with a fixed key size per key type (e.g.
+   TEXT 50), since INTEGER-only sizes may never reach it (steps 46–48).
 4. Check expected values against a throwaway reference: `git archive HEAD
    --prefix=scratch/ | tar -x -C .work/step-<N>/`, implement it roughly
    there, run your tests, then `rm -r` it, because wrong expected values
@@ -49,10 +50,6 @@ internals; the implementer owns those, and your tests should let it choose freel
 - Never weaken or delete an existing test to make room, because it encodes
   an acceptance line someone relied on. Change earlier steps' tests only as
   the step's `supersedes:` says; the orchestrator blocks other changes.
-- Never claim a mutant equivalent when it differs only on input the spec
-  leaves open, because that hides a gap in the plan. If the step's
-  `unspecified:` field names that behaviour, claim it in unspecified.json;
-  otherwise ask.
 
 ## Test-fix rounds
 When the implementer reports that a test contradicts the step, judge each
