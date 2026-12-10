@@ -12,4 +12,5 @@
 
 ## planner
 - [L8] For each error a step can return, add an acceptance line for every detail its text carries (row number counted from 1, offending value, how bytes like NUL are shown). If one error pins `row k`, say whether the step's other errors must too. _(evidence: steps 21, 39)_
-- [L10] When a step changes output an earlier step pinned (plan lines, page counts, golden rows), grep existing *_test.go and testdata for that output and list every matching file:line in supersedes:, not just the battery/golden ones. _(evidence: steps 13, 53, 57)_
+- [L10] When a step changes output or files an earlier step pinned (plan lines, page counts, golden rows, the file set of a data dir), grep existing *_test.go and testdata for it and list every matching file:line in supersedes:. _(evidence: steps 13, 53, 57, 65)_
+- [L11] For each new write/sync/rename/apply a step adds, state in an acceptance line what its failure does (fails only the statement, stops the engine, or fails Open); if a Phase rule says otherwise, say which wins. _(evidence: steps 65, 66)_
