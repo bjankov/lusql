@@ -3015,7 +3015,7 @@ unspecified:
 - Where os.MkdirTemp puts the scratch directory
 
 ## Step 73: ExecuteContext with cancellation and a row cap, and the catalog listing tools need
-status: todo
+status: blocked
 depends: 72
 decisions: D-49, D-41, D-46, D-09
 mode: single

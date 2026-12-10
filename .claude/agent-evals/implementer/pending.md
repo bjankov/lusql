@@ -328,3 +328,57 @@ The gate currently fails. Output:
 vet: internal/engine/readonly_test.go:44:19: undefined: engine.OpenReadOnly
 ```
 ````
+
+## Case auto-s73-implementer-r1: step 73, verifier rejected: internal/engine/scan.go:32, select.go:63-79, ddl.go:66: under
+**Source:** step 73, implementer-r1, blocked: verifier rejected: internal/engine/scan.go:32, select.go:63-79, ddl.go:66: under a done ctx, a SELECT reading no row (empty table, no-match index seek) or DROP TABLE IF EXISTS on a missing table succeeds (acceptance 3); internal/engine/ddl.go:87,117, index.go:155: ctx checks in DROP TABLE / ADD COLU
+**Base:** 04c657744001505418974e2628f89c57eade9f36
+**Fixtures:** .work/step-73/
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** verifier rejected: internal/engine/scan.go:32, select.go:63-79, ddl.go:66: under a done ctx, a SELECT reading no row (empty table, no-match index seek) or DROP TABLE IF EXISTS on a missing table succeeds (acceptance 3); internal/engine/ddl.go:87,117, index.go:155: ctx checks in DROP TABLE / ADD COLU
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 73: ExecuteContext with cancellation and a row cap, and the catalog listing tools need
+status: todo
+depends: 72
+decisions: D-49, D-41, D-46, D-09
+mode: single
+goal: Let a caller stop a running statement through a context and cap a SELECT's rows, and list tables and indexes through the engine.
+notes: Follow the Phase 8 conventions. ExecuteContext(ctx, sql, lim) runs as Execute does, with two additions. (1) Each leaf operator (seq scan, index scan, index seek) checks ctx before returning a row; when ctx is done, the statement returns a *dberr.ExecError `exec error: cancelled` wrapping ctx.Err() (errors.Is finds context.Canceled or context.DeadlineExceeded), and every later statement of the script that would run returns the same error without running. A statement's own refusals come first: one that Execute would refuse (a parse, bind or type error, or a Closed, stopped or read-only engine) returns that error even when ctx is done; MaxRows < 0 is checked before anything (decided 2026-12-10). A DML statement also checks ctx once after its records are appended (after the dml-appended crash point) and before its COMMIT is logged: cancelled then, it discards its records and changes nothing (D-09); once COMMIT is logged, it completes. (2) Limits.MaxRows > 0 keeps a SELECT's first MaxRows rows (after ORDER BY) and sets Result.Truncated if at least one more row existed; MaxRows 0 means no cap; MaxRows < 0 makes ExecuteContext return one Result with a *dberr.ExecError and run nothing. Execute(sql) is ExecuteContext(context.Background(), sql, Limits{}). Tables returns every table's schema, sorted by lowercase name; Indexes returns a table's indexes sorted by name, or Table's error for a missing table. Both return `exec error: engine closed` / the stopped error as Table does.
+files: internal/engine/engine.go, internal/engine/context.go, internal/engine/scan.go, internal/engine/indexscan.go, internal/engine/select.go, internal/engine/insert.go, internal/engine/update.go, internal/engine/delete.go, internal/engine/index.go
+interface:
+- internal/engine: type Limits struct { MaxRows int }
+- internal/engine: func (e *Engine) ExecuteContext(ctx context.Context, sql string, lim Limits) []Result
+- internal/engine: type Result struct { ...; Truncated bool } (new field)
+- internal/engine: func (e *Engine) Tables() ([]catalog.Table, error)
+- internal/engine: func (e *Engine) Indexes(table string) ([]catalog.Index, error)
+acceptance:
+- WHEN ExecuteContext runs with context.Background() and Limits{}, its Results SHALL equal Execute's for every Phase 4–6 golden script
+- WHEN a 3-way cross join (`JOIN … ON 1 = 1`) over 3 tables of 300 rows runs with a 50 ms deadline, ExecuteContext SHALL return within 1 s with a *dberr.ExecError whose text is `exec error: cancelled` and errors.Is(err, context.DeadlineExceeded); with a cancelled ctx it SHALL be context.Canceled; the next statement on the engine SHALL run normally
+- WHEN ctx is already cancelled, every statement of a script that would run SHALL return the cancelled error, a statement with a parse or bind error SHALL return that error, and nothing SHALL change (a later SELECT with a live ctx sees the old rows); on a Closed engine every statement SHALL return `exec error: engine closed`
+- WHEN an UPDATE over 20000 rows on a disk engine is cancelled by its Options.Hook at dml-appended (the hook cancels ctx and returns nil), it SHALL return the cancelled error, every row SHALL be unchanged, Stopped SHALL be nil, `wal` SHALL hold no committed statement, and the next statement SHALL run normally
+- WHEN MaxRows is N and a SELECT has N rows, Result SHALL hold N rows and Truncated false; with N+1 rows it SHALL hold the first N (in ORDER BY order) and Truncated true; with N−1, N−1 rows and false; for N = 1 and N = 1000
+- WHEN MaxRows is 0, a 5000-row SELECT SHALL return every row; WHEN MaxRows is −1, ExecuteContext SHALL return exactly one Result with a *dberr.ExecError and run nothing (a following INSERT in the script doesn't happen)
+- WHEN MaxRows applies to `.plan`, an INSERT, or a SELECT returning 3 rows with MaxRows 5, the results SHALL be as without MaxRows (Truncated false)
+- WHEN Tables runs on an engine with tables `b`, `A`, `c`, it SHALL return them in the order A, b, c with their columns; on an empty engine it SHALL return an empty slice and nil
+- WHEN Indexes runs for a table with a hash and a B+ tree index, it SHALL return both sorted by name; for a table without indexes, an empty slice; for a missing table, a *dberr.BindError
+- WHEN Tables or Indexes runs on a Closed engine, it SHALL return `exec error: engine closed`
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- The MCP server (Steps 74–76)
+fix budget: 3
+models: default
+unspecified:
+- How many rows a cancelled statement reads after ctx is done, beyond "returns within 1 s"
+- Whether Truncated is computed by reading exactly one extra row or more
+
+Tests for it are listed in .work/step-73/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-73/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a test contradicts the step, make every other test pass and list each wrong test (name, file:line, the acceptance line it contradicts) in .work/step-73/test-bugs.md: the test-writer will fix or defend it. If a signature contradicts the step, or you are blocked, write .work/step-73/questions.md and stop. If .work/step-73/test-fixes.md exists, read it first: a REJECTED claim means the test stands and your code must change.
+
+The gate currently fails. Output:
+```
+# lusql/internal/engine_test
+# [lusql/internal/engine_test]
+vet: internal/engine/context_test.go:228:88: undefined: engine.Limits
+```
+````
