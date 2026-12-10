@@ -165,3 +165,6 @@ Lessons update 3e9a27b5 was kept: penalty 1.14 per step over steps 59–64 with 
 
 ## 2026-12-10 11:56
 Retrospective after step 64: lessons unchanged.
+
+## 2026-12-10 11:57
+- **For you:** step 65 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-65/questions.md).
