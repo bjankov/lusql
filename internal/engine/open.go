@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"lusql/internal/catalog"
 	"lusql/internal/dberr"
@@ -29,11 +30,13 @@ type Options struct {
 }
 
 // Open returns an engine on the data directory dir, creating it if it is
-// missing and writing an empty catalog if it has none (D-23). It loads the
-// catalog, opens each table's heap file and the log `wal` (creating it),
-// replays the log's committed statement if it holds one (D-28), then counts
-// each table's rows and rebuilds each index in a new scratch file from its
-// table's rows (D-40). On any error it closes what it opened.
+// missing and writing an empty catalog if it has none (D-23). It deletes
+// `catalog.tmp`, loads the catalog, opens each table's heap file and the
+// log `wal` (creating it), replays the log's committed statement if it
+// holds one (D-28), deletes every `.heap` and `.idx` file the catalog
+// doesn't reference, then counts each table's rows and rebuilds each index
+// in a new scratch file from its table's rows (D-40). Other files are left
+// alone. On any error it closes what it opened.
 func Open(dir string, opts Options) (*Engine, error) {
 	frames := opts.PoolFrames
 	if frames == 0 {
@@ -56,9 +59,12 @@ func Open(dir string, opts Options) (*Engine, error) {
 // dir has none. On error it closes the log if it opened it; the caller
 // closes pool.
 func load(dir string, pool *storage.Pool) (*Engine, error) {
-	save := func(c *catalog.Catalog) error { return catalog.Save(dir, c, nil) }
+	tmp := filepath.Join(dir, "catalog.tmp")
+	if err := os.Remove(tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, &dberr.ExecError{Msg: fmt.Sprintf("open: remove %s: %v", tmp, err)}
+	}
 	if _, err := os.Stat(filepath.Join(dir, "catalog")); errors.Is(err, fs.ErrNotExist) {
-		if err := save(catalog.New()); err != nil {
+		if err := catalog.Save(dir, catalog.New(), nil); err != nil {
 			return nil, err
 		}
 	}
@@ -72,8 +78,10 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 		heaps:   map[string]*storage.Heap{},
 		indexes: map[string]structure{},
 		counts:  map[storage.FileID]int{},
-		save:    save,
 	}
+	// The hook is read at each save, so the one Open sets afterwards is the
+	// one Save calls.
+	e.save = func(c *catalog.Catalog) error { return catalog.Save(dir, c, e.hook) }
 	names := cat.TableNames()
 	for _, name := range names {
 		if err := e.openHeap(name); err != nil {
@@ -89,6 +97,10 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 		_ = log.Close()
 		return nil, err
 	}
+	if err := e.deleteOrphans(dir); err != nil {
+		_ = log.Close()
+		return nil, err
+	}
 	for _, name := range names {
 		if err := e.rebuild(name); err != nil {
 			_ = log.Close()
@@ -96,6 +108,38 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 		}
 	}
 	return e, nil
+}
+
+// deleteOrphans deletes every `.heap` and `.idx` file of dir that no table
+// or index of the catalog names: what a DDL stopped before or after its
+// catalog replace leaves behind (Phase 7 startup step 5).
+func (e *Engine) deleteOrphans(dir string) error {
+	keep := map[string]struct{}{}
+	for _, name := range e.cat.TableNames() {
+		keep[heapFile(name)] = struct{}{}
+		defs, err := e.cat.Indexes(name)
+		if err != nil {
+			return err
+		}
+		for _, def := range defs {
+			keep[indexFile(name, def.Name)] = struct{}{}
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return &dberr.ExecError{Msg: fmt.Sprintf("open: read %s: %v", dir, err)}
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if _, kept := keep[name]; kept || !(strings.HasSuffix(name, ".heap") || strings.HasSuffix(name, ".idx")) {
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil {
+			return &dberr.ExecError{Msg: fmt.Sprintf("open: remove %s: %v", path, err)}
+		}
+	}
+	return nil
 }
 
 // openHeap opens the named table's heap.

@@ -119,11 +119,13 @@ func catalogMethod(m ast.IndexMethod) (catalog.IndexMethod, error) {
 }
 
 // createIndex binds the table, the column and the name, in that order, then
-// creates the index's scratch file, fills it from the table's rows, and
-// saves and keeps a copy of the catalog holding the definition (Phase 7
-// statement protocol: the catalog names the index only once it is built).
-// The caller holds the write lock. If creating or filling fails, the file is
-// dropped and nothing changes.
+// creates the index's scratch file, fills it from the table's rows, calls
+// the `ddl-file-created` point and replaces the catalog with a copy holding
+// the definition, which the engine keeps (Phase 7 statement protocol: the
+// catalog names the index only once it is built). The caller holds the
+// write lock. If creating or filling fails, the file is dropped and nothing
+// changes; from the point on, a hook stop or any error stops the engine
+// (D-29).
 func (e *Engine) createIndex(s ast.CreateIndex) error {
 	method, err := catalogMethod(s.Method)
 	if err != nil {
@@ -155,10 +157,12 @@ func (e *Engine) createIndex(s ast.CreateIndex) error {
 		_ = e.pool.DropFile(st.file())
 		return err
 	}
-	if err := e.save(cat); err != nil {
+	if err := e.point(pointFileCreated); err != nil {
+		return e.stop(err)
+	}
+	if err := e.replaceCatalog(cat); err != nil {
 		return err
 	}
-	e.cat = cat
 	e.indexes[s.Name] = st
 	return nil
 }
@@ -268,17 +272,18 @@ func (e *Engine) fill(st structure, heap *storage.Heap, cols []value.Kind, pos i
 	}
 }
 
-// dropIndexes drops the structures of ixs, a dropped table's indexes, and
-// their pool files. The caller holds the write lock; the definitions went
-// with the table.
+// dropIndexes drops the structures of ixs, a dropped table's indexes in
+// creation order, and their pool files, calling the `file-dropped` point
+// after each. Any error stops the engine (D-29). The caller holds the write
+// lock; the definitions went with the table.
 func (e *Engine) dropIndexes(ixs []catalog.Index) error {
 	for _, ix := range ixs {
 		st, ok := e.indexes[ix.Name]
 		if !ok {
-			return &dberr.ExecError{Msg: fmt.Sprintf("index %q has no structure", ix.Name)}
+			return e.stop(&dberr.ExecError{Msg: fmt.Sprintf("index %q has no structure", ix.Name)})
 		}
-		if err := e.pool.DropFile(st.file()); err != nil {
-			return storageErr(err)
+		if err := e.dropFile(st.file()); err != nil {
+			return err
 		}
 		delete(e.indexes, ix.Name)
 	}

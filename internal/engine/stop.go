@@ -6,14 +6,18 @@ import (
 	"lusql/internal/dberr"
 )
 
-// Crash points: the named places of the DML protocol where the engine
-// calls its hook (Phase 7 crash testing).
+// Crash points: the named places of the DML and DDL protocols where the
+// engine calls its hook (Phase 7 crash testing). catalog.Save calls
+// `catalog-written` and `catalog-renamed` itself.
 const (
-	pointAppended  = "dml-appended"
-	pointCommitted = "dml-committed"
-	pointApplied   = "dml-applied"
-	pointFlushed   = "dml-flushed"
-	pointTruncated = "dml-truncated"
+	pointAppended      = "dml-appended"
+	pointCommitted     = "dml-committed"
+	pointApplied       = "dml-applied"
+	pointFlushed       = "dml-flushed"
+	pointTruncated     = "dml-truncated"
+	pointFileCreated   = "ddl-file-created"
+	pointCatalogSynced = "catalog-synced"
+	pointFileDropped   = "file-dropped"
 )
 
 // errStopped is what every call on a stopped engine returns.

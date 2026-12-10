@@ -11,10 +11,11 @@ import (
 )
 
 // createTable resolves every column type, left to right, then adds the table
-// to a copy of the catalog, creates its heap file `<table>.heap` (Durable)
-// and saves the copy, which the engine then keeps (Phase 7 statement
-// protocol). The caller holds the write lock. On an error before the heap
-// file exists nothing changes.
+// to a copy of the catalog, creates its heap file `<table>.heap` (Durable),
+// calls the `ddl-file-created` point and replaces the catalog with the copy,
+// which the engine then keeps (Phase 7 statement protocol). The caller holds
+// the write lock. On an error before the heap file exists nothing changes;
+// from then on a hook stop or any error stops the engine (D-29).
 func (e *Engine) createTable(s ast.CreateTable) error {
 	cols := make([]catalog.Column, len(s.Columns))
 	for i, def := range s.Columns {
@@ -35,22 +36,26 @@ func (e *Engine) createTable(s ast.CreateTable) error {
 	if err != nil {
 		return storageErr(err)
 	}
+	if err := e.point(pointFileCreated); err != nil {
+		return e.stop(err)
+	}
 	heap, err := storage.OpenHeap(e.pool, f)
 	if err != nil {
-		return storageErr(err)
+		return e.stop(storageErr(err))
 	}
-	if err := e.save(cat); err != nil {
+	if err := e.replaceCatalog(cat); err != nil {
 		return err
 	}
-	e.cat = cat
 	e.heaps[s.Name] = heap
 	e.counts[f] = 0
 	return nil
 }
 
-// dropTable saves a copy of the catalog without the table and its index
-// definitions, keeps it, then drops the table's heap file and its index
-// files (Phase 7 statement protocol). With IF EXISTS a missing table is not
+// dropTable replaces the catalog with a copy without the table and its
+// index definitions, keeps it, then drops the table's heap file and its
+// index files in creation order, calling the `file-dropped` point after each
+// (Phase 7 statement protocol). From the catalog replace on, a hook stop or
+// any error stops the engine (D-29). With IF EXISTS a missing table is not
 // an error. The caller holds the write lock.
 func (e *Engine) dropTable(s ast.DropTable) error {
 	t, err := e.cat.Table(s.Name)
@@ -75,12 +80,11 @@ func (e *Engine) dropTable(s ast.DropTable) error {
 	if err := cat.DropTable(t.Name); err != nil {
 		return err
 	}
-	if err := e.save(cat); err != nil {
+	if err := e.replaceCatalog(cat); err != nil {
 		return err
 	}
-	e.cat = cat
-	if err := e.pool.DropFile(heap.File()); err != nil {
-		return storageErr(err)
+	if err := e.dropFile(heap.File()); err != nil {
+		return err
 	}
 	delete(e.heaps, t.Name)
 	delete(e.counts, heap.File())
@@ -88,8 +92,9 @@ func (e *Engine) dropTable(s ast.DropTable) error {
 }
 
 // addColumn resolves the column's type, appends it to the table in a copy of
-// the catalog, saves the copy and keeps it. Stored rows are not rewritten
-// (D-18). The caller holds the write lock.
+// the catalog, and replaces the catalog with the copy, which the engine
+// keeps. Stored rows are not rewritten (D-18). The caller holds the write
+// lock.
 func (e *Engine) addColumn(s ast.AddColumn) error {
 	col, err := resolveColumn(s.Column)
 	if err != nil {
@@ -102,10 +107,35 @@ func (e *Engine) addColumn(s ast.AddColumn) error {
 	if err := cat.AddColumn(s.Table, col); err != nil {
 		return err
 	}
+	return e.replaceCatalog(cat)
+}
+
+// replaceCatalog makes cat durable, with Save calling the
+// `catalog-written` and `catalog-renamed` points, calls the
+// `catalog-synced` point and keeps cat. Any error, a hook stop included,
+// stops the engine (D-29, D-30): replacing the catalog always counts as a
+// file change. The caller holds the write lock.
+func (e *Engine) replaceCatalog(cat *catalog.Catalog) error {
 	if err := e.save(cat); err != nil {
-		return err
+		return e.stop(err)
+	}
+	if err := e.point(pointCatalogSynced); err != nil {
+		return e.stop(err)
 	}
 	e.cat = cat
+	return nil
+}
+
+// dropFile drops the pool file f of a DROP TABLE, deleting it on disk, and
+// calls the `file-dropped` point. Any error stops the engine (D-29). The
+// caller holds the write lock.
+func (e *Engine) dropFile(f storage.FileID) error {
+	if err := e.pool.DropFile(f); err != nil {
+		return e.stop(storageErr(err))
+	}
+	if err := e.point(pointFileDropped); err != nil {
+		return e.stop(err)
+	}
 	return nil
 }
 
