@@ -3,7 +3,7 @@
 Deliberate limits of lusql: what it doesn't do, why, and what doing it
 would take. Each one was decided, so none of these is a bug. Items marked
 *(Phase 7)* describe disk mode (`lusql -data DIR`), which Phase 7 builds
-(PLAN.md, Steps 56–67). Until Step 66 merges, the CLI runs in memory only.
+(PLAN.md, Steps 56–69). Until Step 68 merges, the CLI runs in memory only.
 
 ## Memory
 
@@ -22,14 +22,14 @@ would take. Each one was decided, so none of these is a bug. Items marked
 - **The memory-limit demo is run by hand** *(Phase 7)*.
   - `GOMEMLIMIT` is a target, not a hard limit (D-32). The hard limit
     comes from a cgroup, which the pipeline's Go tests can't set up.
-  - Once the `-data` and `-pool` flags exist (Step 66), the demo runs
+  - Once the `-data` and `-pool` flags exist (Step 68), the demo runs
     under systemd like this, with `demo.sql` standing for a script that
     loads and queries a large table:
 
         systemd-run --user --scope -p MemoryMax=64M -p MemorySwapMax=0 -- \
             go run ./cmd/lusql -data /tmp/lusql-demo -pool 64 demo.sql
 
-  - The exact script and limit are fixed when Step 67 is planned.
+  - The exact script and limit are fixed when Step 69 merges.
 
 ## Durability
 

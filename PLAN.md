@@ -2313,7 +2313,7 @@ models: default
 
 ## Phase 7 conventions
 
-Phase 7 (Track A persistence, grade 5, Steps 56–67). The Phase 4–6
+Phase 7 (Track A persistence, grade 5, Steps 56–69). The Phase 4–6
 conventions still apply. Step notes point here as "the Phase 7 conventions".
 Decided by the user 2026-12-09: CLI flags with an in-memory default, a
 clean release for reads, crash points plus real kills, and big results kept
@@ -2377,12 +2377,20 @@ planner" were confirmed when the user approved this plan (2026-12-09).
   the last fsync, whether by this flush or by eviction. Scratch files are
   never fsynced. FlushFile on a scratch file writes nothing and leaves its
   pages dirty, so eviction still writes them (decided 2026-12-10).
+- **No holes in durable files (decided 2026-12-10).** When the pool
+  writes page n of a durable file whose on-disk copy holds m < n pages,
+  it first writes pages m..n-1 from their frames, each counting in
+  Writes. Otherwise an eviction out of allocation order and a kill
+  leave an all-zero page that fails its CRC at the next startup.
 - **WAL (D-28; framing pinned by the planner).**
   - The file `wal` has a header that holds the next LSN.
   - Records are an LSN, a table name, the `storage.Change` bytes and a
     CRC32. COMMIT is a record of its own, and Commit fsyncs.
   - Replay stops at the first record whose CRC fails. Records after the
     last COMMIT are discarded.
+  - The file log holds no row images in memory: records go to the file
+    as they are appended and are read back from it (D-09; decided
+    2026-12-10, Step 62).
   - LSNs start at 1 and never go back, across truncations and reopens.
   - `wal.Record` gains `Table` and `LSN`. On disk, the table name replaces
     the process-local FileID (BACKLOG "Table identity in the log").
@@ -2399,9 +2407,15 @@ planner" were confirmed when the user approved this plan (2026-12-09).
   - **CREATE TABLE:** create the heap file, then replace the catalog.
   - **DROP TABLE:** replace the catalog, then delete the table's heap file
     and its index files.
-  - **CREATE INDEX:** replace the catalog, create the scratch file, then
-    fill it.
+  - **CREATE INDEX:** create the scratch file, fill it, then replace the
+    catalog (decided 2026-12-10: filling can fail on the data, so the
+    catalog must not name the index before it is built).
   - **ALTER TABLE:** replace the catalog.
+- **New directory (decided 2026-12-10).** Open of a missing or empty
+  directory writes an empty `catalog` before it returns. A directory
+  without `catalog` that holds a `.heap`, `.idx` or `wal` file is an
+  error (`missing catalog`), never a new database, so a lost catalog
+  can't make startup delete every heap file as an orphan.
 - **Startup (D-28, D-40).** In this order:
   1. Delete `catalog.tmp`.
   2. Load the catalog.
@@ -2416,9 +2430,17 @@ planner" were confirmed when the user approved this plan (2026-12-09).
   - A failed fsync is fatal. That statement returns the error, and every
     later statement on the engine returns `exec error: engine stopped: an
     earlier write failed`. The CLI then exits with status 1.
+  - What stops the engine (decided 2026-12-10): errors before the
+    protocol's first file change (planning, binding, key checks, WAL
+    Append, creating a DDL's new file) fail only the statement. From
+    the COMMIT on (DML), or from a DDL's first successful file
+    operation on, any error stops the engine.
 - **Crash testing (user decided 2026-12-09).**
   - `engine.Options` carries a hook. The engine calls it at named points of
-    the protocol (pinned in Step 64). A non-nil error from the hook stops
+    the protocol (decided 2026-12-10: `dml-appended`, `dml-committed`,
+    `dml-applied`, `dml-flushed`, `dml-truncated`; `ddl-file-created`,
+    `catalog-written`, `catalog-renamed`, `catalog-synced`,
+    `file-dropped`; Steps 65–66). A non-nil error from the hook stops
     the engine there, exactly as a failed fsync would.
   - The test abandons that engine and opens a new one on the same directory.
   - Bytes written but not yet fsynced survive a process kill (the OS keeps
@@ -2598,30 +2620,267 @@ unspecified:
 - The record and header byte layout, beyond the header's next LSN and a CRC32 per record
 - Whether Append writes to the file at once or only at Commit
 
-## Step 61: pageLSN on heap pages, and replay that skips pages already at a change's LSN
+## Step 61: pageLSN on heap pages, replay that skips pages already at a change's LSN, and no holes in durable files
 status: todo
-depends: 60
+depends: 59, 60
+decisions: D-28, D-24, D-23, D-16, D-17, D-22, D-40, D-46
+mode: single
+goal: Stamp each change's LSN on the heap pages it writes and skip, on replay, every page already at or past that LSN, so that replaying a statement over any mix of written and unwritten pages gives exactly its result.
+notes: Follow the Phase 7 conventions (pageLSN bullet; the no-holes bullet decided 2026-12-10). ApplyAt does exactly what Apply does, and writes lsn into bytes 10..18 (u64 LE) of every page it writes. A page whose pageLSN is already >= lsn already holds this change or a later one (D-28), so ApplyAt neither checks nor writes it, and the remaining pages are checked and written as Apply would. If every page is skipped, ApplyAt returns nil and nothing changes. The free-page list is kept as Apply keeps it, both for pages written and for pages skipped (adding a page already listed, or removing one not listed, changes nothing). lsn 0 is a *dberr.ExecError and nothing changes. ApplyAt follows Apply's batch rules: a *dberr.ExecError while a batch is open, and it counts toward a committed batch's pending Applies. PageLSN reads bytes 10..18 of any heap page (slotted, overflow or free), releasing it clean; a new page reads 0. No holes: when the pool writes page n of a durable file whose on-disk copy holds m < n pages, it first writes pages m..n-1 from their frames, each counting in Writes; this needs no frame, so it can't fail for lack of one, and a gap page that is pinned is written as its bytes stand and stays pinned. Scratch and CreateFile files are unaffected.
+files: internal/storage/apply.go, internal/storage/heap.go, internal/storage/disk.go, internal/storage/pool.go
+interface:
+- internal/storage: func (h *Heap) ApplyAt(c Change, lsn uint64) error
+- internal/storage: func (h *Heap) PageLSN(id PageID) (uint64, error)
+acceptance:
+- WHEN ApplyAt applies, with LSNs 5, 6, 7 and 8, an insert, an update that forwards its row, an update to a 1 MiB TEXT value and a delete of a row with spilled values, every page whose bytes outside 4..18 changed SHALL have PageLSN equal to that change's LSN, every other page SHALL keep its PageLSN, and Scan and Get SHALL equal those of a second heap given the same changes through Apply
+- WHEN ApplyAt runs again with a change already applied, at the same LSN or a lower one, it SHALL return nil and no page's bytes, NumPages, Scan or the RIDs of the next inserts SHALL change
+- WHEN a heap file is built by taking each page from either the flushed file before a statement or the flushed file after it (every such mix, for statements of 1–6 changes touching 1–8 pages; where the after-file is longer, the mixed file holds the before-file's pages plus any prefix of the extra ones, since a file never has holes), OpenHeap on it SHALL succeed, and ApplyAt of the statement's changes in order with their LSNs SHALL give exactly the after-file's Scan, RIDs and next-insert RIDs
+- WHEN a seeded random run of 200 statements (1–20 inserts, updates including to and from 1 MiB TEXT, and deletes each) on a durable heap in an 8-frame pool stops after a random number of a statement's ApplyAt calls, with Close and no FlushFile, then a new pool opens the file and OpenHeap and ApplyAt replay every change of that statement, Scan SHALL match the model after the statement, and replaying it a second time SHALL change nothing
+- WHEN lsn is 0, ApplyAt SHALL return a *dberr.ExecError and nothing SHALL change. WHEN a batch is open, ApplyAt SHALL return a *dberr.ExecError. WHEN a committed batch's changes are applied with ApplyAt, Begin SHALL then work as after Apply
+- WHEN PageLSN is asked for a page at or beyond NumPages, it SHALL return a *dberr.ExecError. A new heap's pages SHALL read 0. A PageLSN SHALL survive FlushFile, Close and a reopen, and PageLSN SHALL work on a memory pool. PageLSN SHALL leave IsDirty unchanged
+- WHEN pages 0–7 of a new durable file are allocated on an 8-frame pool, pages 0–6 are fetched and released again, and page 8 is allocated (evicting page 7), Writes SHALL grow by 8, and the file on disk SHALL be 8 × 4096 bytes with every page passing its checksum when opened by a new pool
+- WHEN a seeded random sequence of Allocates, Fetches and Releases on a durable file of an 8-frame pool ends with Close and no FlushFile, a new pool's OpenNamed SHALL succeed and every page up to NumPages SHALL Fetch without error
+- WHEN any call returns, success or error, Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/storage
+out of scope:
+- The engine's replay at startup (Step 65) and its LSNs (Step 65)
+- Repairing a torn page (D-24's known limitation)
+fix budget: 4
+models: default
+supersedes:
+- internal/storage/lru_test.go: TestLRUAllFramesPinnedByAllocate expects PoolStats{Evictions: 1, Writes: 1} at "Allocate after a release"; page 4 is evicted from a file with no pages on disk, so pages 0–3 are written first and Writes SHALL be 5, Evictions still 1 (no holes, decided 2026-12-10)
+unspecified:
+- What Apply (without an LSN) leaves in bytes 10..18 of the pages it writes
+- The order in which the gap pages are written
 
-## Step 62: The catalog file: encode, decode, checksum and atomic replace
+## Step 62: The file WAL streams its records: no row images held in memory
 status: todo
 depends: 61
+decisions: D-09, D-28, D-32, D-46
+mode: single
+goal: Make the file log write each record to the file as it is appended and read committed records back from the file, so a statement's row images are never held in memory (D-09).
+notes: Decided 2026-12-10 (Step 60 held every record in memory as well as on disk, against D-09). The file log keeps in memory only each record's File (so File survives within a session, as Step 60 pins) and the positions it needs; Data is read back from the file by Committed's cursor. Every Step 60 behaviour holds unchanged. The memory log (NewMem) keeps its records in memory, as D-09 allows before Track A. A cursor that reads a record from the file and finds it fails its CRC (the file changed behind the log's back) returns a *dberr.ExecError.
+files: internal/wal/file.go, internal/wal/log.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN 20000 records of 1 KiB each are appended to a file log and committed, the Go heap in use (runtime.ReadMemStats after runtime.GC) SHALL grow by less than 4 MiB at each of: after the appends, after Commit, and while a Committed cursor reads every record; every record SHALL come back exact and in order
+- WHEN a committed file log's records are read by two cursors, interleaved, each SHALL return every record exactly (Table, LSN, Data, File as appended)
+- WHEN a file log is closed after appends and no Commit, and reopened, it SHALL be idle; WHEN after Commit, it SHALL return the records (File 0), as in Step 60
+- WHEN Discard follows 1000 appends, the next statement's Commit and a reopen SHALL return only that statement's records
+- WHEN a committed record's bytes in the file are changed behind the log's back, Next SHALL return a *dberr.ExecError when it reaches that record
+- WHEN a record holds 1 MiB of Data, it SHALL round-trip through Append, Commit and a cursor, and through Close and Open
+acceptance command: go test -race -count=1 ./internal/wal
+out of scope:
+- The engine's use of the file log (Step 65)
+fix budget: 3
+models: default
+unspecified:
+- When exactly Append's bytes reach the file (at once or in buffered chunks of bounded size), so long as the memory line holds
 
-## Step 63: engine.Open and Close on a data directory: the statement protocol, DDL files and the startup rebuild
+## Step 63: The catalog file: encode, decode, checksum and atomic replace
 status: todo
 depends: 62
+decisions: D-30, D-29, D-24, D-46, D-43
+mode: single
+goal: Encode the catalog with a magic number, version and CRC32, and replace the catalog file atomically through `catalog.tmp`.
+notes: Follow the Phase 7 conventions (catalog file bullet). Layout pinned by the planner: bytes 0..4 the magic "LUSC" (0x4353554C as u32 LE, i.e. the ASCII bytes L U S C), bytes 4..6 the format version 1 (u16 LE), bytes 6..10 crc32.ChecksumIEEE of the whole encoding with those 4 bytes taken as zero (u32 LE), then the body. Decode checks the length (at least 10 bytes), the magic, the CRC, then the version, and fails with a *dberr.ExecError holding `not a catalog file`, `checksum mismatch` or `unsupported format version N`. The body holds the tables in TableNames order, each with its columns in order (name and Kind), then the index definitions in creation order (name, table, column, method). Save writes `<dir>/catalog.tmp` (replacing any file of that name), fsyncs it, calls hook("catalog-written"), renames it over `<dir>/catalog`, calls hook("catalog-renamed"), then fsyncs dir. A nil hook is skipped. A non-nil hook error ends Save at once with a *dberr.ExecError wrapping it (errors.Is finds it), leaving the files as they are at that point (the engine's crash points, Step 66). Load reads `<dir>/catalog`; a missing file is a *dberr.ExecError. Every os error is a *dberr.ExecError naming the file.
+files: internal/catalog/file.go
+interface:
+- internal/catalog: func (c *Catalog) Encode() []byte
+- internal/catalog: func Decode(data []byte) (*Catalog, error)
+- internal/catalog: func Save(dir string, c *Catalog, hook func(point string) error) error
+- internal/catalog: func Load(dir string) (*Catalog, error)
+acceptance:
+- WHEN a catalog with tables of every column kind, an ALTERed table, 100 tables of 50 columns with 60-character names, and hash and B+ tree indexes is encoded and decoded, TableNames, every Table, Indexes of every table (creation order) and Index of every name SHALL equal the original's, and the result SHALL accept CreateTable, CreateIndex, AddColumn and DropTable as the original would
+- WHEN New() is encoded and decoded, the result SHALL have no tables and no indexes, and its encoding's first 10 bytes SHALL hold the magic, version 1 and the CRC as pinned
+- WHEN any one byte of an encoding is changed (every offset in turn, for a 3-table catalog), Decode SHALL return a *dberr.ExecError holding `checksum mismatch` or, for bytes 0..4, `not a catalog file`. WHEN the encoding is cut to any shorter length, including 0, Decode SHALL return a *dberr.ExecError
+- WHEN an encoding's version is set to 2 and its CRC recomputed, Decode SHALL return a *dberr.ExecError holding `unsupported format version 2`
+- WHEN Save runs, `catalog` SHALL then hold the encoding, `catalog.tmp` SHALL NOT exist, and Load SHALL return an equal catalog. WHEN a `catalog.tmp` with other bytes exists before Save, the result SHALL be the same
+- WHEN Save fails because `catalog.tmp` is a non-empty directory, it SHALL return a *dberr.ExecError naming `catalog.tmp`, and `catalog` SHALL hold its earlier bytes
+- WHEN the hook stops Save at `catalog-written`, `catalog` SHALL hold its earlier bytes and `catalog.tmp` the new encoding; at `catalog-renamed`, `catalog` SHALL hold the new encoding and `catalog.tmp` SHALL NOT exist; errors.Is SHALL find the hook's error in both. With a nil hook, or one returning nil, Save SHALL call the points in that order and succeed
+- WHEN Load names a directory without `catalog`, or Save or Load names a missing directory, it SHALL return a *dberr.ExecError. WHEN only a `catalog.tmp` exists next to `catalog`, Load SHALL read `catalog`
+- WHEN Encode runs twice on one catalog, the bytes SHALL be equal; WHEN two catalogs are built by the same calls, their encodings SHALL be equal
+acceptance command: go test -race -count=1 ./internal/catalog
+out of scope:
+- Engine use (Step 64) and startup cleanup of `catalog.tmp` (Step 66)
+fix budget: 3
+models: default
+unspecified:
+- The body's byte layout beyond what it must hold
+- What Decode returns for bytes that pass the CRC but don't encode a valid catalog (a *dberr.ExecError or a catalog; tests can't build such bytes without the layout)
 
-## Step 64: Crash points: stop at each point of the protocol and reopen to the statement's before or after state; a failed fsync is fatal
+## Step 64: engine.Open and Close on a data directory: named files, statement-end force and the startup rebuild
 status: todo
 depends: 63
+decisions: D-23, D-27, D-29, D-30, D-40, D-25, D-32, D-46, D-41
+mode: single
+goal: Open an engine on a data directory whose tables, rows and indexes survive Close and reopen, with each DML statement's heap forced at statement end.
+notes: Follow the Phase 7 conventions (files, memory mode, statement protocol and startup bullets; the new-directory and CREATE INDEX order bullets decided 2026-12-10). PoolFrames 0 means 256; below 8 is the pool's *dberr.ExecError. Open: MkdirAll; if there is no `catalog` (and, in this step, no other file), Save an empty catalog; Load it; OpenNamed and OpenHeap each table's `<table>.heap`; count each heap's rows by scanning; create each index's `<table>.<index>.idx` with Scratch (truncating it), build it with NewHashIn or NewBTreeIn and fill it from the heap. In this step the engine still uses the memory log; the file `wal` comes in Step 65. Each DDL builds the new catalog on a copy and, on success, keeps it: CREATE TABLE creates the heap file (Durable), then Saves; DROP TABLE Saves, then drops the heap file and the table's index files; CREATE INDEX creates and fills the scratch file, then Saves (if creating or filling fails, the file is dropped and nothing changes); ALTER TABLE Saves. DML: as before, then FlushFile of the heap, then the log's Truncate. An error creating a DDL's new file (for example a name too long for the file system) fails the statement with a *dberr.ExecError naming the file, and nothing changes. Close closes the pool and the log; afterwards every statement that parses, Table, RowCount and IndexLookup return `exec error: engine closed`, and Close again returns nil. Close on a memory engine (New) does the same. PoolStats and ResidentPages report the engine's pool. engine.New and every Phase 1–6 behaviour stay exactly as they are.
+files: internal/engine/engine.go, internal/engine/open.go, internal/engine/ddl.go, internal/engine/index.go, internal/engine/apply.go, internal/storage/pool.go
+interface:
+- internal/engine: type Options struct { PoolFrames int }
+- internal/engine: func Open(dir string, opts Options) (*Engine, error)
+- internal/engine: func (e *Engine) Close() error
+- internal/engine: func (e *Engine) PoolStats() storage.PoolStats
+- internal/engine: func (e *Engine) ResidentPages() int
+- internal/storage: func (p *Pool) ResidentPages() int
+acceptance:
+- WHEN Open gets a missing directory (two levels deep), it SHALL create it holding a `catalog` file, and Execute SHALL work. WHEN dir names a regular file, or PoolFrames is 7 or -1, Open SHALL return a *dberr.ExecError
+- WHEN a script creates three tables (every column kind, NULLs, an ALTERed column, a 1 MiB TEXT value, updated and deleted rows) and hash and B+ tree indexes, then Close and Open run, every SELECT with ORDER BY, every `.plan`, RowCount and IndexLookup SHALL give the same results as before Close, and the directory SHALL hold `<table>.heap` for each table and `<table>.<index>.idx` for each index, in lowercase (CREATE TABLE Users gives `users.heap`)
+- WHEN the directory's files are copied right after any statement of that script returns, with no Close, Open on the copy SHALL give exactly the state after that statement
+- WHEN DROP TABLE runs, its `.heap` and `.idx` files SHALL be gone; after Close and Open the table SHALL not exist; CREATE TABLE of the same name SHALL then give an empty table
+- WHEN 5000 rows go into two tables with indexes on an engine with PoolFrames 8, and the same script runs on engine.New, every Result SHALL be equal, ResidentPages SHALL never exceed 8, and Evictions SHALL be positive
+- WHEN a SELECT, a `.plan` or an IndexLookup runs on a reopened engine, PoolStats().Writes SHALL NOT change. WHEN an INSERT runs, Writes SHALL grow
+- WHEN CREATE TABLE gets a 300-letter name, or CREATE INDEX a name whose `.idx` file name would pass 255 bytes, on a disk engine, the statement SHALL return a *dberr.ExecError naming the file, the table or index SHALL not exist, no new file SHALL appear, and later statements SHALL work. On engine.New, the same CREATE TABLE SHALL succeed
+- WHEN CREATE INDEX USING BTREE fails because a row's TEXT value exceeds index.MaxKeySize, it SHALL return the same error as on engine.New, no `.idx` file SHALL remain, and after Close and Open the index SHALL not exist
+- WHEN Close has run, on a disk engine or on engine.New, every statement that parses SHALL return `exec error: engine closed`, Table, RowCount and IndexLookup SHALL return a *dberr.ExecError, and Close again SHALL return nil
+- WHEN 8 goroutines run SELECTs and IndexLookups on a reopened 2000-row disk engine with PoolFrames 16, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/engine ./internal/storage
+out of scope:
+- The file `wal`, LSNs and replay at startup (Step 65)
+- Crash points, stopping the engine, orphan files and `catalog.tmp` at startup (Steps 65–66)
+- Bad or missing files at startup (Step 67)
+fix budget: 4
+models: default
+unspecified:
+- What the engine does when a file operation fails after a statement's first one succeeded (Step 65 makes it stop the engine)
+- ResidentPages and PoolStats on engine.New
+- Open of a directory that has files but no `catalog`, or a `catalog.tmp` (Steps 66–67)
 
-## Step 65: Bad files at startup: corrupt pages, an unsupported version, a corrupt catalog, a missing heap file
+## Step 65: The WAL on disk, a stop hook, and replay at startup
 status: todo
 depends: 64
+decisions: D-28, D-09, D-27, D-29, D-40, D-46
+mode: single
+goal: Log DML to the file `wal` with LSNs, stop the engine at named points or on any error after COMMIT, and on the next Open replay the committed statement so the data is exactly the statement's before or after state.
+notes: Follow the Phase 7 conventions (WAL, statement protocol, startup, errors and crash testing bullets; crash point names and the stop rule decided 2026-12-10). Open opens `<dir>/wal` (creating it). Each record carries the table's lowercase name. DML applies each committed record with Heap.ApplyAt at the record's LSN. The hook, if set, is called with `dml-appended` (records appended, before COMMIT), `dml-committed` (COMMIT fsynced, before the first apply), `dml-applied` (after each record and its index maintenance), `dml-flushed` (heap forced, before Truncate) and `dml-truncated` (before the statement returns). A failed statement (parse, bind, type, key check) calls no hook after its error. A non-nil hook error stops the engine at that point: the statement returns a *dberr.ExecError wrapping the hook's error (errors.Is finds it), and so does any error from COMMIT on. After a stop, every statement that parses, Table, RowCount and IndexLookup return `exec error: engine stopped: an earlier write failed`; Stopped returns the stopping error (nil while running); Close closes the files, writes nothing and returns nil. At Open, after the heaps are opened: if the log holds a committed statement, apply each record with ApplyAt to the heap its Table names, FlushFile those heaps and Truncate the log; then rebuild indexes and row counts. Outcome: stopped at `dml-appended`, the reopened data is the before state; at any later point, the after state.
+files: internal/engine/engine.go, internal/engine/open.go, internal/engine/apply.go, internal/engine/stop.go
+interface:
+- internal/engine: type Options struct { PoolFrames int; Hook func(point string) error }
+- internal/engine: func (e *Engine) Stopped() error
+acceptance:
+- WHEN the hook returns nil at every point, a multi-row INSERT, UPDATE and DELETE SHALL each call it with `dml-appended`, `dml-committed`, `dml-applied` once per record, `dml-flushed`, `dml-truncated`, in that order; a SELECT, a `.plan` and a statement failing before COMMIT SHALL call no point after their error, and results SHALL equal engine.New's
+- WHEN the hook stops a multi-row INSERT, UPDATE or DELETE at `dml-appended`, the statement SHALL return a *dberr.ExecError for which errors.Is finds the hook's error, Stopped SHALL return non-nil, a later SELECT SHALL return `exec error: engine stopped: an earlier write failed`, and Open on the directory SHALL give the before state (rows, RowCount, IndexLookup, `.plan`)
+- WHEN the hook stops such a statement at `dml-committed`, at the k-th `dml-applied` (every k, for a 50-row statement with 1 MiB values and forwarded rows on PoolFrames 8), at `dml-flushed` or at `dml-truncated`, Open SHALL give the after state, indexes included
+- WHEN a seeded random run of 300 statements on PoolFrames 8 is stopped at a random point of a random statement 20 times (reopening after each), every reopen SHALL match a model that includes the stopped statement exactly when the point was `dml-committed` or later
+- WHEN 20 statements run with Close and Open after each, and then a statement is stopped at `dml-committed`, Open SHALL give its after state (LSNs never restart, D-28)
+- WHEN Open follows a stop and then Close and Open run again with no statement between, the state SHALL be the same both times, and the `wal` file SHALL hold no committed statement (wal.Open on it gives an idle log)
+- WHEN any statement returns on a running disk engine, wal.Open on a copy of `wal` SHALL give an idle log
+- WHEN Close runs on a stopped engine, it SHALL return nil and no file's bytes SHALL change; a second Close SHALL return nil
+- WHEN a statement fails before COMMIT (a bind error, a key over MaxKeySize), the engine SHALL keep running, and the next statement SHALL work
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- DDL crash points, orphan files and `catalog.tmp` (Step 66)
+- Bad files at startup (Step 67)
+fix budget: 4
+models: default
+unspecified:
+- The text of a statement's error when the hook stops it, beyond wrapping the hook's error
+- Which points a DML statement that changes no row calls
+- What Open does when a committed record names a table the catalog doesn't have (a *dberr.ExecError; Step 67 may pin it)
 
-## Step 66: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
+## Step 66: DDL crash points, orphan files and `catalog.tmp` at startup
 status: todo
 depends: 65
+decisions: D-30, D-23, D-29, D-40, D-46
+mode: single
+goal: Make every DDL statement reopen to exactly its before or after state from any crash point, with startup deleting `catalog.tmp` and the heap and index files the catalog doesn't reference.
+notes: Follow the Phase 7 conventions (statement protocol and startup bullets; the CREATE INDEX order and the crash point names decided 2026-12-10). The engine passes its hook to catalog.Save, which calls `catalog-written` and `catalog-renamed`; the engine calls the rest. The hook is called with `ddl-file-created` (CREATE TABLE: heap file created; CREATE INDEX: scratch file created and filled), `catalog-written` (catalog.tmp written and fsynced), `catalog-renamed` (before the directory fsync), `catalog-synced` (catalog replaced), and `file-dropped` after each file DROP TABLE deletes (its heap, then its indexes' files in creation order). Every DDL calls the three catalog points; ALTER TABLE calls only those. A stop or any error from the first successful file operation on stops the engine (Step 65's rules). Startup order: delete `catalog.tmp`, load the catalog, open the heaps, replay, then delete every `.heap` and `.idx` file the catalog doesn't reference, then rebuild. Other files in the directory are left alone. Outcome: stopped before `catalog-renamed`, the reopened state is the before state; from `catalog-renamed` on, the after state; either way no orphan file remains after Open.
+files: internal/engine/ddl.go, internal/engine/index.go, internal/engine/open.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN the hook returns nil, CREATE TABLE SHALL call `ddl-file-created`, `catalog-written`, `catalog-renamed`, `catalog-synced`; CREATE INDEX the same; ALTER TABLE the last three; DROP TABLE of a table with two indexes the last three then `file-dropped` three times. A DDL that fails before its first file operation (a bind error, a duplicate name) SHALL call none
+- WHEN CREATE TABLE is stopped at `ddl-file-created` or `catalog-written`, Open SHALL give no such table and no `<table>.heap`; at `catalog-renamed` or `catalog-synced`, an empty table that accepts INSERT
+- WHEN CREATE INDEX (hash and B+ tree, on a 2000-row table) is stopped at `ddl-file-created` or `catalog-written`, Open SHALL give no such index and no `.idx` file; at `catalog-renamed` or later, the index SHALL exist and `.plan` and IndexLookup SHALL use it with every row
+- WHEN DROP TABLE is stopped at `catalog-written`, Open SHALL give the table with its rows and indexes; at `catalog-renamed`, `catalog-synced` or any `file-dropped`, no table and none of its files
+- WHEN ALTER TABLE ADD COLUMN is stopped at `catalog-written`, Open SHALL give the old columns; at `catalog-renamed` or later, the new column, NULL in old rows
+- WHEN Open finds `catalog.tmp`, `zz.heap` and `t.zz.idx` (names no table or index has) and `notes.txt`, it SHALL delete the first three and keep `notes.txt` byte for byte
+- WHEN replacing the catalog fails during a DDL (a non-empty directory named `catalog.tmp` made after Open), the statement SHALL return a *dberr.ExecError, the engine SHALL be stopped, and after the directory is removed Open SHALL give the before state
+- WHEN a seeded random script of 200 DDL and DML statements is stopped at a random point 20 times (reopening after each), every reopen SHALL match the model and no orphan file SHALL remain
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Bad files at startup (Step 67)
+- DROP INDEX (out of scope for the phase)
+fix budget: 4
+models: default
+unspecified:
+- The text of the error when replacing the catalog fails, beyond naming the file
 
-## Step 67: Bounded memory with a tiny pool and a large dataset, and the Phase 7 checkpoint
+## Step 67: Bad files at startup: corrupt pages, an unsupported version, a corrupt or missing catalog, a missing heap file
 status: todo
 depends: 66
+decisions: D-24, D-30, D-23, D-46
+mode: single
+goal: Make Open refuse every damaged data directory with a *dberr.ExecError naming the damaged file, changing nothing in the directory except `catalog.tmp`.
+notes: Follow the Phase 7 conventions (page checksums, catalog file, startup and errors bullets; the new-directory bullet decided 2026-12-10). Open checks before it changes anything: it deletes `catalog.tmp` first (that file is never needed), then any failure found before replay (every heap page is read and checked when the heaps are opened) leaves every other file's bytes and the directory's file list unchanged. A failure during replay leaves `wal` holding the statement; pages already written carry its LSNs, so a later replay is still exact (Step 61). A directory with no `catalog` and any `.heap`, `.idx` or `wal` file gives an error holding `missing catalog`. Index scratch files are never read at startup, so a damaged `.idx` is simply recreated.
+files: internal/engine/open.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN one byte of a heap page is flipped (a slotted page, an overflow page of a 1 MiB value, and a free page in turn), Open SHALL return a *dberr.ExecError holding the file name, the page number and `checksum mismatch`, and every file SHALL be unchanged
+- WHEN a heap page carries version 2 with a correct CRC, Open SHALL return a *dberr.ExecError holding `unsupported format version 2`
+- WHEN `catalog` has a flipped byte, is cut short, is empty, or carries version 2 with a correct CRC, Open SHALL return a *dberr.ExecError naming `catalog`, and every file SHALL be unchanged
+- WHEN a table's `.heap` file is missing, or its size is not a multiple of 4096, Open SHALL return a *dberr.ExecError naming that file, and no other file SHALL be deleted or changed
+- WHEN `catalog` is missing and the directory holds a `.heap`, `.idx` or `wal` file, Open SHALL return a *dberr.ExecError holding `missing catalog`, and every file SHALL remain. WHEN the directory holds only files lusql doesn't name, Open SHALL start a new database and leave them
+- WHEN the `wal` file's header is damaged, Open SHALL return a *dberr.ExecError naming `wal`. WHEN its tail after a committed statement is torn, Open SHALL succeed with that statement's before state
+- WHEN an `.idx` file is damaged or deleted, Open SHALL succeed, and the index SHALL give exact results
+- WHEN a committed statement in `wal` would be replayed onto a heap page that is corrupt, Open SHALL return the checksum *dberr.ExecError and `wal` SHALL still hold the statement
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Repairing anything (D-24's known limitation)
+fix budget: 3
+models: default
+unspecified:
+- Which of several damaged files Open reports first
+- Error text beyond the file name and the parts the acceptance lines pin
+
+## Step 68: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
+status: todo
+depends: 67
+decisions: D-23, D-28, D-29, D-46
+mode: single
+goal: Let the CLI open a data directory and prove battery Section 10 with real SIGKILLs of the built binary.
+notes: Follow the Phase 7 conventions (crash testing and errors bullets; CLI decided by the user 2026-12-09). Usage: `lusql [-data DIR] [-pool PAGES] [-i] [file]`, flags before the file (Go's flag package). Without `-data` the engine is engine.New, as now. `-pool` without `-data`, or more than one file, is the usage line on stderr and exit 2. `-pool` is PoolFrames (default 256). `-i` makes it a REPL even when stdin isn't a terminal. An Open error is printed as `lusql: <error>` with exit 1. At the end the CLI Closes the engine; a Close error is exit 1. When the engine has stopped (Stopped non-nil), the CLI prints the Results as usual and exits 1 after the script, or after the REPL line that stopped it.
+files: cmd/lusql/main.go, internal/cli/run.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN battery Section 10 runs as six processes of the built binary on one data directory, sessions 1 and 3 fed line by line through `-i` and sent SIGKILL after their last statement's output, each of sessions 2, 4 and 6 SHALL print exactly the output its statements give when all six sessions' statements run in order in one engine.New
+- WHEN a 20000-row INSERT … VALUES statement (in 200-row statements) is fed through `-i` and SIGKILL arrives at a random moment (20 seeded times), a later run's `SELECT * … ORDER BY` SHALL show every 200-row statement either fully there or fully absent, and an index lookup SHALL agree with the table for every key
+- WHEN `-data` names a missing directory, it SHALL be created; WHEN it names a regular file or `-pool 7` is given, stderr SHALL hold `lusql: ` and an exec error, and the exit SHALL be 1
+- WHEN `-pool 8` is given without `-data`, or two files are given, stderr SHALL be `usage: lusql [-data DIR] [-pool PAGES] [-i] [file]` and the exit SHALL be 2
+- WHEN no flag is given, every existing CLI behaviour SHALL hold (script, piped stdin, REPL on a terminal)
+- WHEN a script runs with `-data` and ends normally, a second run with `SELECT` SHALL see its rows (clean exit, Close)
+acceptance command: go test -race -count=1 ./cmd/lusql ./internal/cli
+out of scope:
+- Bounded memory (Step 69)
+fix budget: 3
+models: default
+supersedes:
+- cmd/lusql/main_test.go: TestMainTooManyArguments expects `usage: lusql [file]`; the usage line SHALL be `usage: lusql [-data DIR] [-pool PAGES] [-i] [file]`
+unspecified:
+- What `-pool 0` does
+- How a stopped engine's exit 1 is tested (no hook is reachable through the CLI)
+
+## Step 69: Bounded memory with a tiny pool and a large dataset, and the Phase 7 checkpoint
+status: todo
+depends: 68
+decisions: D-32, D-25, D-27, D-09
+mode: checkpoint
+goal: Show that a dataset many times the pool's size runs on PoolFrames 8 with bounded memory, and rerun the Phase 4–6 golden files and the battery on a disk engine.
+notes: Follow the Phase 7 conventions (bounded memory bullet). Tests only. Memory is measured as the Go heap in use after runtime.GC. Results are held in memory (documented limitation), so the memory lines use selective queries and counts by RowCount, not full SELECTs.
+files: internal/engine/phase7_test.go, internal/cli/persist_golden_test.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN 50 MiB of rows (200-row INSERT statements, a hash index and a B+ tree index) go into an engine with PoolFrames 8, ResidentPages SHALL never exceed 8, Evictions SHALL exceed 10000, and the Go heap in use SHALL stay under 32 MiB after each 1000 statements
+- WHEN selective SELECTs (an index scan and a seq scan with a filter) run on that data after Close and Open, their results SHALL be exact, and running the seq scan again SHALL count new Misses (the table doesn't stay resident)
+- WHEN every Phase 4–6 golden script runs on a disk engine (PoolFrames 8) instead of engine.New, the output SHALL equal its `.out` file, also when the engine is Closed and reopened between every pair of statements
+- WHEN the battery golden file runs on a disk engine, the output SHALL equal `battery.out`
+acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
+out of scope:
+- The cgroup demo (a documented command in docs/LIMITATIONS.md the user runs)
+fix budget: 2
+models: default

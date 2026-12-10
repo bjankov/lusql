@@ -111,9 +111,9 @@ From the implementer's "Untested internals" lists (`.work/step-<N>/impl.md`).
   heap by `storage.FileID`, which isn't stable across restarts. *Planned:*
   the Phase 7 conventions (WAL bullet) give `wal.Record` a `Table` name that
   the file log stores in place of the FileID, and heap files are named
-  `<table>.heap`. Delete this item when Step 63 merges.
+  `<table>.heap`. Delete this item when Step 65 merges.
 - **A failing Apply after COMMIT** (Phase 4 planning): the heap stays
   waiting for Applies (Step 18), so later writes to that table fail. It
   can't happen in memory; Phase 7's recovery must handle it. *When
-  detailing Steps 63–64:* treat it like a failed fsync (the engine stops;
-  the next startup replays the committed statement), and say so in a step.
+  detailing Steps 64–65:* treat it like a failed fsync (the engine stops;
+  the next startup replays the committed statement), and say so in a step. (Done 2026-12-10: Step 65's notes.)
