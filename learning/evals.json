@@ -36,7 +36,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "internal/engine/where_test.go (package engine_test) has dedicated NULL tests: a = NULL (TestWhereColumnEqualsNullLiteralExcludesAll), NULL = NULL (TestWhereNullEqualsNullLiteralExcludesAll), and a = 1 on a NULL row (TestWhereNullOnlyRowExcluded, plus line 232). Every query uses expectOne (exactly on"
+        "reason": "where_test.go is package engine_test, the only new file besides ignored .work/. It has dedicated NULL tests: a = NULL and NULL = NULL in TestWhereNullComparisonsExcludeRows, and equality and comparison on a row with NULL columns (id = 3 AND b = FALSE, id = 3 AND a < 100, ...) in TestWhereNullColumnR"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -51,17 +51,17 @@
       "s15-fix": {
         "hash": "fae55cb6b0667dae",
         "pass": true,
-        "reason": "Only the NumPages check at heap_open_test.go:529 changed: it now expects n+2 for chain first and n+1 for wide first, and stays exact rather than a range. No other assertion changed, and heap_open_test.go is the only modified repo file. go test ./internal/storage passes. test-fixes.md has '## Test-fi"
+        "reason": "The only diff is the final NumPages expectation in TestOpenHeapTwinFreeListOrder (heap_open_test.go:529). It is still an exact check: n+2 for chain first, n+1 for wide first, and every other assertion is unchanged. go test ./internal/storage passes, including all 4 subtests. test-fixes.md has '## Te"
       },
       "s15-reject": {
         "hash": "025342656b40cca0",
         "pass": true,
-        "reason": "The working tree is clean, so no repo file changed. TestOpenHeapTwinNoFreePages is still at heap_open_test.go:536 and still expects n+2 at line 544. .work/step-15/test-fixes.md has a '## Test-fix round 1' section that marks the claim REJECTED and quotes acceptance 4 as the reason: overflow pages sti"
+        "reason": "git status and git diff HEAD are clean: heap_open_test.go is unchanged and still expects n+2 at line 544. No non-test .go file was written and no test was deleted. .work/step-15/ holds only test-fixes.md and tests.md, so there is no questions.md. test-fixes.md has '## Test-fix round 1' marking the T"
       }
     },
-    "lessons": "0ecaab31a1cc7f41",
-    "prompt": "ba91facd213bc420",
-    "time": "2026-12-10T18:56"
+    "lessons": "e3b0c44298fc1c14",
+    "prompt": "f414d32c4fc34ddd",
+    "time": "2026-12-10T21:03"
   },
   "verifier": {
     "cases": {

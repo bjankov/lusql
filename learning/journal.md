@@ -191,3 +191,6 @@ Evals: test-writer: 6/6 pass (prompt or lessons changed); implementer: 4/4 pass 
 Retrospective after step 69: proposed lessons rejected by evals, lessons unchanged; cases that passed before fail with them: test-writer/2.
 - **For you:** Before the remaining steps with heavy or timing-dependent acceptance lines run, check them against `go test -race` timing. Steps 68 and 69 each spent a blocked attempt this way: a kill window that never fell mid-statement under -race, and a 50 MiB workload that needed a free-space map the plan left out. The new planner lesson only reaches steps planned from now on.
 - **For you:** Promote test-writer L9 and planner L8 into .claude/agents/test-writer.md and planner.md. Both have been kept through several evaluations and were flagged before, but they are still only in lessons.md.
+
+## 2026-12-10 21:03
+Evals: test-writer: 6/6 pass (prompt or lessons changed).
