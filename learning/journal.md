@@ -201,3 +201,9 @@ Evals: test-writer: 6/6 pass (prompt or lessons changed).
 ## 2026-12-10 22:47
 Lessons update 85148444 was kept: penalty 2.00 per step over steps 70–73 with it, vs 2.00 over steps 67–69 before (lower is better).
 - **For you:** lesson L10 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: When a step changes output or files an earlier step pinned (plan lines, page counts, golden rows, the file set of a data dir), grep existing *_test.go and testdata for it and list every matching file:line in supersedes:.
+
+## 2026-12-10 22:47
+Retrospective after step 73: lessons updated to da6ec879: added ['L14', 'L15'], removed none, revised none.
+- **For you:** Step 73 is blocked on .work/step-73/questions.md: acceptance line 7 and the notes use `SELECT ... LIMIT 3`, but acceptance/GRAMMAR.md §5 puts LIMIT out of scope, and step 23's tests (PLAN.md ~line 989) require it to be a ParseError. The test-writer recommends option (a): change it to 'a SELECT returning 3 rows with MaxRows 5' and change '(after ORDER BY and LIMIT)' to '(after ORDER BY)'. Add a 'decided' line to the step. Option (b), adding LIMIT, needs its own step.
+- **For you:** Before steps 74+ run, check their acceptance lines against GRAMMAR.md §5 (LIMIT, OFFSET and other out-of-scope SQL), and check every step with two refusal paths (Closed, read-only, cancelled, row cap) for which one comes first. Steps 72 and 73 each spent a blocked attempt on exactly this, and the new planner lessons only reach steps planned from now on.
+- **For you:** Planner L10 is mostly in .claude/agents/planner.md already (lines 63-65, supersedes:). If you finish the promotion by adding its 'grep *_test.go and testdata, list every file:line' detail there, you can drop L10 from lessons.md.
