@@ -220,8 +220,8 @@ func TestMainTooManyArguments(t *testing.T) {
 		if r.code != 2 {
 			t.Errorf("args %q: exit code %d, want 2", args, r.code)
 		}
-		if strings.TrimRight(r.stderr, "\n") != "usage: lusql [file]" {
-			t.Errorf("args %q: stderr %q, want %q", args, r.stderr, "usage: lusql [file]\n")
+		if strings.TrimRight(r.stderr, "\n") != usageLine {
+			t.Errorf("args %q: stderr %q, want %q", args, r.stderr, usageLine+"\n")
 		}
 		if r.stdout != "" {
 			t.Errorf("args %q: stdout %q, want empty (main does nothing else)", args, r.stdout)

@@ -19,7 +19,8 @@ const (
 // Run reads SQL from in, executes it on e and writes the Format output of
 // every Result to out. In script mode (interactive == false) it executes all
 // of in at once; as a REPL it prompts before each line and executes its
-// buffer each time the buffer's last token is `;`. SQL errors are output;
+// buffer each time the buffer's last token is `;`, returning after the line
+// that runs `.exit;` or stops the engine (D-29). SQL errors are output;
 // Run returns an error only when reading in, writing out or Format fails.
 func Run(e *engine.Engine, in io.Reader, out io.Writer, interactive bool) error {
 	if interactive {
@@ -61,7 +62,7 @@ func runREPL(e *engine.Engine, in io.Reader, out io.Writer) error {
 			case toks[len(toks)-2].Text == ";":
 				exit, err := execute(e, buf.String(), out)
 				buf.Reset()
-				if err != nil || exit {
+				if err != nil || exit || e.Stopped() != nil {
 					return err
 				}
 			}

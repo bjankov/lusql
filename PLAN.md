@@ -2845,7 +2845,7 @@ unspecified:
 - Error text beyond the file name and the parts the acceptance lines pin
 
 ## Step 68: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
-status: todo
+status: done
 depends: 67
 decisions: D-23, D-28, D-29, D-46
 mode: single

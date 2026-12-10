@@ -1,14 +1,19 @@
 // Command lusql runs SQL from a file, piped stdin or a terminal:
-// `lusql [file]`.
+// `lusql [-data DIR] [-pool PAGES] [-i] [file]`. Without -data the engine
+// lives in memory; with it, the data directory DIR is opened (D-23).
 package main
 
 import (
+	"flag"
 	"fmt"
+	"io"
 	"os"
 
 	"lusql/internal/cli"
 	"lusql/internal/engine"
 )
+
+const usage = "usage: lusql [-data DIR] [-pool PAGES] [-i] [file]"
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -16,14 +21,29 @@ func main() {
 
 // run executes lusql with args and returns the exit code.
 func run(args []string) int {
-	if len(args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: lusql [file]")
+	fs := flag.NewFlagSet("lusql", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	data := fs.String("data", "", "data directory")
+	pool := fs.Int("pool", 256, "buffer pool size in pages")
+	forceREPL := fs.Bool("i", false, "REPL even when stdin isn't a terminal")
+	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(os.Stderr, usage)
 		return 2
 	}
+	dataSet, poolSet := false, false
+	fs.Visit(func(f *flag.Flag) {
+		dataSet = dataSet || f.Name == "data"
+		poolSet = poolSet || f.Name == "pool"
+	})
+	if fs.NArg() > 1 || (poolSet && !dataSet) {
+		fmt.Fprintln(os.Stderr, usage)
+		return 2
+	}
+
 	in := os.Stdin
-	interactive := false
-	if len(args) == 1 {
-		f, err := os.Open(args[0])
+	interactive := *forceREPL
+	if fs.NArg() == 1 {
+		f, err := os.Open(fs.Arg(0))
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "lusql: %v\n", err)
 			return 1
@@ -36,11 +56,29 @@ func run(args []string) int {
 			fmt.Fprintf(os.Stderr, "lusql: %v\n", err)
 			return 1
 		}
-		interactive = fi.Mode()&os.ModeCharDevice != 0
+		interactive = interactive || fi.Mode()&os.ModeCharDevice != 0
 	}
-	if err := cli.Run(engine.New(), in, os.Stdout, interactive); err != nil {
+
+	e := engine.New()
+	if dataSet {
+		var err error
+		e, err = engine.Open(*data, engine.Options{PoolFrames: *pool})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "lusql: %v\n", err)
+			return 1
+		}
+	}
+	code := 0
+	if err := cli.Run(e, in, os.Stdout, interactive); err != nil {
 		fmt.Fprintf(os.Stderr, "lusql: %v\n", err)
-		return 1
+		code = 1
 	}
-	return 0
+	if e.Stopped() != nil {
+		code = 1
+	}
+	if err := e.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "lusql: %v\n", err)
+		code = 1
+	}
+	return code
 }
