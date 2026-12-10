@@ -2923,7 +2923,7 @@ the server (the harness part is done interactively, not by these steps).
   boundary); streaming rows.
 
 ## Step 70: A directory lock on Open, released by Close, a stop or the process's death
-status: todo
+status: done
 depends: 69
 decisions: D-47, D-46, D-29
 mode: single

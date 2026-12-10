@@ -30,7 +30,10 @@ type Options struct {
 }
 
 // Open returns an engine on the data directory dir, creating it if it is
-// missing and writing an empty catalog if it has none (D-23); a directory
+// missing and writing an empty catalog if it has none (D-23). Right after
+// creating dir, before touching anything in it, it takes an exclusive lock
+// on dir (D-47), held until Close or a stop; a dir another engine holds is
+// a *dberr.ExecError `database is locked: <dir>`. A directory
 // without a catalog that holds a `.heap`, `.idx` or `wal` file is a
 // *dberr.ExecError holding `missing catalog` instead. It deletes
 // `catalog.tmp`, loads the catalog, opens each table's heap file and the
@@ -38,7 +41,7 @@ type Options struct {
 // holds one (D-28), deletes every `.heap` and `.idx` file the catalog
 // doesn't reference, then counts each table's rows and rebuilds each index
 // in a new scratch file from its table's rows (D-40). Other files are left
-// alone. On any error it closes what it opened.
+// alone. On any error it closes what it opened, releasing the lock.
 func Open(dir string, opts Options) (*Engine, error) {
 	frames := opts.PoolFrames
 	if frames == 0 {
@@ -48,11 +51,18 @@ func Open(dir string, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, storageErr(err)
 	}
-	e, err := load(dir, pool)
+	lock, err := lockDir(dir)
 	if err != nil {
 		_ = pool.Close()
 		return nil, err
 	}
+	e, err := load(dir, pool)
+	if err != nil {
+		_ = pool.Close()
+		_ = lock.Close()
+		return nil, err
+	}
+	e.lock = lock
 	e.hook = opts.Hook
 	return e, nil
 }

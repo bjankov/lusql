@@ -4,6 +4,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 
 	"lusql/internal/ast"
@@ -68,6 +69,9 @@ type Engine struct {
 	// runs.
 	stopErr error
 	closed  bool
+	// lock is the data directory, open and flocked while Open's engine
+	// holds it (D-47); nil for New, and once a stop or Close releases it.
+	lock *os.File
 }
 
 // New returns an empty engine.
@@ -90,7 +94,8 @@ func errClosed() error {
 
 // Close closes the engine's pool and log. Afterwards every statement that
 // parses, Table, RowCount and IndexLookup return `exec error: engine
-// closed`; Close again returns nil. On a stopped engine Close writes
+// closed`; Close again returns nil. It releases the directory lock if a
+// stop hasn't already (D-47). On a stopped engine Close writes
 // nothing (neither does a running one) and returns nil whatever closing the
 // files gives, since the stop has already been reported.
 func (e *Engine) Close() error {
@@ -100,7 +105,7 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
-	err := errors.Join(e.pool.Close(), e.log.Close())
+	err := errors.Join(e.pool.Close(), e.log.Close(), e.unlock())
 	if e.stopErr != nil {
 		return nil
 	}

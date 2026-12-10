@@ -52,8 +52,12 @@ func (e *Engine) point(name string) error {
 
 // stop stops the engine because of cause, an error from the protocol's
 // first file change on (D-29), and returns the statement's error: a
-// *dberr.ExecError wrapping cause. The caller holds the write lock.
+// *dberr.ExecError wrapping cause. It releases the directory lock at once,
+// since a stopped engine writes nothing more (D-47); an error closing it is
+// dropped, as the stop is already the statement's error. The caller holds
+// the write lock.
 func (e *Engine) stop(cause error) error {
+	_ = e.unlock()
 	e.stopErr = fmt.Errorf("%w: %w", &dberr.ExecError{Msg: "engine stopped"}, cause)
 	return e.stopErr
 }
