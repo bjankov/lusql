@@ -2873,13 +2873,13 @@ unspecified:
 - How a stopped engine's exit 1 is tested (no hook is reachable through the CLI)
 
 ## Step 69: Bounded memory with a tiny pool and a large dataset, and the Phase 7 checkpoint
-status: blocked
+status: todo
 depends: 68
-decisions: D-32, D-25, D-27, D-09
+decisions: D-32, D-25, D-27, D-09, D-17, D-40
 mode: checkpoint
 goal: Show that a dataset many times the pool's size runs on PoolFrames 8 with bounded memory, and rerun the Phase 4–6 golden files and the battery on a disk engine.
-notes: Follow the Phase 7 conventions (bounded memory bullet). Tests only. Memory is measured as the Go heap in use after runtime.GC. Results are held in memory (documented limitation), so the memory lines use selective queries and counts by RowCount, not full SELECTs.
-files: internal/engine/phase7_test.go, internal/cli/persist_golden_test.go
+notes: Follow the Phase 7 conventions (bounded memory bullet). Tests only, apart from the one code change decided below. Memory is measured as the Go heap in use after runtime.GC. Results are held in memory (documented limitation), so the memory lines use selective queries and counts by RowCount, not full SELECTs. Decided 2026-12-10 (the first run of this step found it): planning an insert must not read every heap page. Today pick reads pages 0..count-1 for every planned insert and a batch keeps a directory copy of each, so a large load is quadratic in time and holds memory proportional to the table. The heap keeps an in-memory free-space map instead (D-17; derived state, D-40: built when the heap is opened or created, kept up to date by its changes, never persisted): the pages that have a deleted slot, and the last slotted page. pick's choice stays exactly as defined (the lowest slotted page with a deleted slot and room for the cell, else the last slotted page if it has room, else a new page), but it reads only those candidate pages. This is the one code change in this step, in internal/storage; every other test stays as it is.
+files: internal/engine/phase7_test.go, internal/cli/persist_golden_test.go, internal/storage/heap.go, internal/storage/batch.go, internal/storage/heap_open.go
 interface:
 - (no new exported names)
 acceptance:
@@ -2887,10 +2887,11 @@ acceptance:
 - WHEN selective SELECTs (an index scan and a seq scan with a filter) run on that data after Close and Open, their results SHALL be exact, and running the seq scan again SHALL count new Misses (the table doesn't stay resident)
 - WHEN every Phase 4–6 golden script runs on a disk engine (PoolFrames 8) instead of engine.New, the output SHALL equal its `.out` file, also when the engine is Closed and reopened between every pair of statements
 - WHEN the battery golden file runs on a disk engine, the output SHALL equal `battery.out`
+- WHEN one single-row INSERT runs on a reopened disk engine (PoolFrames 8) on a table of about 2000 heap pages with no deleted rows, and on a table of about 10 pages, PoolStats Hits + Misses SHALL grow by the same amount for both
 acceptance command: go test -race -count=1 ./internal/engine ./internal/cli
 out of scope:
 - The cgroup demo (a documented command in docs/LIMITATIONS.md the user runs)
-fix budget: 2
+fix budget: 3
 models: default
 
 ## Phase 8 conventions
