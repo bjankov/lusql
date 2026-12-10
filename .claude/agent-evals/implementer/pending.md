@@ -277,3 +277,54 @@ ok  	lusql/internal/wal	0.396s
 FAIL
 ```
 ````
+
+## Case auto-s72-implementer-r1: step 72, verifier rejected: QUESTION: internal/engine/engine.go:196: on a Closed read-onl
+**Source:** step 72, implementer-r1, blocked: verifier rejected: QUESTION: internal/engine/engine.go:196: on a Closed read-only engine a write returns `read-only database`; acceptance 7 says statements return `engine closed`, line 5 says read-only first; QUESTION: internal/engine/engine.go:201: `.exit;` runs on a read-only engine; notes refuse 
+**Base:** b7dde632ebe530f21869e30c5dcbccaeb5ff1be2
+**Fixtures:** .work/step-72/
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** verifier rejected: QUESTION: internal/engine/engine.go:196: on a Closed read-only engine a write returns `read-only database`; acceptance 7 says statements return `engine closed`, line 5 says read-only first; QUESTION: internal/engine/engine.go:201: `.exit;` runs on a read-only engine; notes refuse 
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 72: engine.OpenReadOnly: a database opened without changing a byte of it
+status: todo
+depends: 71
+decisions: D-47, D-48, D-40, D-46, D-41
+mode: single
+goal: Open a data directory read-only under a shared lock, refusing one that needs recovery, with indexes rebuilt in a private temporary directory and every writing statement refused.
+notes: Follow the Phase 8 conventions. OpenReadOnly(dir, opts): takes LOCK_SH|LOCK_NB on dir (D-47; held → the `database is locked` error); refuses with a *dberr.ExecError whose text is `exec error: needs recovery: <reason>; open it once with lusql` when dir is missing, has no `catalog`, has a `catalog.tmp`, has a `wal` holding a committed statement (wal.Committed), or has a `.heap` or `.idx` file the catalog doesn't reference. A missing `wal` is fine. It loads the catalog (catalog.Load), opens a read-only pool with a scratch directory from os.MkdirTemp, opens each heap, counts rows and rebuilds each index there (as Open does), and never opens `wal` for writing. Close removes the scratch directory and releases the lock. Every statement other than SELECT and `.plan` returns a *dberr.ExecError `exec error: read-only database` before it touches anything (bind errors included: the check comes first). Options.Hook is ignored. Errors from Open's other checks (corrupt pages, unsupported version, corrupt catalog) are returned as Open returns them.
+files: internal/engine/open.go, internal/engine/readonly.go, internal/engine/engine.go, internal/engine/ddl.go, internal/engine/insert.go, internal/engine/update.go, internal/engine/delete.go
+interface:
+- internal/engine: func OpenReadOnly(dir string, opts Options) (*Engine, error)
+acceptance:
+- WHEN a directory written and Closed by engine.Open (three tables, hash and B+ tree indexes, NULLs, a 1 MiB TEXT) is opened with OpenReadOnly, every SELECT, `.plan`, RowCount and IndexLookup SHALL give what the writing engine gave, and after Close every file in dir SHALL be byte-identical with the same mode and modification time, and dir SHALL hold no new file
+- WHEN two OpenReadOnly engines have dir open, both SHALL work; WHILE either has it open, engine.Open of dir SHALL be refused with `database is locked`; WHILE engine.Open has it open, OpenReadOnly SHALL be refused the same way
+- WHEN dir is missing, has no `catalog`, has a `catalog.tmp`, has an orphan `.heap` or `.idx` file, or has a `wal` with a committed statement (left by a hook stop at dml-committed, dml-applied or dml-flushed), OpenReadOnly SHALL return a *dberr.ExecError whose text starts `exec error: needs recovery:` and dir SHALL be byte-identical; after engine.Open and Close of dir, OpenReadOnly SHALL succeed and give the recovered state
+- WHEN `wal` holds only an uncommitted or torn statement (a stop at dml-appended), OpenReadOnly SHALL succeed, give the state before that statement, and leave `wal` byte-identical
+- WHEN any INSERT, UPDATE, DELETE, CREATE TABLE, DROP TABLE, ALTER TABLE or CREATE INDEX runs on a read-only engine, including one naming a missing table, it SHALL return `exec error: read-only database`, and a script mixing them with SELECTs SHALL run its SELECTs normally
+- WHEN a read-only engine has PoolFrames 8 and a 100-page table is scanned twice, the results SHALL be exact, Evictions SHALL be positive and Writes SHALL count only scratch writes (none for heap files)
+- WHEN a read-only engine is Closed, its scratch directory SHALL be gone, a second Close SHALL return nil, and statements SHALL return `exec error: engine closed`
+- WHEN dir has a corrupt heap page or an unsupported catalog version, OpenReadOnly SHALL return the error Open returns for it, and no scratch directory SHALL remain
+- WHEN 8 goroutines run SELECTs on one read-only engine, the race detector SHALL report nothing and every result SHALL be exact
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Query cancellation and limits (Step 73)
+- Recovering a directory: OpenReadOnly never repairs (D-48)
+fix budget: 4
+models: default
+unspecified:
+- The `<reason>` text inside the needs-recovery error
+- Which check OpenReadOnly makes first when a directory needs recovery for more than one reason
+- Where os.MkdirTemp puts the scratch directory
+
+Tests for it are listed in .work/step-72/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-72/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a test contradicts the step, make every other test pass and list each wrong test (name, file:line, the acceptance line it contradicts) in .work/step-72/test-bugs.md: the test-writer will fix or defend it. If a signature contradicts the step, or you are blocked, write .work/step-72/questions.md and stop. If .work/step-72/test-fixes.md exists, read it first: a REJECTED claim means the test stands and your code must change.
+
+The gate currently fails. Output:
+```
+# lusql/internal/engine_test
+# [lusql/internal/engine_test]
+vet: internal/engine/readonly_test.go:44:19: undefined: engine.OpenReadOnly
+```
+````
