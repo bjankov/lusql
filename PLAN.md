@@ -2749,12 +2749,12 @@ unspecified:
 - Open of a directory that has files but no `catalog`, or a `catalog.tmp` (Steps 66–67)
 
 ## Step 65: The WAL on disk, a stop hook, and replay at startup
-status: blocked
+status: todo
 depends: 64
 decisions: D-28, D-09, D-27, D-29, D-40, D-46
 mode: single
 goal: Log DML to the file `wal` with LSNs, stop the engine at named points or on any error after COMMIT, and on the next Open replay the committed statement so the data is exactly the statement's before or after state.
-notes: Follow the Phase 7 conventions (WAL, statement protocol, startup, errors and crash testing bullets; crash point names and the stop rule decided 2026-12-10). Open opens `<dir>/wal` (creating it). Each record carries the table's lowercase name. DML applies each committed record with Heap.ApplyAt at the record's LSN. The hook, if set, is called with `dml-appended` (records appended, before COMMIT), `dml-committed` (COMMIT fsynced, before the first apply), `dml-applied` (after each record and its index maintenance), `dml-flushed` (heap forced, before Truncate) and `dml-truncated` (before the statement returns). A failed statement (parse, bind, type, key check) calls no hook after its error. A non-nil hook error stops the engine at that point: the statement returns a *dberr.ExecError wrapping the hook's error (errors.Is finds it), and so does any error from COMMIT on. After a stop, every statement that parses, Table, RowCount and IndexLookup return `exec error: engine stopped: an earlier write failed`; Stopped returns the stopping error (nil while running); Close closes the files, writes nothing and returns nil. At Open, after the heaps are opened: if the log holds a committed statement, apply each record with ApplyAt to the heap its Table names, FlushFile those heaps and Truncate the log; then rebuild indexes and row counts. Outcome: stopped at `dml-appended`, the reopened data is the before state; at any later point, the after state.
+notes: Follow the Phase 7 conventions (WAL, statement protocol, startup, errors and crash testing bullets; crash point names and the stop rule decided 2026-12-10). Open opens `<dir>/wal` (creating it), so from this step on every data directory holds `wal` after Open (decided 2026-12-10, the test-writer found Step 64's exact file lists; see supersedes). Each record carries the table's lowercase name. DML applies each committed record with Heap.ApplyAt at the record's LSN. The hook, if set, is called with `dml-appended` (records appended, before COMMIT), `dml-committed` (COMMIT fsynced, before the first apply), `dml-applied` (after each record and its index maintenance), `dml-flushed` (heap forced, before Truncate) and `dml-truncated` (before the statement returns). A failed statement (parse, bind, type, key check) calls no hook after its error. A non-nil hook error stops the engine at that point: the statement returns a *dberr.ExecError wrapping the hook's error (errors.Is finds it), and so does any error from COMMIT on. After a stop, every statement that parses, Table, RowCount and IndexLookup return `exec error: engine stopped: an earlier write failed`; Stopped returns the stopping error (nil while running); Close closes the files, writes nothing and returns nil. At Open, after the heaps are opened: if the log holds a committed statement, apply each record with ApplyAt to the heap its Table names, FlushFile those heaps and Truncate the log; then rebuild indexes and row counts. Outcome: stopped at `dml-appended`, the reopened data is the before state; at any later point, the after state.
 files: internal/engine/engine.go, internal/engine/open.go, internal/engine/apply.go, internal/engine/stop.go
 interface:
 - internal/engine: type Options struct { PoolFrames int; Hook func(point string) error }
@@ -2775,6 +2775,9 @@ out of scope:
 - Bad files at startup (Step 67)
 fix budget: 4
 models: default
+supersedes:
+- internal/engine/open_test.go: TestOpenEmptyDatabaseTwice expects the files {catalog} after Open, Close, Open; it SHALL be {catalog, wal} (decided 2026-12-10)
+- internal/engine/open_test.go: TestOpenDropTableRemovesFiles expects {catalog, t2.heap, t2.t2_id.idx} after DROP TABLE T1 and after DROP TABLE IF EXISTS t1; each SHALL be {catalog, wal, t2.heap, t2.t2_id.idx} (decided 2026-12-10)
 unspecified:
 - The text of a statement's error when the hook stops it, beyond wrapping the hook's error
 - Which points a DML statement that changes no row calls
