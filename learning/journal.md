@@ -162,3 +162,6 @@ Retrospective after step 58: lessons updated to 3e9a27b5: added none, removed no
 ## 2026-12-10 11:55
 Lessons update 3e9a27b5 was kept: penalty 1.14 per step over steps 59–64 with it, vs 1.60 over steps 56–58 before (lower is better).
 - **For you:** lesson L9 (test-writer) has been kept through 3 evaluations. Consider moving it into .claude/agents/test-writer.md: For each page/node capacity rule, also pick a fixed key size per key type (e.g. TEXT 50) whose cells fill the page to the byte and test that exact fill in round 0 where the step defines its outcome; INTEGER-only sizes may never hit it.
+
+## 2026-12-10 11:56
+Retrospective after step 64: lessons unchanged.
