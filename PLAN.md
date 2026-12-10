@@ -2679,7 +2679,7 @@ unspecified:
 - When exactly Append's bytes reach the file (at once or in buffered chunks of bounded size), so long as the memory line holds
 
 ## Step 63: The catalog file: encode, decode, checksum and atomic replace
-status: todo
+status: done
 depends: 62
 decisions: D-30, D-29, D-24, D-46, D-43
 mode: single
