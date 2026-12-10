@@ -44,8 +44,9 @@ type Result struct {
 }
 
 // Engine is one database: a catalog, one heap per table and one structure
-// per index in an in-memory pool, each table's live row count and the statement log, guarded by one
-// engine-wide read/write lock (D-41).
+// per index in its pool (in memory for New, on disk for Open), each table's
+// live row count and the statement log, guarded by one engine-wide
+// read/write lock (D-41).
 type Engine struct {
 	mu    sync.RWMutex
 	cat   *catalog.Catalog
@@ -58,6 +59,10 @@ type Engine struct {
 	// changes applied after COMMIT (D-09 step 4), never persisted.
 	counts map[storage.FileID]int
 	log    *wal.Log
+	// save makes a DDL statement's new catalog durable before the engine
+	// keeps it (D-30); New's does nothing.
+	save   func(*catalog.Catalog) error
+	closed bool
 }
 
 // New returns an empty engine.
@@ -69,7 +74,37 @@ func New() *Engine {
 		indexes: map[string]structure{},
 		counts:  map[storage.FileID]int{},
 		log:     wal.NewMem(),
+		save:    func(*catalog.Catalog) error { return nil },
 	}
+}
+
+// errClosed is what every call on a closed engine returns.
+func errClosed() error {
+	return &dberr.ExecError{Msg: "engine closed"}
+}
+
+// Close closes the engine's pool and log. Afterwards every statement that
+// parses, Table, RowCount and IndexLookup return `exec error: engine
+// closed`; Close again returns nil.
+func (e *Engine) Close() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return nil
+	}
+	e.closed = true
+	return errors.Join(e.pool.Close(), e.log.Close())
+}
+
+// PoolStats returns the counters of the engine's pool (D-25).
+func (e *Engine) PoolStats() storage.PoolStats {
+	return e.pool.Stats()
+}
+
+// ResidentPages returns how many pages of the engine's files on disk are in
+// a frame now.
+func (e *Engine) ResidentPages() int {
+	return e.pool.ResidentPages()
 }
 
 // Execute parses sql as a script and runs its statements in order, each
@@ -97,6 +132,9 @@ func (e *Engine) Execute(sql string) []Result {
 func (e *Engine) Table(name string) (catalog.Table, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.closed {
+		return catalog.Table{}, errClosed()
+	}
 	return e.cat.Table(name)
 }
 
@@ -106,6 +144,9 @@ func (e *Engine) Table(name string) (catalog.Table, error) {
 func (e *Engine) RowCount(table string) (int, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.closed {
+		return 0, errClosed()
+	}
 	_, heap, err := e.table(table)
 	if err != nil {
 		return 0, err
@@ -118,52 +159,75 @@ func (e *Engine) RowCount(table string) (int, error) {
 }
 
 // run executes one parsed statement under the engine lock: a read lock for
-// SELECT and .plan, a write lock for everything else (D-41).
+// SELECT and .plan, a write lock for everything else (D-41). On a closed
+// engine it returns the statement's Tag with the closed error.
 func (e *Engine) run(stmt ast.Statement) Result {
+	tag := tagOf(stmt)
+	switch tag {
+	case TagSelect, TagPlan:
+		e.mu.RLock()
+		defer e.mu.RUnlock()
+	case TagCreateTable, TagDropTable, TagAlterTable, TagCreateIndex, TagInsert, TagUpdate, TagDelete, TagExit:
+		e.mu.Lock()
+		defer e.mu.Unlock()
+	default:
+		return Result{Tag: tag, Err: &dberr.ExecError{Msg: fmt.Sprintf("run: unhandled tag %v", tag)}}
+	}
+	if e.closed {
+		return Result{Tag: tag, Err: errClosed()}
+	}
 	switch s := stmt.(type) {
 	case ast.CreateTable:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return Result{Tag: TagCreateTable, Err: e.createTable(s)}
+		return Result{Tag: tag, Err: e.createTable(s)}
 	case ast.DropTable:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return Result{Tag: TagDropTable, Err: e.dropTable(s)}
+		return Result{Tag: tag, Err: e.dropTable(s)}
 	case ast.AddColumn:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return Result{Tag: TagAlterTable, Err: e.addColumn(s)}
+		return Result{Tag: tag, Err: e.addColumn(s)}
 	case ast.CreateIndex:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return Result{Tag: TagCreateIndex, Err: e.createIndex(s)}
+		return Result{Tag: tag, Err: e.createIndex(s)}
 	case ast.Insert:
-		e.mu.Lock()
-		defer e.mu.Unlock()
 		n, err := e.insert(s)
-		return Result{Tag: TagInsert, Count: n, Err: err}
+		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Update:
-		e.mu.Lock()
-		defer e.mu.Unlock()
 		n, err := e.update(s)
-		return Result{Tag: TagUpdate, Count: n, Err: err}
+		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Delete:
-		e.mu.Lock()
-		defer e.mu.Unlock()
 		n, err := e.deleteRows(s)
-		return Result{Tag: TagDelete, Count: n, Err: err}
+		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Select:
-		e.mu.RLock()
-		defer e.mu.RUnlock()
 		return e.selectRows(s)
 	case ast.Plan:
-		e.mu.RLock()
-		defer e.mu.RUnlock()
 		return e.planSelect(s.Select)
 	case ast.Exit:
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		return Result{Tag: TagExit}
+		return Result{Tag: tag}
+	default:
+		panic(fmt.Sprintf("unhandled node %T", s))
+	}
+}
+
+// tagOf returns the Tag of a parsed statement's kind.
+func tagOf(stmt ast.Statement) Tag {
+	switch s := stmt.(type) {
+	case ast.CreateTable:
+		return TagCreateTable
+	case ast.DropTable:
+		return TagDropTable
+	case ast.AddColumn:
+		return TagAlterTable
+	case ast.CreateIndex:
+		return TagCreateIndex
+	case ast.Insert:
+		return TagInsert
+	case ast.Update:
+		return TagUpdate
+	case ast.Delete:
+		return TagDelete
+	case ast.Select:
+		return TagSelect
+	case ast.Plan:
+		return TagPlan
+	case ast.Exit:
+		return TagExit
 	default:
 		panic(fmt.Sprintf("unhandled node %T", s))
 	}

@@ -119,8 +119,11 @@ func catalogMethod(m ast.IndexMethod) (catalog.IndexMethod, error) {
 }
 
 // createIndex binds the table, the column and the name, in that order, then
-// builds the structure from the table's rows and records the definition. The
-// caller holds the write lock. On error nothing is left behind.
+// creates the index's scratch file, fills it from the table's rows, and
+// saves and keeps a copy of the catalog holding the definition (Phase 7
+// statement protocol: the catalog names the index only once it is built).
+// The caller holds the write lock. If creating or filling fails, the file is
+// dropped and nothing changes.
 func (e *Engine) createIndex(s ast.CreateIndex) error {
 	method, err := catalogMethod(s.Method)
 	if err != nil {
@@ -137,7 +140,14 @@ func (e *Engine) createIndex(s ast.CreateIndex) error {
 		// stores nothing.
 		return e.cat.CreateIndex(def)
 	}
-	st, err := e.newStructure(def, t.Columns[pos].Type)
+	cat, err := e.catalogCopy()
+	if err != nil {
+		return err
+	}
+	if err := cat.CreateIndex(def); err != nil {
+		return err
+	}
+	st, err := e.newStructure(t.Name, def, t.Columns[pos].Type)
 	if err != nil {
 		return err
 	}
@@ -145,10 +155,10 @@ func (e *Engine) createIndex(s ast.CreateIndex) error {
 		_ = e.pool.DropFile(st.file())
 		return err
 	}
-	if err := e.cat.CreateIndex(def); err != nil {
-		_ = e.pool.DropFile(st.file())
+	if err := e.save(cat); err != nil {
 		return err
 	}
+	e.cat = cat
 	e.indexes[s.Name] = st
 	return nil
 }
@@ -200,17 +210,34 @@ func (e *Engine) nameTaken(name string) bool {
 	return tableErr == nil || indexErr == nil
 }
 
-// newStructure creates an empty structure for def in a new pool file.
-func (e *Engine) newStructure(def catalog.Index, kind value.Kind) (structure, error) {
+// newStructure creates an empty structure for def, an index of the
+// lowercase table with a lowercase name, in its scratch file
+// `<table>.<index>.idx`, created or truncated. If the structure can't be laid
+// out the file is dropped.
+func (e *Engine) newStructure(table string, def catalog.Index, kind value.Kind) (structure, error) {
+	f, err := e.pool.CreateNamed(indexFile(table, def.Name), storage.Scratch)
+	if err != nil {
+		return nil, storageErr(err)
+	}
+	st, err := e.layOut(def, f, kind)
+	if err != nil {
+		_ = e.pool.DropFile(f)
+		return nil, storageErr(err)
+	}
+	return st, nil
+}
+
+// layOut lays out an empty structure for def in the empty file f.
+func (e *Engine) layOut(def catalog.Index, f storage.FileID, kind value.Kind) (structure, error) {
 	switch def.Method {
 	case catalog.IndexHash:
-		h, err := index.NewHash(e.pool)
+		h, err := index.NewHashIn(e.pool, f)
 		if err != nil {
 			return nil, err
 		}
 		return hashIndex{h}, nil
 	case catalog.IndexBTree:
-		t, err := index.NewBTree(e.pool, kind)
+		t, err := index.NewBTreeIn(e.pool, f, kind)
 		if err != nil {
 			return nil, err
 		}
@@ -241,21 +268,17 @@ func (e *Engine) fill(st structure, heap *storage.Heap, cols []value.Kind, pos i
 	}
 }
 
-// dropIndexes drops the structures of the table's indexes and their pool
-// files. The caller holds the write lock and drops the definitions with the
-// table.
-func (e *Engine) dropIndexes(table string) error {
-	ixs, err := e.cat.Indexes(table)
-	if err != nil {
-		return err
-	}
+// dropIndexes drops the structures of ixs, a dropped table's indexes, and
+// their pool files. The caller holds the write lock; the definitions went
+// with the table.
+func (e *Engine) dropIndexes(ixs []catalog.Index) error {
 	for _, ix := range ixs {
 		st, ok := e.indexes[ix.Name]
 		if !ok {
 			return &dberr.ExecError{Msg: fmt.Sprintf("index %q has no structure", ix.Name)}
 		}
 		if err := e.pool.DropFile(st.file()); err != nil {
-			return err
+			return storageErr(err)
 		}
 		delete(e.indexes, ix.Name)
 	}
@@ -270,6 +293,9 @@ func (e *Engine) dropIndexes(table string) error {
 func (e *Engine) IndexLookup(name string, key value.Value) ([][]value.Value, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
+	if e.closed {
+		return nil, errClosed()
+	}
 	ix, err := e.cat.Index(name)
 	if err != nil {
 		return nil, err

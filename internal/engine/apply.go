@@ -11,7 +11,7 @@ import (
 // commit ends a statement whose changes are all planned and logged (D-09
 // steps 3 and 4): it commits the log and the batch, then applies each
 // committed record, read back from the log, to heap and to ixs, the table's
-// indexes, and truncates the log. Rows are applied only from the log's
+// indexes, forces the heap's file (D-27) and truncates the log. Rows are applied only from the log's
 // records, never from values held in memory. cols are the table's column
 // kinds. The caller holds the write lock.
 func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch, cols []value.Kind, ixs []tableIndex) error {
@@ -43,6 +43,9 @@ func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch, cols []value.K
 		if err := e.apply(heap, cols, ixs, change); err != nil {
 			return err
 		}
+	}
+	if err := e.pool.FlushFile(heap.File()); err != nil {
+		return storageErr(err)
 	}
 	return e.log.Truncate()
 }

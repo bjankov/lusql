@@ -256,6 +256,14 @@ func (p *Pool) Resident(f FileID, id PageID) bool {
 	return err == nil && pg.data != nil
 }
 
+// ResidentPages returns how many pages of files on disk are in a frame now,
+// pinned or not.
+func (p *Pool) ResidentPages() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.lru.n
+}
+
 // pin counts a new pin and wraps it in a handle; the caller holds p.mu.
 func (p *Pool) pin(pf *poolFile, pg *poolPage, id PageID) *Handle {
 	pf.pins++

@@ -2711,7 +2711,7 @@ unspecified:
 - What Decode returns for bytes that pass the CRC but don't encode a valid catalog (a *dberr.ExecError or a catalog; tests can't build such bytes without the layout)
 
 ## Step 64: engine.Open and Close on a data directory: named files, statement-end force and the startup rebuild
-status: todo
+status: done
 depends: 63
 decisions: D-23, D-27, D-29, D-30, D-40, D-25, D-32, D-46, D-41
 mode: single

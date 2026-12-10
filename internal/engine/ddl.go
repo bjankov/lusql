@@ -11,8 +11,10 @@ import (
 )
 
 // createTable resolves every column type, left to right, then adds the table
-// to the catalog and gives it a new, empty heap. The caller holds the write
-// lock. On error nothing changes.
+// to a copy of the catalog, creates its heap file `<table>.heap` (Durable)
+// and saves the copy, which the engine then keeps (Phase 7 statement
+// protocol). The caller holds the write lock. On an error before the heap
+// file exists nothing changes.
 func (e *Engine) createTable(s ast.CreateTable) error {
 	cols := make([]catalog.Column, len(s.Columns))
 	for i, def := range s.Columns {
@@ -22,52 +24,106 @@ func (e *Engine) createTable(s ast.CreateTable) error {
 		}
 		cols[i] = col
 	}
-	if err := e.cat.CreateTable(s.Name, cols); err != nil {
-		return err
-	}
-	heap, err := storage.NewHeap(e.pool)
+	cat, err := e.catalogCopy()
 	if err != nil {
-		_ = e.cat.DropTable(s.Name)
 		return err
 	}
+	if err := cat.CreateTable(s.Name, cols); err != nil {
+		return err
+	}
+	f, err := e.pool.CreateNamed(heapFile(s.Name), storage.Durable)
+	if err != nil {
+		return storageErr(err)
+	}
+	heap, err := storage.OpenHeap(e.pool, f)
+	if err != nil {
+		return storageErr(err)
+	}
+	if err := e.save(cat); err != nil {
+		return err
+	}
+	e.cat = cat
 	e.heaps[s.Name] = heap
-	e.counts[heap.File()] = 0
+	e.counts[f] = 0
 	return nil
 }
 
-// dropTable drops the table's indexes and their pool files, its heap file and
-// its row count, then the table with its index definitions. With IF EXISTS a
-// missing table is not an error. The caller holds the write lock.
+// dropTable saves a copy of the catalog without the table and its index
+// definitions, keeps it, then drops the table's heap file and its index
+// files (Phase 7 statement protocol). With IF EXISTS a missing table is not
+// an error. The caller holds the write lock.
 func (e *Engine) dropTable(s ast.DropTable) error {
-	if _, err := e.cat.Table(s.Name); err != nil {
+	t, err := e.cat.Table(s.Name)
+	if err != nil {
 		if s.IfExists {
 			return nil
 		}
 		return err
 	}
-	heap, ok := e.heaps[s.Name]
+	heap, ok := e.heaps[t.Name]
 	if !ok {
-		return &dberr.ExecError{Msg: fmt.Sprintf("table %q has no heap", s.Name)}
+		return &dberr.ExecError{Msg: fmt.Sprintf("table %q has no heap", t.Name)}
 	}
-	if err := e.dropIndexes(s.Name); err != nil {
+	ixs, err := e.cat.Indexes(t.Name)
+	if err != nil {
 		return err
 	}
+	cat, err := e.catalogCopy()
+	if err != nil {
+		return err
+	}
+	if err := cat.DropTable(t.Name); err != nil {
+		return err
+	}
+	if err := e.save(cat); err != nil {
+		return err
+	}
+	e.cat = cat
 	if err := e.pool.DropFile(heap.File()); err != nil {
-		return err
+		return storageErr(err)
 	}
-	delete(e.heaps, s.Name)
+	delete(e.heaps, t.Name)
 	delete(e.counts, heap.File())
-	return e.cat.DropTable(s.Name)
+	return e.dropIndexes(ixs)
 }
 
-// addColumn resolves the column's type, then appends it to the table. Stored
-// rows are not rewritten (D-18). The caller holds the write lock.
+// addColumn resolves the column's type, appends it to the table in a copy of
+// the catalog, saves the copy and keeps it. Stored rows are not rewritten
+// (D-18). The caller holds the write lock.
 func (e *Engine) addColumn(s ast.AddColumn) error {
 	col, err := resolveColumn(s.Column)
 	if err != nil {
 		return err
 	}
-	return e.cat.AddColumn(s.Table, col)
+	cat, err := e.catalogCopy()
+	if err != nil {
+		return err
+	}
+	if err := cat.AddColumn(s.Table, col); err != nil {
+		return err
+	}
+	if err := e.save(cat); err != nil {
+		return err
+	}
+	e.cat = cat
+	return nil
+}
+
+// catalogCopy returns a copy of the catalog for a DDL statement to change,
+// made through the catalog file encoding.
+func (e *Engine) catalogCopy() (*catalog.Catalog, error) {
+	return catalog.Decode(e.cat.Encode())
+}
+
+// heapFile names the lowercase table's heap file (D-23).
+func heapFile(table string) string {
+	return table + ".heap"
+}
+
+// indexFile names the scratch file of the lowercase index on the lowercase
+// table (D-23).
+func indexFile(table, index string) string {
+	return table + "." + index + ".idx"
 }
 
 // resolveColumn maps a column definition's type name to its Kind (D-04).
