@@ -194,3 +194,6 @@ Retrospective after step 69: proposed lessons rejected by evals, lessons unchang
 
 ## 2026-12-10 21:03
 Evals: test-writer: 6/6 pass (prompt or lessons changed).
+
+## 2026-12-10 22:47
+- **For you:** step 73 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-73/questions.md).
