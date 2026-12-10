@@ -66,14 +66,41 @@ type Bound struct {
 // NewBTree creates an empty B+ tree for keys of the given kind in a new file
 // of p: a meta page and an empty root leaf.
 func NewBTree(p *storage.Pool, kind value.Kind) (*BTree, error) {
+	if err := checkKind(kind); err != nil {
+		return nil, err
+	}
+	return newBTree(p, p.CreateFile(), kind)
+}
+
+// NewBTreeIn creates an empty B+ tree for keys of the given kind in file f
+// of p, which must exist and hold no pages; otherwise it returns an
+// ExecError and leaves f as it was.
+func NewBTreeIn(p *storage.Pool, f storage.FileID, kind value.Kind) (*BTree, error) {
+	if err := checkKind(kind); err != nil {
+		return nil, err
+	}
+	if err := checkEmpty(p, f); err != nil {
+		return nil, fmt.Errorf("btree create: %w", err)
+	}
+	return newBTree(p, f, kind)
+}
+
+// checkKind returns an ExecError unless a tree can index keys of kind.
+func checkKind(kind value.Kind) error {
 	switch kind {
 	case value.KindInt, value.KindText, value.KindBool:
 	case value.KindNull:
-		return nil, &dberr.ExecError{Msg: "btree: cannot index kind NULL"}
+		return &dberr.ExecError{Msg: "btree: cannot index kind NULL"}
 	default:
-		return nil, &dberr.ExecError{Msg: fmt.Sprintf("btree: unhandled kind %v", kind)}
+		return &dberr.ExecError{Msg: fmt.Sprintf("btree: unhandled kind %v", kind)}
 	}
-	t := &BTree{pool: p, file: p.CreateFile(), kind: kind}
+	return nil
+}
+
+// newBTree lays out an empty tree in the empty file f: a meta page and an
+// empty root leaf.
+func newBTree(p *storage.Pool, f storage.FileID, kind value.Kind) (*BTree, error) {
+	t := &BTree{pool: p, file: f, kind: kind}
 	meta, err := p.Allocate(t.file) // btreeMeta, with an empty free list
 	if err != nil {
 		return nil, fmt.Errorf("btree create: %w", err)

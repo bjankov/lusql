@@ -2511,7 +2511,7 @@ unspecified:
 - The order of writes and fsyncs inside FlushFile
 
 ## Step 58: Indexes in named scratch files on a bounded pool
-status: todo
+status: done
 depends: 57
 decisions: D-23, D-25, D-26, D-33, D-34, D-36, D-46
 mode: single

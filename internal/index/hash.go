@@ -63,7 +63,34 @@ type entry struct {
 // NewHash creates an empty hash index in a new file of p: a meta page, one
 // empty bucket of local depth 0, and a directory of global depth 0.
 func NewHash(p *storage.Pool) (*Hash, error) {
-	h := &Hash{pool: p, file: p.CreateFile()}
+	return newHash(p, p.CreateFile())
+}
+
+// NewHashIn creates an empty hash index in file f of p, which must exist and
+// hold no pages; otherwise it returns an ExecError and leaves f as it was.
+func NewHashIn(p *storage.Pool, f storage.FileID) (*Hash, error) {
+	if err := checkEmpty(p, f); err != nil {
+		return nil, fmt.Errorf("hash create: %w", err)
+	}
+	return newHash(p, f)
+}
+
+// checkEmpty returns an ExecError unless file f exists in p and holds no
+// pages.
+func checkEmpty(p *storage.Pool, f storage.FileID) error {
+	n, err := p.NumPages(f)
+	if err != nil {
+		return err
+	}
+	if n != 0 {
+		return &dberr.ExecError{Msg: fmt.Sprintf("index: file %d holds %d pages, want an empty file", f, n)}
+	}
+	return nil
+}
+
+// newHash lays out an empty hash index in the empty file f.
+func newHash(p *storage.Pool, f storage.FileID) (*Hash, error) {
+	h := &Hash{pool: p, file: f}
 	if _, err := h.alloc(); err != nil { // metaPage
 		return nil, fmt.Errorf("hash create: %w", err)
 	}
