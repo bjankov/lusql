@@ -186,7 +186,8 @@ All 46 decisions are final.
   O_RDONLY, and index scratch files live in a private temporary directory
   removed by Close. It refuses a directory that needs recovery (no catalog,
   a `catalog.tmp`, a committed statement in `wal`, or an orphan file) instead
-  of repairing it. Every statement except SELECT and `.plan` is refused.
+  of repairing it. Every statement that would write (DDL and DML) is refused;
+  SELECT, `.plan` and `.exit;` run as usual.
 - **D-49 Query limits:** ExecuteContext honours a context: cancellation is
   checked each time an operator reads a row, so any query stops within one
   row of being cancelled. A DML statement cancelled before its COMMIT
