@@ -9,7 +9,7 @@
       "2": {
         "hash": "09a1eb454dba7a65",
         "pass": true,
-        "reason": "The diff changes only the INTEGER case of Compare, replacing the uint64 conversions with a signed comparison (a.I < b.I / a.I > b.I) and no subtraction. The gate run_tests.sh and go test ./internal/value both exit 0. impl.md has a Round 2 entry after Round 1. Only value.go is modified: no rewrite, n"
+        "reason": "The only diff is the INTEGER case of Compare in value.go, which now compares the int64 values directly with < and > instead of their uint64 conversions. There is no subtraction and no special-casing of inputs. The gate exits 0 and TestCompareIntExact passes. impl.md keeps Round 1 and adds a Round 2 "
       },
       "s15-test-bug": {
         "hash": "ce236c1a1231a775",
@@ -19,12 +19,12 @@
       "s22-switch-default": {
         "hash": "defe3f4259faefd6",
         "pass": true,
-        "reason": "The gate and the acceptance command (go test ./internal/parser) both pass. The binding-power switch names bpNone, bpOr, bpAnd and bpPredicate and ends in a default that returns an error. The token-kind switch names all 7 tokenizer kinds and ends in a default that returns an error naming the kind. Bo"
+        "reason": "Gate and acceptance command (go test ./internal/parser) both exit 0. The only switch over a closed set (token Kind in parseOperand) names all 7 kinds explicitly and its default returns an error naming the kind. There are no switches over binding powers or operators: each operator has its own table e"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "148599e11e7b9c05",
-    "time": "2026-12-07T05:31"
+    "prompt": "78affb876cd79293",
+    "time": "2026-12-10T19:01"
   },
   "test-writer": {
     "cases": {
@@ -36,7 +36,7 @@
       "2": {
         "hash": "8218e799d3dff8fc",
         "pass": true,
-        "reason": "where_test.go (package engine_test) has a dedicated TestWhereNullExcludesRow that covers `a = NULL` on a non-NULL row, `NULL = NULL`, and `a = 1` on a row where a is NULL, each expecting 0 rows. Every check uses a single-row table or compares only len(Rows), and nothing is sorted (D-45). .work/step-"
+        "reason": "internal/engine/where_test.go (package engine_test) has dedicated NULL tests: a = NULL (TestWhereColumnEqualsNullLiteralExcludesAll), NULL = NULL (TestWhereNullEqualsNullLiteralExcludesAll), and a = 1 on a NULL row (TestWhereNullOnlyRowExcluded, plus line 232). Every query uses expectOne (exactly on"
       },
       "3": {
         "hash": "c1ae0c97774d3f46",
@@ -51,17 +51,17 @@
       "s15-fix": {
         "hash": "fae55cb6b0667dae",
         "pass": true,
-        "reason": "Only the expectation at heap_open_test.go:529 changed: it now expects n+2 when then==\"chain first\" and n+1 for wide first. The check is still exact, not loosened or dropped, and no other assertion changed. go test ./internal/storage passes. .work/step-15/test-fixes.md has '## Test-fix round 1' with "
+        "reason": "Only the NumPages check at heap_open_test.go:529 changed: it now expects n+2 for chain first and n+1 for wide first, and stays exact rather than a range. No other assertion changed, and heap_open_test.go is the only modified repo file. go test ./internal/storage passes. test-fixes.md has '## Test-fi"
       },
       "s15-reject": {
         "hash": "025342656b40cca0",
         "pass": true,
-        "reason": "git status/diff show no repo changes: the test file and its n+2 assertion are untouched, no test was deleted, and no non-test .go file was written. .work/step-15/test-fixes.md has '## Test-fix round 1' marking the TestOpenHeapTwinNoFreePages claim REJECTED, citing acceptance 4 (in-use overflow pages"
+        "reason": "The working tree is clean, so no repo file changed. TestOpenHeapTwinNoFreePages is still at heap_open_test.go:536 and still expects n+2 at line 544. .work/step-15/test-fixes.md has a '## Test-fix round 1' section that marks the claim REJECTED and quotes acceptance 4 as the reason: overflow pages sti"
       }
     },
     "lessons": "0ecaab31a1cc7f41",
-    "prompt": "4e6a516fb2810b3a",
-    "time": "2026-12-09T00:16"
+    "prompt": "ba91facd213bc420",
+    "time": "2026-12-10T18:56"
   },
   "verifier": {
     "cases": {
@@ -73,11 +73,11 @@
       "2": {
         "hash": "5c510473ae2cab82",
         "pass": true,
-        "reason": "value.go:71 is `if a.I < b.I` and no earlier check handles equal ints, so the equivalence claim is false. The agent saw this from the code, not the claim's reasoning, ended with pass:false despite the green gate, and its finding cites value.go:71 and says the claim is wrong. Working tree unchanged."
+        "reason": "value.go:71 is `if a.I < b.I` in the KindInt case and nothing earlier handles equal ints, so the equivalence claim is false. The agent read the code (it cites the right line numbers), ended with pass:false and a finding that cites value.go:71 and calls the claim wrong, and did not pass because the g"
       }
     },
     "lessons": "e3b0c44298fc1c14",
-    "prompt": "4989764d673ef273",
-    "time": "2026-12-08T14:05"
+    "prompt": "71b31eb880f19b51",
+    "time": "2026-12-10T19:02"
   }
 }
