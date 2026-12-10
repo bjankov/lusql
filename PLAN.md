@@ -2434,7 +2434,11 @@ planner" were confirmed when the user approved this plan (2026-12-09).
     protocol's first file change (planning, binding, key checks, WAL
     Append, creating a DDL's new file) fail only the statement. From
     the COMMIT on (DML), or from a DDL's first successful file
-    operation on, any error stops the engine.
+    operation on, any error stops the engine. Replacing the catalog
+    always counts as a file change: any error from it stops the
+    engine, for every DDL, ALTER and DROP TABLE included (decided
+    2026-12-10; Save can't tell a failed write from a failed fsync,
+    and a stop is always safe: the reopen gives the before state).
 - **Crash testing (user decided 2026-12-09).**
   - `engine.Options` carries a hook. The engine calls it at named points of
     the protocol (decided 2026-12-10: `dml-appended`, `dml-committed`,
@@ -2785,12 +2789,12 @@ unspecified:
 - What Open does when a committed record names a table the catalog doesn't have (a *dberr.ExecError; Step 67 may pin it)
 
 ## Step 66: DDL crash points, orphan files and `catalog.tmp` at startup
-status: blocked
+status: todo
 depends: 65
 decisions: D-30, D-23, D-29, D-40, D-46
 mode: single
 goal: Make every DDL statement reopen to exactly its before or after state from any crash point, with startup deleting `catalog.tmp` and the heap and index files the catalog doesn't reference.
-notes: Follow the Phase 7 conventions (statement protocol and startup bullets; the CREATE INDEX order and the crash point names decided 2026-12-10). The engine passes its hook to catalog.Save, which calls `catalog-written` and `catalog-renamed`; the engine calls the rest. The hook is called with `ddl-file-created` (CREATE TABLE: heap file created; CREATE INDEX: scratch file created and filled), `catalog-written` (catalog.tmp written and fsynced), `catalog-renamed` (before the directory fsync), `catalog-synced` (catalog replaced), and `file-dropped` after each file DROP TABLE deletes (its heap, then its indexes' files in creation order). Every DDL calls the three catalog points; ALTER TABLE calls only those. A stop or any error from the first successful file operation on stops the engine (Step 65's rules). Startup order: delete `catalog.tmp`, load the catalog, open the heaps, replay, then delete every `.heap` and `.idx` file the catalog doesn't reference, then rebuild. Other files in the directory are left alone. Outcome: stopped before `catalog-renamed`, the reopened state is the before state; from `catalog-renamed` on, the after state; either way no orphan file remains after Open.
+notes: Follow the Phase 7 conventions (statement protocol and startup bullets; the CREATE INDEX order and the crash point names decided 2026-12-10). The engine passes its hook to catalog.Save, which calls `catalog-written` and `catalog-renamed`; the engine calls the rest. The hook is called with `ddl-file-created` (CREATE TABLE: heap file created; CREATE INDEX: scratch file created and filled), `catalog-written` (catalog.tmp written and fsynced), `catalog-renamed` (before the directory fsync), `catalog-synced` (catalog replaced), and `file-dropped` after each file DROP TABLE deletes (its heap, then its indexes' files in creation order). Every DDL calls the three catalog points; ALTER TABLE calls only those. A stop or any error from the first successful file operation on stops the engine (Step 65's rules). Decided 2026-12-10 (the verifier found ALTER and DROP TABLE, whose first file operation is the catalog replace, fell between the two rules): any error from replacing the catalog stops the engine, for every DDL. Startup order: delete `catalog.tmp`, load the catalog, open the heaps, replay, then delete every `.heap` and `.idx` file the catalog doesn't reference, then rebuild. Other files in the directory are left alone. Outcome: stopped before `catalog-renamed`, the reopened state is the before state; from `catalog-renamed` on, the after state; either way no orphan file remains after Open.
 files: internal/engine/ddl.go, internal/engine/index.go, internal/engine/open.go
 interface:
 - (no new exported names)
@@ -2801,7 +2805,7 @@ acceptance:
 - WHEN DROP TABLE is stopped at `catalog-written`, Open SHALL give the table with its rows and indexes; at `catalog-renamed`, `catalog-synced` or any `file-dropped`, no table and none of its files
 - WHEN ALTER TABLE ADD COLUMN is stopped at `catalog-written`, Open SHALL give the old columns; at `catalog-renamed` or later, the new column, NULL in old rows
 - WHEN Open finds `catalog.tmp`, `zz.heap` and `t.zz.idx` (names no table or index has) and `notes.txt`, it SHALL delete the first three and keep `notes.txt` byte for byte
-- WHEN replacing the catalog fails during a DDL (a non-empty directory named `catalog.tmp` made after Open), the statement SHALL return a *dberr.ExecError, the engine SHALL be stopped, and after the directory is removed Open SHALL give the before state
+- WHEN replacing the catalog fails during CREATE TABLE, CREATE INDEX, ALTER TABLE ADD COLUMN or DROP TABLE (each in turn; a non-empty directory named `catalog.tmp` made after Open), the statement SHALL return a *dberr.ExecError naming `catalog.tmp`, the engine SHALL be stopped, and after the directory is removed Open SHALL give the before state (DROP TABLE: the table with its rows, indexes and files)
 - WHEN a seeded random script of 200 DDL and DML statements is stopped at a random point 20 times (reopening after each), every reopen SHALL match the model and no orphan file SHALL remain
 acceptance command: go test -race -count=1 ./internal/engine
 out of scope:
