@@ -2873,7 +2873,7 @@ unspecified:
 - How a stopped engine's exit 1 is tested (no hook is reachable through the CLI)
 
 ## Step 69: Bounded memory with a tiny pool and a large dataset, and the Phase 7 checkpoint
-status: todo
+status: done
 depends: 68
 decisions: D-32, D-25, D-27, D-09, D-17, D-40
 mode: checkpoint

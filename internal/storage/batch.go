@@ -66,7 +66,10 @@ func (c Change) Pages() []PageID {
 // reservations (D-09). Planning writes nothing: the batch keeps, per slotted
 // page it has looked at, a copy of the page's header and slot directory
 // (ids and sizes only, never row bytes, D-32), the free pages not yet taken,
-// and how many pages it has placed beyond the end of the file. Updates and
+// how many pages it has placed beyond the end of the file, and its own copy
+// of the heap's free-space map (D-17): the pages it frees a slot on join
+// holes, and a new slotted page it places past last becomes last. It looks
+// only at the pages pick's candidates and the planned rows need. Updates and
 // deletes name only rows that existed before Begin, each at most once, so
 // such a row's cells and chains are still the ones in the pool.
 type Batch struct {
@@ -75,6 +78,8 @@ type Batch struct {
 	count   int              // the file's NumPages at Begin
 	virtual int              // pages taken beyond the end of the file
 	free    []PageID         // free pages not taken yet, ascending
+	holes   []PageID         // slotted pages that may have a deleted slot, ascending
+	last    int              // the last slotted page, or -1
 	seen    map[PageID]shown // pages looked at, with reservations applied
 	changed map[RID]bool     // rows a planned update or delete targets
 }
@@ -97,7 +102,7 @@ func (h *Heap) Begin() (*Batch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("heap begin: %w", err)
 	}
-	b := &Batch{heap: h, count: count, free: slices.Clone(h.free), seen: map[PageID]shown{}, changed: map[RID]bool{}}
+	b := &Batch{heap: h, count: count, free: slices.Clone(h.free), holes: slices.Clone(h.holes), last: h.last, seen: map[PageID]shown{}, changed: map[RID]bool{}}
 	h.batch = b
 	return b, nil
 }
@@ -115,7 +120,7 @@ func (b *Batch) PlanInsert(cols []value.Kind, row []value.Value) (Change, error)
 	if err != nil {
 		return Change{}, fmt.Errorf("plan insert: %w", err)
 	}
-	id, found, err := pick(len(cell), b.count+b.virtual, b.view)
+	id, found, err := pick(len(cell), b.holes, b.last, b.view)
 	if err != nil {
 		return Change{}, fmt.Errorf("plan insert: %w", err)
 	}
@@ -161,7 +166,7 @@ func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Chang
 	if !stay && !keep {
 		// The chains Update writes first are never slotted pages, so pick
 		// chooses the same page before they are taken.
-		id, found, err = pick(moved, b.count+b.virtual, b.view)
+		id, found, err = pick(moved, b.holes, b.last, b.view)
 		if err != nil {
 			return Change{}, fmt.Errorf("plan update: %w", err)
 		}
@@ -185,6 +190,7 @@ func (b *Batch) PlanUpdate(cols []value.Kind, rid RID, row []value.Value) (Chang
 	clears := loc != rid && dst != loc
 	if clears {
 		_ = dpg.Delete(loc.Slot)
+		b.hole(loc.Page)
 	}
 	b.release(old)
 	b.changed[rid] = true
@@ -206,8 +212,10 @@ func (b *Batch) PlanDelete(rid RID) (Change, error) {
 		return Change{}, fmt.Errorf("plan delete: %w", err)
 	}
 	_ = b.seen[loc.Page].pg.Delete(loc.Slot)
+	b.hole(loc.Page)
 	if loc != rid {
 		_ = b.seen[rid.Page].pg.Delete(rid.Slot)
+		b.hole(rid.Page)
 	}
 	b.release(old)
 	b.changed[rid] = true
@@ -268,10 +276,18 @@ func (b *Batch) take(id PageID, found bool, n int) (RID, []PageID) {
 		pg, _ = InitSlottedPage(make([]byte, PageSize))
 		id = b.allocate()
 		b.seen[id] = shown{pg: pg, slotted: true}
+		b.last = max(b.last, int(id))
 		pages = append(pages, id)
 	}
 	slot, _ := pg.Insert(make([]byte, n))
 	return RID{Page: id, Slot: slot}, pages
+}
+
+// hole adds slotted page id, on which the batch freed a slot, to its holes.
+func (b *Batch) hole(id PageID) {
+	if i, in := slices.BinarySearch(b.holes, id); !in {
+		b.holes = slices.Insert(b.holes, i, id)
+	}
 }
 
 // release makes pages ids usable by later changes, as Heap.release does.

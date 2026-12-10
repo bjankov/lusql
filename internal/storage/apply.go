@@ -15,7 +15,8 @@ import (
 // path for a statement and for WAL replay (D-28), and a heap that never
 // planned c can replay it. Apply checks every page it needs before writing
 // any, and on error nothing changes. It keeps the free-page list in step:
-// the pages c takes leave it and the pages c frees join it (D-40).
+// the pages c takes leave it and the pages c frees join it (D-40), and so is
+// the free-space map for the slotted pages c writes (D-17).
 //
 // While a batch is open, Apply yields a *dberr.ExecError. While a committed
 // batch has Applies pending, a successful Apply counts toward them. With no
@@ -70,6 +71,7 @@ func (h *Heap) apply(c Change, lsn uint64) error {
 	if err := w.flush(); err != nil {
 		return fmt.Errorf("heap apply: %w", err)
 	}
+	h.noteChange(c, w.bufs)
 	h.free = slices.DeleteFunc(h.free, func(id PageID) bool { return slices.Contains(c.pages, id) })
 	for _, id := range c.frees {
 		if i, found := slices.BinarySearch(h.free, id); !found {

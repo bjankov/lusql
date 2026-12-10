@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"slices"
 
 	"lusql/internal/dberr"
 	"lusql/internal/value"
@@ -22,18 +23,37 @@ type RID struct {
 // same file (D-22). Rows are encoded with EncodeRow (D-21); the heap itself does
 // not know the schema, so every call takes the column kinds. Pages freed from
 // overflow chains are kept, ascending, in free, and every page allocation
-// takes the lowest of them before growing the file.
+// takes the lowest of them before growing the file. The free-space map (D-17)
+// is holes and last: derived state (D-40), built when the heap is created or
+// opened, kept up to date by Apply and never persisted, so that pick reads
+// only the pages that can take a cell.
 type Heap struct {
 	pool    *Pool
 	file    FileID
 	free    []PageID
-	batch   *Batch // the open batch, if any (see Begin)
-	pending int    // Applies a committed batch still expects (see Commit)
+	holes   []PageID // the slotted pages that have a deleted slot, ascending
+	last    int      // the last slotted page, or -1 if there is none
+	batch   *Batch   // the open batch, if any (see Begin)
+	pending int      // Applies a committed batch still expects (see Commit)
 }
 
 // NewHeap creates an empty heap in a new file of p.
 func NewHeap(p *Pool) (*Heap, error) {
-	return &Heap{pool: p, file: p.CreateFile()}, nil
+	return &Heap{pool: p, file: p.CreateFile(), last: -1}, nil
+}
+
+// note records slotted page id, whose directory is pg, in the free-space
+// map: it is the last slotted page if no later one is, and it is in holes
+// exactly when it has a deleted slot.
+func (h *Heap) note(id PageID, pg SlottedPage) {
+	h.last = max(h.last, int(id))
+	i, in := slices.BinarySearch(h.holes, id)
+	_, freed := pg.freeSlot()
+	if freed && !in {
+		h.holes = slices.Insert(h.holes, i, id)
+	} else if !freed && in {
+		h.holes = slices.Delete(h.holes, i, i+1)
+	}
 }
 
 // File returns the pool file holding the heap's pages.
@@ -87,33 +107,48 @@ func (h *Heap) writable(op string) error {
 	return nil
 }
 
-// pick chooses the page among 0..count-1 that an n-byte cell goes on: the
-// lowest slotted page that has a deleted slot and room for it, else the last
-// slotted page if it has room. A page has room if the cell fits while keeping
-// the page's stub reserve. view returns a page's directory, or false for an
-// overflow or free page, which is skipped. pick returns false if the cell
-// needs a new page. Insert and Batch.PlanInsert share it, so a planned insert
-// goes where the direct one would.
-func pick(n, count int, view func(PageID) (SlottedPage, bool, error)) (PageID, bool, error) {
-	var last SlottedPage
-	lastID := -1
-	for i := 0; i < count; i++ {
-		pg, ok, err := view(PageID(i))
+// noteChange records in the free-space map the slotted pages Change c wrote,
+// whose new contents are in bufs: its row's pages and the data slot it
+// clears. Every other page c writes is an overflow or a free page, which was
+// never slotted. A page ApplyAt skipped (nil) already holds what is noted.
+func (h *Heap) noteChange(c Change, bufs map[PageID][]byte) {
+	ids := []PageID{c.rid.Page, c.data.Page}
+	if c.clears {
+		ids = append(ids, c.clear.Page)
+	}
+	for _, id := range ids {
+		if buf := bufs[id]; buf != nil {
+			h.note(id, SlottedPage{buf: buf})
+		}
+	}
+}
+
+// pick chooses the page an n-byte cell goes on: the lowest slotted page that
+// has a deleted slot and room for it, else the last slotted page if it has
+// room. A page has room if the cell fits while keeping the page's stub
+// reserve. It reads only the candidates of the free-space map (D-17): holes,
+// ascending slotted pages that include every one with a deleted slot, and
+// last, the last slotted page or -1. view returns a page's directory. pick
+// returns false if the cell needs a new page. Insert and Batch.PlanInsert
+// share it, so a planned insert goes where the direct one would.
+func pick(n int, holes []PageID, last int, view func(PageID) (SlottedPage, bool, error)) (PageID, bool, error) {
+	for _, id := range holes {
+		pg, _, err := view(id)
 		if err != nil {
 			return 0, false, err
 		}
-		if !ok {
-			continue
-		}
-		last, lastID = pg, i
 		if _, freed := pg.freeSlot(); freed && pg.fits(n) {
-			return PageID(i), true, nil
+			return id, true, nil
 		}
 	}
-	if lastID >= 0 && last.fits(n) {
-		return PageID(lastID), true, nil
+	if last < 0 {
+		return 0, false, nil
 	}
-	return 0, false, nil
+	pg, _, err := view(PageID(last))
+	if err != nil {
+		return 0, false, err
+	}
+	return PageID(last), pg.fits(n), nil
 }
 
 // directory returns a page holding a copy of p's header and slot directory
