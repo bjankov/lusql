@@ -2375,7 +2375,8 @@ planner" were confirmed when the user approved this plan (2026-12-09).
 - **Force (D-27, D-29).** `FlushFile` on a durable file writes each dirty
   page of it. It then fsyncs the file if any of its pages was written since
   the last fsync, whether by this flush or by eviction. Scratch files are
-  never fsynced.
+  never fsynced. FlushFile on a scratch file writes nothing and leaves its
+  pages dirty, so eviction still writes them (decided 2026-12-10).
 - **WAL (D-28; framing pinned by the planner).**
   - The file `wal` has a header that holds the next LSN.
   - Records are an LSN, a table name, the `storage.Change` bytes and a
@@ -2473,12 +2474,12 @@ unspecified:
 - Error text beyond the parts the acceptance lines pin (file name, page number, `checksum mismatch`, `unsupported format version N`)
 
 ## Step 57: A bounded LRU pool with eviction and counters
-status: blocked
+status: todo
 depends: 56
 decisions: D-25, D-26, D-27, D-32, D-23, D-46
 mode: single
 goal: Hold at most `frames` pages of named files in memory, evicting the least recently used unpinned page and writing it back if dirty, and count hits, misses, evictions and writes.
-notes: Follow the Phase 7 conventions (buffer pool and force bullets). Accounting rules (pinned by the planner): a Fetch or an internal read (Heap.Get, planning) of a resident page is a hit and makes the page most recently used; of a non-resident page it is a miss: the page is read and verified into a frame and becomes most recently used. Allocate gives the new zeroed page a frame, most recently used, and counts as neither hit nor miss. Release and ReleaseClean don't change recency. When a frame is needed and every frame holds a page, the least recently used unpinned page is evicted (Evictions + 1): a dirty durable page is written with its CRC (Writes + 1) and not fsynced, a dirty scratch page is written to its scratch file (Writes + 1), a clean page is just dropped. FlushFile writes each dirty resident page of the file (Writes + 1 each) and fsyncs the file if any of its pages was written since its last fsync, by FlushFile or by eviction. When every frame is pinned and a page is needed, the call returns a *dberr.ExecError whose text holds `all <frames> frames are pinned`, and nothing changes, counters included. IsDirty of a non-resident page is false. Pages of CreateFile files (memory only) take no frame and are never evicted. On a memory pool, Resident is true for every page and the counters are unspecified. This step pins what Step 56 left open: FlushFile writes only dirty pages (the Writes line below wins over Step 56's unspecified bullet).
+notes: Follow the Phase 7 conventions (buffer pool and force bullets). Accounting rules (pinned by the planner): a Fetch or an internal read (Heap.Get, planning) of a resident page is a hit and makes the page most recently used; of a non-resident page it is a miss: the page is read and verified into a frame and becomes most recently used. Allocate gives the new zeroed page a frame, most recently used, and counts as neither hit nor miss. Release and ReleaseClean don't change recency. When a frame is needed and every frame holds a page, the least recently used unpinned page is evicted (Evictions + 1): a dirty durable page is written with its CRC (Writes + 1) and not fsynced, a dirty scratch page is written to its scratch file (Writes + 1), a clean page is just dropped. FlushFile writes each dirty resident page of the file (Writes + 1 each) and fsyncs the file if any of its pages was written since its last fsync, by FlushFile or by eviction. When every frame is pinned and a page is needed, the call returns a *dberr.ExecError whose text holds `all <frames> frames are pinned`, and nothing changes, counters included. IsDirty of a non-resident page is false. Decided 2026-12-10 (scratch flush; the verifier found Step 56's rule and this step's eviction rule together lose pages): FlushFile on a scratch file writes nothing and leaves its pages' dirty flags as they are, so a dirty scratch page stays dirty until eviction writes it (D-23, D-27: scratch pages are written only when evicted). This replaces Step 56's note that FlushFile clears a scratch file's dirty flags. Pages of CreateFile files (memory only) take no frame and are never evicted. On a memory pool, Resident is true for every page and the counters are unspecified. This step pins what Step 56 left open: FlushFile writes only dirty pages (the Writes line below wins over Step 56's unspecified bullet).
 files: internal/storage/pool.go, internal/storage/disk.go, internal/storage/lru.go
 interface:
 - internal/storage: type PoolStats struct { Hits, Misses, Evictions, Writes uint64 }
@@ -2488,11 +2489,12 @@ acceptance:
 - WHEN a new 8-frame pool opens a flushed 20-page durable file and Fetches and Releases pages 0–7, Stats SHALL be 8 misses, 0 hits, 0 evictions. Fetching page 0 again SHALL count a hit; fetching page 8 then SHALL count a miss and an eviction, and Resident SHALL be false for page 1 and true for pages 0 and 2–8; fetching page 9 SHALL then evict page 2
 - WHEN 9 pages are allocated in a new durable file of an 8-frame pool, the 9th Allocate SHALL evict page 0 (Evictions 1, Writes 1, no hit or miss), and a later Fetch of page 0 SHALL be a miss that returns its bytes as written
 - WHEN 1000 pages with distinct contents pass through an 8-frame pool (allocated, written, released), every page SHALL read back exactly, at most 8 pages SHALL be Resident at any time, and after FlushFile, Close and a reopen every page SHALL still be exact. For a scratch file, every page SHALL read back exactly while the pool is open
+- WHEN pages of a scratch file are written, FlushFile runs on it, and the pages are then evicted by pages of another file, IsDirty SHALL be true for each scratch page right after FlushFile, each eviction SHALL count a write, and every scratch page SHALL read back exactly afterwards
 - WHEN a flushed heap is read only through Get, with a pool far smaller than the heap, Writes SHALL NOT change (evicting clean pages writes nothing)
 - WHEN all 8 frames are pinned, Fetch of a non-resident page and Allocate SHALL return a *dberr.ExecError holding `all 8 frames are pinned`, and Stats and Resident SHALL be unchanged. A Fetch of a resident page SHALL still work and count a hit. After one handle is released, the failed Fetch SHALL succeed by evicting that page
 - WHEN a durable page is evicted and then changed on disk behind the pool's back, the next Fetch of it SHALL return the checksum *dberr.ExecError (corruption is detected on every read from disk)
 - WHEN a seeded random sequence of 3000 inserts, updates (including to and from 1 MiB TEXT values) and deletes runs against a durable heap on an 8-frame pool and a model, Get and Scan SHALL match the model throughout, Evictions SHALL be positive, at most 8 pages SHALL be Resident after each operation, and after FlushFile, Close and a reopen on an 8-frame pool Scan SHALL match the model
-- WHEN FlushFile runs after evictions, Writes SHALL grow by exactly the number of dirty resident pages of that file, and after it IsDirty SHALL be false for every page of the file
+- WHEN FlushFile runs on a durable file after evictions, Writes SHALL grow by exactly the number of dirty resident pages of that file, and after it IsDirty SHALL be false for every page of the file
 - WHEN a heap made with NewHeap (a CreateFile file) holds 100 pages on an 8-frame disk pool next to a durable heap in use, its pages SHALL stay Resident and readable, and only the durable heap's pages SHALL be evicted
 - WHEN any call returns, success or error, Pinned SHALL be 0. WHEN 8 goroutines Get and Scan a 500-page durable heap on a 16-frame pool, the race detector SHALL report nothing and every result SHALL be exact
 acceptance command: go test -race -count=1 ./internal/storage
@@ -2502,6 +2504,8 @@ out of scope:
 - What the engine forces at statement end (Step 63)
 fix budget: 4
 models: default
+supersedes:
+- internal/storage/disk_test.go: TestDiskFlushClearsDirty checks only the durable file d; for the scratch file s, IsDirty after FlushFile SHALL be true (decided 2026-12-10)
 unspecified:
 - Which pinned or unpinned frames hold which pages, beyond the LRU order the acceptance lines pin
 - The order of writes and fsyncs inside FlushFile
