@@ -2654,7 +2654,7 @@ unspecified:
 - The order in which the gap pages are written
 
 ## Step 62: The file WAL streams its records: no row images held in memory
-status: todo
+status: done
 depends: 61
 decisions: D-09, D-28, D-32, D-46
 mode: single

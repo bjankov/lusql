@@ -37,41 +37,69 @@ const (
 // It isn't safe for concurrent use; the engine's write lock serialises it
 // (D-41).
 type Log struct {
-	state   state
-	records []Record
+	state state
 	// gen counts Truncates, so cursors from before one can tell they are stale.
 	gen uint64
-	// store keeps the records durable (a file) or doesn't (memory).
+	// store holds the statement's records: in memory, or in a file that
+	// cursors read them back from (D-09).
 	store  store
 	closed bool
 }
 
-// store is where a log's statements go beyond memory, and where its LSNs
-// come from.
+// store is where a log's records live, and where its LSNs come from.
 type store interface {
 	// take returns the LSN for the next record and advances past it.
 	take() uint64
 	// next returns the LSN take would return.
 	next() uint64
-	// commit makes rs and a COMMIT durable.
-	commit(rs []Record) error
+	// append adds a copy of r to the uncommitted records.
+	append(r Record) error
+	// commit makes the appended records and a COMMIT durable.
+	commit() error
+	// discard drops the uncommitted records.
+	discard()
 	// truncate removes every record, keeping the next LSN.
 	truncate() error
+	// count returns how many records the statement holds.
+	count() int
+	// record returns a copy of record i, counted from 0.
+	record(i int) (Record, error)
 	close() error
 }
 
-// memStore keeps nothing beyond memory and numbers every record 0.
-type memStore struct{}
+// memStore keeps its records in memory and numbers every record 0.
+type memStore struct {
+	records []Record
+}
 
-func (memStore) take() uint64          { return 0 }
-func (memStore) next() uint64          { return 0 }
-func (memStore) commit([]Record) error { return nil }
-func (memStore) truncate() error       { return nil }
-func (memStore) close() error          { return nil }
+func (*memStore) take() uint64 { return 0 }
+func (*memStore) next() uint64 { return 0 }
+
+func (s *memStore) append(r Record) error {
+	s.records = append(s.records, Record{File: r.File, Table: r.Table, LSN: r.LSN, Data: bytes.Clone(r.Data)})
+	return nil
+}
+
+func (*memStore) commit() error { return nil }
+func (s *memStore) discard()    { s.records = nil }
+
+func (s *memStore) truncate() error {
+	s.records = nil
+	return nil
+}
+
+func (s *memStore) count() int { return len(s.records) }
+
+func (s *memStore) record(i int) (Record, error) {
+	r := s.records[i]
+	return Record{File: r.File, Table: r.Table, LSN: r.LSN, Data: bytes.Clone(r.Data)}, nil
+}
+
+func (*memStore) close() error { return nil }
 
 // NewMem returns an empty, idle in-memory log.
 func NewMem() *Log {
-	return &Log{state: stateIdle, store: memStore{}}
+	return &Log{state: stateIdle, store: &memStore{}}
 }
 
 // NextLSN returns the LSN the next appended record gets: 0 on a memory log.
@@ -98,6 +126,7 @@ func refuse(call string, s state) error {
 }
 
 // Append adds a copy of r to the uncommitted records and makes the log open.
+// A file log writes it to the file and keeps only its File and position.
 // It is allowed when the log is idle or open, and r.Data must not be empty.
 func (l *Log) Append(r Record) error {
 	if l.closed {
@@ -113,7 +142,9 @@ func (l *Log) Append(r Record) error {
 	if len(r.Data) == 0 {
 		return &dberr.ExecError{Msg: "wal: Append of a record with no data"}
 	}
-	l.records = append(l.records, Record{File: r.File, Table: r.Table, LSN: l.store.take(), Data: bytes.Clone(r.Data)})
+	if err := l.store.append(Record{File: r.File, Table: r.Table, LSN: l.store.take(), Data: r.Data}); err != nil {
+		return err
+	}
 	l.state = stateOpen
 	return nil
 }
@@ -126,7 +157,7 @@ func (l *Log) Commit() error {
 	}
 	switch l.state {
 	case stateIdle, stateOpen:
-		if err := l.store.commit(l.records); err != nil {
+		if err := l.store.commit(); err != nil {
 			return err
 		}
 		l.state = stateCommitted
@@ -139,14 +170,15 @@ func (l *Log) Commit() error {
 }
 
 // Discard drops the uncommitted records and makes the log idle (D-09 step 2).
-// A file log writes records only at Commit, so the file never holds them.
+// A file log leaves their bytes in the file without a COMMIT, so they are
+// never read back, and the next statement writes over them.
 func (l *Log) Discard() error {
 	if l.closed {
 		return closedErr("Discard")
 	}
 	switch l.state {
 	case stateIdle, stateOpen:
-		l.records = nil
+		l.store.discard()
 		l.state = stateIdle
 		return nil
 	case stateCommitted:
@@ -183,7 +215,6 @@ func (l *Log) Truncate() error {
 		if err := l.store.truncate(); err != nil {
 			return err
 		}
-		l.records = nil
 		l.state = stateIdle
 		l.gen++
 		return nil
@@ -202,15 +233,19 @@ type Cursor struct {
 }
 
 // Next returns a copy of the next committed record, or ok == false once all
-// have been read. After a Truncate it returns a *dberr.ExecError.
+// have been read. After a Truncate, or on a file log's record that fails its
+// CRC, it returns a *dberr.ExecError.
 func (c *Cursor) Next() (Record, bool, error) {
 	if c.gen != c.log.gen {
 		return Record{}, false, &dberr.ExecError{Msg: "wal: cursor used after Truncate"}
 	}
-	if c.next >= len(c.log.records) {
+	if c.next >= c.log.store.count() {
 		return Record{}, false, nil
 	}
-	r := c.log.records[c.next]
+	r, err := c.log.store.record(c.next)
+	if err != nil {
+		return Record{}, false, err
+	}
 	c.next++
-	return Record{File: r.File, Table: r.Table, LSN: r.LSN, Data: bytes.Clone(r.Data)}, true, nil
+	return r, true, nil
 }
