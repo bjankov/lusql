@@ -149,7 +149,7 @@ func (p *Pool) OpenNamed(name string) (FileID, error) {
 		osf.Close()
 		return 0, &dberr.ExecError{Msg: fmt.Sprintf("pool: open %s: size %d is not a multiple of %d", name, st.Size(), PageSize)}
 	}
-	pf := &poolFile{name: name, kind: Durable, osf: osf, pages: make([]*poolPage, st.Size()/PageSize)}
+	pf := &poolFile{name: name, kind: Durable, osf: osf, pages: make([]*poolPage, st.Size()/PageSize), onDisk: int(st.Size() / PageSize)}
 	for i := range pf.pages {
 		pf.pages[i] = &poolPage{file: pf, id: PageID(i)}
 	}
@@ -204,11 +204,20 @@ func pageCRC(buf []byte) uint32 {
 
 // writePage writes dirty resident page pg to its file on disk and marks it
 // clean. A durable page is stamped with version and CRC first and leaves its
-// file unsynced; a scratch page is written as it is. The caller holds p.mu.
+// file unsynced; a scratch page is written as it is. A durable file never has
+// holes: pages between its on-disk end and pg are written first, from their
+// frames, pinned or not. They are resident, since a page beyond the on-disk
+// end has never been written, so it is dirty and can't have been dropped.
+// The caller holds p.mu.
 func (p *Pool) writePage(pg *poolPage) error {
 	pf := pg.file
 	switch pf.kind {
 	case Durable:
+		for pf.onDisk < int(pg.id) {
+			if err := p.writePage(pf.pages[pf.onDisk]); err != nil {
+				return err
+			}
+		}
 		binary.LittleEndian.PutUint16(pg.data[offVersion:], pageVersion)
 		binary.LittleEndian.PutUint32(pg.data[offCRC:], pageCRC(pg.data))
 		pf.unsynced = true
@@ -219,6 +228,7 @@ func (p *Pool) writePage(pg *poolPage) error {
 	if _, err := pf.osf.WriteAt(pg.data, int64(pg.id)*PageSize); err != nil {
 		return osErr("write", pf.name, err)
 	}
+	pf.onDisk = max(pf.onDisk, int(pg.id)+1)
 	pg.dirty = false
 	p.stats.Writes++
 	return nil

@@ -676,7 +676,7 @@ func TestLRUAllFramesPinnedByAllocate(t *testing.T) {
 	}
 	copy(h.Data(), dkStamped(dkPage(frames)))
 	h.Release()
-	lrWantStats(t, "Allocate after a release", p, storage.PoolStats{Evictions: 1, Writes: 1})
+	lrWantStats(t, "Allocate after a release", p, storage.PoolStats{Evictions: 1, Writes: 5})
 	if p.Resident(f, 4) {
 		t.Fatalf("page 4 still resident")
 	}

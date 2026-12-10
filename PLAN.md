@@ -2621,7 +2621,7 @@ unspecified:
 - Whether Append writes to the file at once or only at Commit
 
 ## Step 61: pageLSN on heap pages, replay that skips pages already at a change's LSN, and no holes in durable files
-status: todo
+status: done
 depends: 59, 60
 decisions: D-28, D-24, D-23, D-16, D-17, D-22, D-40, D-46
 mode: single

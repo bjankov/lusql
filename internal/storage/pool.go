@@ -35,7 +35,7 @@ type Pool struct {
 // poolFile is one file. name is empty for CreateFile files; osf is nil
 // unless the file lives on disk, and only pages of such files take a frame.
 // unsynced is set when a page of a durable file is written and cleared when
-// the file is fsynced.
+// the file is fsynced. onDisk is how many pages the file on disk holds.
 type poolFile struct {
 	pages    []*poolPage
 	pins     int
@@ -43,6 +43,7 @@ type poolFile struct {
 	kind     FileKind
 	osf      *os.File
 	unsynced bool
+	onDisk   int
 }
 
 // poolPage is page id of file. For a file on disk, data is nil while the

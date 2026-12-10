@@ -143,6 +143,19 @@ func (h *Heap) withSlotted(id PageID, fn func(SlottedPage) error) error {
 	return fn(pg)
 }
 
+// PageLSN returns the pageLSN of page id (D-28): the LSN ApplyAt last wrote
+// to it, or 0 for a page it never wrote. It reads any heap page, slotted,
+// overflow or free, and releases it clean. A page beyond the end of the file
+// yields a *dberr.ExecError.
+func (h *Heap) PageLSN(id PageID) (uint64, error) {
+	hd, err := h.pool.Fetch(h.file, id)
+	if err != nil {
+		return 0, fmt.Errorf("heap page lsn: %w", err)
+	}
+	defer hd.ReleaseClean()
+	return pageLSN(hd.Data()), nil
+}
+
 // Get decodes the row at rid with cols, following a forwarding stub, and pads
 // missing trailing columns with NULL (D-18). A page or slot that doesn't
 // exist, or a slot holding a forwarded row's data, yields a *dberr.ExecError.
