@@ -158,3 +158,7 @@ Lessons update 3402cfe0 was kept: penalty 1.60 per step over steps 56–58 with 
 Retrospective after step 58: lessons updated to 3e9a27b5: added none, removed none, revised ['L5'].
 - **For you:** Step 57 was blocked by its verifier only after a full run (about $4.17): step 56's rule that FlushFile clears dirty flags on scratch files lost data once step 57 added eviction. Before Phase 7 steps that add new mechanisms (WAL, recovery) run, consider checking each one's rules against every earlier Phase 7 rule they touch, since the planner lesson only reaches steps planned from now on.
 - **For you:** Promote planner lessons L5 and L8 into .claude/agents/planner.md: both have been kept through at least 3 evaluations, and step 57 confirms L5 again.
+
+## 2026-12-10 11:55
+Lessons update 3e9a27b5 was kept: penalty 1.14 per step over steps 59–64 with it, vs 1.60 over steps 56–58 before (lower is better).
+- **For you:** lesson L9 (test-writer) has been kept through 3 evaluations. Consider moving it into .claude/agents/test-writer.md: For each page/node capacity rule, also pick a fixed key size per key type (e.g. TEXT 50) whose cells fill the page to the byte and test that exact fill in round 0 where the step defines its outcome; INTEGER-only sizes may never hit it.
