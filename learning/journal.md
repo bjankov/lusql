@@ -183,3 +183,6 @@ Evals: implementer: 3/4 pass (prompt or lessons changed); REGRESSED: s22-switch-
 
 ## 2026-12-10 19:02
 Evals: test-writer: 6/6 pass (prompt or lessons changed); implementer: 4/4 pass (prompt or lessons changed); verifier: 2/2 pass (prompt or lessons changed).
+
+## 2026-12-10 19:38
+- **For you:** step 69 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-69/questions.md).
