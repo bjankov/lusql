@@ -46,6 +46,7 @@ func OpenPool(dir string, frames int) (*Pool, error) {
 	}
 	p := NewMemPool()
 	p.dir = dir
+	p.scratchDir = dir
 	p.disk = true
 	p.frames = frames
 	return p, nil
@@ -75,22 +76,27 @@ func (p *Pool) checkName(op, name string) error {
 	return nil
 }
 
-// createMode returns the open flags for a new file of kind, and whether the
-// directory must be fsynced after it is created.
-func createMode(kind FileKind) (flag int, syncDir bool, err error) {
+// createMode returns the directory and open flags for a new file of kind,
+// and whether the directory must be fsynced after it is created. A read-only
+// pool refuses a durable file (D-48).
+func (p *Pool) createMode(kind FileKind) (dir string, flag int, mustSync bool, err error) {
 	switch kind {
 	case Durable:
-		return os.O_RDWR | os.O_CREATE | os.O_EXCL, true, nil
+		if p.readOnly {
+			return "", 0, false, readOnlyErr("create")
+		}
+		return p.dir, os.O_RDWR | os.O_CREATE | os.O_EXCL, true, nil
 	case Scratch:
-		return os.O_RDWR | os.O_CREATE | os.O_TRUNC, false, nil
+		return p.scratchDir, os.O_RDWR | os.O_CREATE | os.O_TRUNC, false, nil
 	default:
-		return 0, false, &dberr.ExecError{Msg: fmt.Sprintf("pool: create: unhandled file kind %d", kind)}
+		return "", 0, false, &dberr.ExecError{Msg: fmt.Sprintf("pool: create: unhandled file kind %d", kind)}
 	}
 }
 
 // CreateNamed adds an empty named file of the given kind. On a disk pool a
 // durable file must not exist yet and the directory is fsynced after it is
-// created; a scratch file is created or truncated. A memory pool keeps the
+// created; a scratch file is created or truncated, in the scratch directory
+// of a read-only pool, which refuses a durable file. A memory pool keeps the
 // file in memory only.
 func (p *Pool) CreateNamed(name string, kind FileKind) (FileID, error) {
 	p.mu.Lock()
@@ -101,18 +107,18 @@ func (p *Pool) CreateNamed(name string, kind FileKind) (FileID, error) {
 	if err := p.checkName("create", name); err != nil {
 		return 0, err
 	}
-	flag, syncDir, err := createMode(kind)
+	dir, flag, mustSync, err := p.createMode(kind)
 	if err != nil {
 		return 0, err
 	}
-	pf := &poolFile{name: name, kind: kind}
+	pf := &poolFile{name: name, kind: kind, dir: dir}
 	if p.disk {
-		osf, err := os.OpenFile(filepath.Join(p.dir, name), flag, 0o644)
+		osf, err := os.OpenFile(filepath.Join(dir, name), flag, 0o644)
 		if err != nil {
 			return 0, osErr("create", name, err)
 		}
-		if syncDir {
-			if err := p.syncDir(); err != nil {
+		if mustSync {
+			if err := syncDir(dir); err != nil {
 				osf.Close()
 				return 0, err
 			}
@@ -122,8 +128,8 @@ func (p *Pool) CreateNamed(name string, kind FileKind) (FileID, error) {
 	return p.add(pf), nil
 }
 
-// OpenNamed opens an existing durable file of a disk pool. Its pages are
-// read from disk, and verified, when first used.
+// OpenNamed opens an existing durable file of a disk pool, O_RDONLY on a
+// read-only pool. Its pages are read from disk, and verified, when first used.
 func (p *Pool) OpenNamed(name string) (FileID, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -136,7 +142,11 @@ func (p *Pool) OpenNamed(name string) (FileID, error) {
 	if err := p.checkName("open", name); err != nil {
 		return 0, err
 	}
-	osf, err := os.OpenFile(filepath.Join(p.dir, name), os.O_RDWR, 0)
+	flag := os.O_RDWR
+	if p.readOnly {
+		flag = os.O_RDONLY
+	}
+	osf, err := os.OpenFile(filepath.Join(p.dir, name), flag, 0)
 	if err != nil {
 		return 0, osErr("open", name, err)
 	}
@@ -149,25 +159,25 @@ func (p *Pool) OpenNamed(name string) (FileID, error) {
 		osf.Close()
 		return 0, &dberr.ExecError{Msg: fmt.Sprintf("pool: open %s: size %d is not a multiple of %d", name, st.Size(), PageSize)}
 	}
-	pf := &poolFile{name: name, kind: Durable, osf: osf, pages: make([]*poolPage, st.Size()/PageSize), onDisk: int(st.Size() / PageSize)}
+	pf := &poolFile{name: name, dir: p.dir, kind: Durable, osf: osf, pages: make([]*poolPage, st.Size()/PageSize), onDisk: int(st.Size() / PageSize)}
 	for i := range pf.pages {
 		pf.pages[i] = &poolPage{file: pf, id: PageID(i)}
 	}
 	return p.add(pf), nil
 }
 
-// syncDir fsyncs the data directory (D-29). The caller holds p.mu.
-func (p *Pool) syncDir() error {
-	d, err := os.Open(p.dir)
+// syncDir fsyncs directory dir (D-29).
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
 	if err != nil {
-		return osErr("sync", p.dir, err)
+		return osErr("sync", dir, err)
 	}
 	if err := d.Sync(); err != nil {
 		d.Close()
-		return osErr("sync", p.dir, err)
+		return osErr("sync", dir, err)
 	}
 	if err := d.Close(); err != nil {
-		return osErr("sync", p.dir, err)
+		return osErr("sync", dir, err)
 	}
 	return nil
 }
@@ -204,7 +214,8 @@ func pageCRC(buf []byte) uint32 {
 
 // writePage writes dirty resident page pg to its file on disk and marks it
 // clean. A durable page is stamped with version and CRC first and leaves its
-// file unsynced; a scratch page is written as it is. A durable file never has
+// file unsynced, or is refused by a read-only pool; a scratch page is written
+// as it is. A durable file never has
 // holes: pages between its on-disk end and pg are written first, from their
 // frames, pinned or not. They are resident, since a page beyond the on-disk
 // end has never been written, so it is dirty and can't have been dropped.
@@ -213,6 +224,9 @@ func (p *Pool) writePage(pg *poolPage) error {
 	pf := pg.file
 	switch pf.kind {
 	case Durable:
+		if err := p.refuseDurable("write", pf); err != nil {
+			return err
+		}
 		for pf.onDisk < int(pg.id) {
 			if err := p.writePage(pf.pages[pf.onDisk]); err != nil {
 				return err
@@ -256,16 +270,15 @@ func (p *Pool) flushDurable(pf *poolFile) error {
 	return nil
 }
 
-// remove deletes named file pf from disk and fsyncs the directory. The
-// caller holds p.mu.
-func (p *Pool) remove(pf *poolFile) error {
+// remove deletes named file pf from disk and fsyncs its directory.
+func remove(pf *poolFile) error {
 	if err := pf.osf.Close(); err != nil {
 		return osErr("close", pf.name, err)
 	}
-	if err := os.Remove(filepath.Join(p.dir, pf.name)); err != nil {
+	if err := os.Remove(filepath.Join(pf.dir, pf.name)); err != nil {
 		return osErr("remove", pf.name, err)
 	}
-	return p.syncDir()
+	return syncDir(pf.dir)
 }
 
 // Close closes every file without writing anything. Every later call on the

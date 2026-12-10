@@ -26,20 +26,26 @@ type Pool struct {
 	pinned   int
 	disk     bool
 	dir      string
-	closed   bool
-	frames   int
-	lru      *lru
-	stats    PoolStats
+	// scratchDir holds the pool's scratch files: dir, unless the pool is
+	// read-only (D-48).
+	scratchDir string
+	readOnly   bool
+	closed     bool
+	frames     int
+	lru        *lru
+	stats      PoolStats
 }
 
 // poolFile is one file. name is empty for CreateFile files; osf is nil
 // unless the file lives on disk, and only pages of such files take a frame.
 // unsynced is set when a page of a durable file is written and cleared when
-// the file is fsynced. onDisk is how many pages the file on disk holds.
+// the file is fsynced. onDisk is how many pages the file on disk holds, and
+// dir is the directory it lives in.
 type poolFile struct {
 	pages    []*poolPage
 	pins     int
 	name     string
+	dir      string
 	kind     FileKind
 	osf      *os.File
 	unsynced bool
@@ -111,11 +117,14 @@ func (p *Pool) DropFile(f FileID) error {
 	if err != nil {
 		return err
 	}
+	if err := p.refuseDurable("drop", pf); err != nil {
+		return err
+	}
 	if pf.pins > 0 {
 		return &dberr.ExecError{Msg: fmt.Sprintf("pool: drop: file %d has %d pinned pages", f, pf.pins)}
 	}
 	if pf.osf != nil {
-		if err := p.remove(pf); err != nil {
+		if err := remove(pf); err != nil {
 			return err
 		}
 		for _, pg := range pf.pages {
@@ -146,6 +155,9 @@ func (p *Pool) Allocate(f FileID) (*Handle, error) {
 	defer p.mu.Unlock()
 	pf, err := p.file("allocate", f)
 	if err != nil {
+		return nil, err
+	}
+	if err := p.refuseDurable("allocate", pf); err != nil {
 		return nil, err
 	}
 	if err := p.makeRoom("allocate", pf); err != nil {

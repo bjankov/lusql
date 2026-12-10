@@ -2952,7 +2952,7 @@ unspecified:
 - Whether the lock is taken on a directory Open then fails to load (it must be released either way)
 
 ## Step 71: Read-only primitives: a read-only pool and a WAL check that writes nothing
-status: todo
+status: done
 depends: 70
 decisions: D-48, D-23, D-28, D-31, D-46
 mode: single

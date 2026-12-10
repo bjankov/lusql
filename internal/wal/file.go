@@ -91,17 +91,7 @@ func load(f *os.File, path string) (*Log, error) {
 		}
 		return &Log{state: stateIdle, store: s}, nil
 	}
-	hdr := make([]byte, headerSize)
-	n, err := f.ReadAt(hdr, 0)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fileErr("read", path, err)
-	}
-	next, err := decodeHeader(hdr[:n], path)
-	if err != nil {
-		return nil, err
-	}
-	s.lsn = next
-	committed, err := s.scan(info.Size())
+	committed, err := s.decode(info.Size())
 	if err != nil {
 		return nil, err
 	}
@@ -109,6 +99,23 @@ func load(f *os.File, path string) (*Log, error) {
 		return &Log{state: stateCommitted, store: s}, nil
 	}
 	return &Log{state: stateIdle, store: s}, nil
+}
+
+// decode reads the header of a non-empty file of the given size, then scans
+// its records, reporting whether they end in a committed statement. It only
+// reads the file.
+func (s *fileStore) decode(size int64) (bool, error) {
+	hdr := make([]byte, headerSize)
+	n, err := s.f.ReadAt(hdr, 0)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, fileErr("read", s.path, err)
+	}
+	next, err := decodeHeader(hdr[:n], s.path)
+	if err != nil {
+		return false, err
+	}
+	s.lsn = next
+	return s.scan(size)
 }
 
 // scan reads the records of a file of the given size until the first one
