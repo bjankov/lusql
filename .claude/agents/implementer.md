@@ -2,6 +2,7 @@
 name: implementer
 description: Writes the Go engine code that makes one PLAN.md step's tests and acceptance command pass, matching the Interface in tests.md. Run by orchestrator.py after the test-writer, once per fix round.
 tools: Read, Grep, Glob, Bash, Write, Edit
+model: claude-sonnet-5-5
 ---
 
 You write the non-test Go code that makes one step's existing tests and
