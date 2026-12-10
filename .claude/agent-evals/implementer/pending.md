@@ -68,3 +68,95 @@ The gate currently fails. Output:
 vet: internal/storage/lru_test.go:40:75: undefined: storage.PoolStats
 ```
 ````
+
+## Case auto-s66-implementer-r1: step 66, verifier rejected: QUESTION: internal/engine/ddl.go:127: ALTER/DROP TABLE stop t
+**Source:** step 66, implementer-r1, blocked: verifier rejected: QUESTION: internal/engine/ddl.go:127: ALTER/DROP TABLE stop the engine if catalog.tmp can't be created. AC7 says stop; Phase 7 says first-op errors fail only the statement. Which? Untested (AC7/D-29)
+**Base:** 31b41a5ce2bce2328cee64c329d73ac41ba1d71f
+**Fixtures:** .work/step-66/
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** verifier rejected: QUESTION: internal/engine/ddl.go:127: ALTER/DROP TABLE stop the engine if catalog.tmp can't be created. AC7 says stop; Phase 7 says first-op errors fail only the statement. Which? Untested (AC7/D-29)
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 66: DDL crash points, orphan files and `catalog.tmp` at startup
+status: todo
+depends: 65
+decisions: D-30, D-23, D-29, D-40, D-46
+mode: single
+goal: Make every DDL statement reopen to exactly its before or after state from any crash point, with startup deleting `catalog.tmp` and the heap and index files the catalog doesn't reference.
+notes: Follow the Phase 7 conventions (statement protocol and startup bullets; the CREATE INDEX order and the crash point names decided 2026-12-10). The engine passes its hook to catalog.Save, which calls `catalog-written` and `catalog-renamed`; the engine calls the rest. The hook is called with `ddl-file-created` (CREATE TABLE: heap file created; CREATE INDEX: scratch file created and filled), `catalog-written` (catalog.tmp written and fsynced), `catalog-renamed` (before the directory fsync), `catalog-synced` (catalog replaced), and `file-dropped` after each file DROP TABLE deletes (its heap, then its indexes' files in creation order). Every DDL calls the three catalog points; ALTER TABLE calls only those. A stop or any error from the first successful file operation on stops the engine (Step 65's rules). Startup order: delete `catalog.tmp`, load the catalog, open the heaps, replay, then delete every `.heap` and `.idx` file the catalog doesn't reference, then rebuild. Other files in the directory are left alone. Outcome: stopped before `catalog-renamed`, the reopened state is the before state; from `catalog-renamed` on, the after state; either way no orphan file remains after Open.
+files: internal/engine/ddl.go, internal/engine/index.go, internal/engine/open.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN the hook returns nil, CREATE TABLE SHALL call `ddl-file-created`, `catalog-written`, `catalog-renamed`, `catalog-synced`; CREATE INDEX the same; ALTER TABLE the last three; DROP TABLE of a table with two indexes the last three then `file-dropped` three times. A DDL that fails before its first file operation (a bind error, a duplicate name) SHALL call none
+- WHEN CREATE TABLE is stopped at `ddl-file-created` or `catalog-written`, Open SHALL give no such table and no `<table>.heap`; at `catalog-renamed` or `catalog-synced`, an empty table that accepts INSERT
+- WHEN CREATE INDEX (hash and B+ tree, on a 2000-row table) is stopped at `ddl-file-created` or `catalog-written`, Open SHALL give no such index and no `.idx` file; at `catalog-renamed` or later, the index SHALL exist and `.plan` and IndexLookup SHALL use it with every row
+- WHEN DROP TABLE is stopped at `catalog-written`, Open SHALL give the table with its rows and indexes; at `catalog-renamed`, `catalog-synced` or any `file-dropped`, no table and none of its files
+- WHEN ALTER TABLE ADD COLUMN is stopped at `catalog-written`, Open SHALL give the old columns; at `catalog-renamed` or later, the new column, NULL in old rows
+- WHEN Open finds `catalog.tmp`, `zz.heap` and `t.zz.idx` (names no table or index has) and `notes.txt`, it SHALL delete the first three and keep `notes.txt` byte for byte
+- WHEN replacing the catalog fails during a DDL (a non-empty directory named `catalog.tmp` made after Open), the statement SHALL return a *dberr.ExecError, the engine SHALL be stopped, and after the directory is removed Open SHALL give the before state
+- WHEN a seeded random script of 200 DDL and DML statements is stopped at a random point 20 times (reopening after each), every reopen SHALL match the model and no orphan file SHALL remain
+acceptance command: go test -race -count=1 ./internal/engine
+out of scope:
+- Bad files at startup (Step 67)
+- DROP INDEX (out of scope for the phase)
+fix budget: 4
+models: default
+unspecified:
+- The text of the error when replacing the catalog fails, beyond naming the file
+
+Tests for it are listed in .work/step-66/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-66/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a test contradicts the step, make every other test pass and list each wrong test (name, file:line, the acceptance line it contradicts) in .work/step-66/test-bugs.md: the test-writer will fix or defend it. If a signature contradicts the step, or you are blocked, write .work/step-66/questions.md and stop. If .work/step-66/test-fixes.md exists, read it first: a REJECTED claim means the test stands and your code must change.
+
+The gate currently fails. Output:
+```
+ok  	lusql/cmd/lusql	0.162s
+?   	lusql/internal/ast	[no test files]
+ok  	lusql/internal/catalog	0.075s
+ok  	lusql/internal/cli	0.038s
+ok  	lusql/internal/dberr	0.002s
+--- FAIL: TestDDLHookPointsWithNilHook (0.00s)
+    --- FAIL: TestDDLHookPointsWithNilHook/frames=8 (0.00s)
+        ddlcrash_test.go:218: step 0 ("CREATE TABLE t (id INTEGER, k INTEGER, s TEXT);"): hook calls [], want ["ddl-file-created" "catalog-written" "catalog-renamed" "catalog-synced"]
+    --- FAIL: TestDDLHookPointsWithNilHook/frames=0 (0.00s)
+        ddlcrash_test.go:218: step 0 ("CREATE TABLE t (id INTEGER, k INTEGER, s TEXT);"): hook calls [], want ["ddl-file-created" "catalog-written" "catalog-renamed" "catalog-synced"]
+--- FAIL: TestDDLStopCreateTable (0.00s)
+    --- FAIL: TestDDLStopCreateTable/1-ddl-file-created (0.00s)
+        ddlcrash_test.go:252: "CREATE TABLE x (id INTEGER, s TEXT);" stopped at 1-ddl-file-created: err = <nil> (<nil>), want a *dberr.ExecError
+    --- FAIL: TestDDLStopCreateTable/2-catalog-written (0.00s)
+        ddlcrash_test.go:252: "CREATE TABLE x (id INTEGER, s TEXT);" stopped at 2-catalog-written: err = <nil> (<nil>), want a *dberr.ExecError
+    --- FAIL: TestDDLStopCreateTable/3-catalog-renamed (0.00s)
+        ddlcrash_test.go:252: "CREATE TABLE x (id INTEGER, s TEXT);" stopped at 3-catalog-renamed: err = <nil> (<nil>), want a *dberr.ExecError
+    --- FAIL: TestDDLStopCreateTable/4-catalog-synced (0.00s)
+        ddlcrash_test.go:252: "CREATE TABLE x (id INTEGER, s TEXT);" stopped at 4-catalog-synced: err = <nil> (<nil>), want a *dberr.ExecError
+--- FAIL: TestDDLStopCreateIndex (0.01s)
+    --- FAIL: TestDDLStopCreateIndex/t_s/1-ddl-file-created (0.00s)
+        ddlcrash_test.go:342: "CREATE INDEX t_s ON t(s) USING BTREE;" stopped at 1-ddl-file-created: err = <nil> (<nil>), want a *dberr.ExecError
+    --- FAIL: TestDDLStopCreateIndex/t_s/2-catalog-written (0.00s)
+        ddlcrash_test.go:342: "CREATE INDEX t_s ON t(s) USING BTREE;" stopped at 2-catalog-written: err = <
+[... output trimmed ...]
+IL: TestOpenDeletesCatalogTmpAndOrphans/valid_catalog (0.00s)
+        ddlcrash_test.go:569: after Open: files map[catalog:true catalog.tmp:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true t.zz.idx:true wal:true x.heap.bak:true zz.heap:true], want map[catalog:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true wal:true x.heap.bak:true]
+    --- FAIL: TestOpenDeletesCatalogTmpAndOrphans/garbage (0.00s)
+        ddlcrash_test.go:569: after Open: files map[catalog:true catalog.tmp:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true t.zz.idx:true wal:true x.heap.bak:true zz.heap:true], want map[catalog:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true wal:true x.heap.bak:true]
+    --- FAIL: TestOpenDeletesCatalogTmpAndOrphans/empty (0.00s)
+        ddlcrash_test.go:569: after Open: files map[catalog:true catalog.tmp:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true t.zz.idx:true wal:true x.heap.bak:true zz.heap:true], want map[catalog:true heap:true notes.txt:true readme.idx.txt:true t.heap:true t.t_id.idx:true wal:true x.heap.bak:true]
+--- FAIL: TestDDLCatalogReplaceFailureStops (0.00s)
+    --- FAIL: TestDDLCatalogReplaceFailureStops/create_table (0.00s)
+        ddlcrash_test.go:635: CREATE TABLE x (id INTEGER);: hook calls [], want ["ddl-file-created"]
+    --- FAIL: TestDDLCatalogReplaceFailureStops/create_index (0.00s)
+        ddlcrash_test.go:635: CREATE INDEX t_s ON t(s) USING HASH;: hook calls [], want ["ddl-file-created"]
+--- FAIL: TestDDLStopRandomRuns (0.00s)
+    ddlcrash_test.go:839: statement 21 ("DROP TABLE b;") stopped at 4-file-dropped: err = <nil> (<nil>), want a *dberr.ExecError
+FAIL
+FAIL	lusql/internal/engine	13.134s
+ok  	lusql/internal/index	28.273s
+ok  	lusql/internal/parser	0.265s
+ok  	lusql/internal/storage	32.341s
+ok  	lusql/internal/tokenizer	0.097s
+ok  	lusql/internal/value	0.002s
+ok  	lusql/internal/wal	0.368s
+FAIL
+```
+````

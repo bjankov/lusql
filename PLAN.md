@@ -2785,7 +2785,7 @@ unspecified:
 - What Open does when a committed record names a table the catalog doesn't have (a *dberr.ExecError; Step 67 may pin it)
 
 ## Step 66: DDL crash points, orphan files and `catalog.tmp` at startup
-status: todo
+status: blocked
 depends: 65
 decisions: D-30, D-23, D-29, D-40, D-46
 mode: single
