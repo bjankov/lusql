@@ -153,3 +153,8 @@ Retrospective after step 55: lessons updated to 3402cfe0: added ['L10'], removed
 ## 2026-12-10 09:45
 Lessons update 3402cfe0 was kept: penalty 1.60 per step over steps 56–58 with it, vs 1.20 over steps 52–55 before (lower is better).
 - **For you:** lesson L8 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: For each error a step can return, add an acceptance line for every detail its text carries (row number counted from 1, offending value, how bytes like NUL are shown). If one error pins `row k`, say whether the step's other errors must too.
+
+## 2026-12-10 09:45
+Retrospective after step 58: lessons updated to 3e9a27b5: added none, removed none, revised ['L5'].
+- **For you:** Step 57 was blocked by its verifier only after a full run (about $4.17): step 56's rule that FlushFile clears dirty flags on scratch files lost data once step 57 added eviction. Before Phase 7 steps that add new mechanisms (WAL, recovery) run, consider checking each one's rules against every earlier Phase 7 rule they touch, since the planner lesson only reaches steps planned from now on.
+- **For you:** Promote planner lessons L5 and L8 into .claude/agents/planner.md: both have been kept through at least 3 evaluations, and step 57 confirms L5 again.

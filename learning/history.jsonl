@@ -106,3 +106,4 @@
 {"step": 58, "outcome": "done", "block_reason": "", "impl_rounds": 1, "first_run_survivors": 0, "first_run_claimed": 0, "survivor_types": [], "mutation_rounds": 0, "verifier_findings": [], "cost_usd": 3.0288, "turns": 53, "fix_budget": 3, "mutants_total": 6, "equivalence_claims": 0, "unspecified_claims": 0, "infra_block": false, "lessons_version": "3402cfe03e4e69f1f84847359362d0eed273c8b6", "time": "2026-12-10T09:45"}
 {"event": "evaluation", "version": "3402cfe03e4e69f1f84847359362d0eed273c8b6", "kept": true, "lesson_ids": ["L9", "L5", "L8", "L10"], "old_score": 1.2, "new_score": 1.6, "claims_split": true, "time": "2026-12-10T09:45"}
 {"event": "promotion", "ids": ["L8"], "time": "2026-12-10T09:45"}
+{"event": "retro", "after_step": 58, "result": "updated", "max_id": 10, "time": "2026-12-10T09:45"}
