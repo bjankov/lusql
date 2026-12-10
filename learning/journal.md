@@ -171,3 +171,9 @@ Retrospective after step 64: lessons unchanged.
 
 ## 2026-12-10 12:45
 - **For you:** step 65 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-65/questions.md).
+
+## 2026-12-10 15:50
+Retrospective after step 66: lessons updated to aea04cdc: added ['L11'], removed none, revised ['L10'].
+- **For you:** Check the remaining Phase 7 steps for unstated failure outcomes before they run. Steps 65 and 66 each spent a blocked attempt because the plan didn't say whether an I/O failure fails the statement, stops the engine or fails Open, or because the plan contradicted the Phase 7 rules. The new planner lesson only reaches steps planned from now on.
+- **For you:** Promote test-writer lesson L9 into .claude/agents/test-writer.md. history.jsonl recorded a promotion event for it after step 64, but it is still in lessons.md.
+- **For you:** One-off from step 66: a seeded random test couldn't reach the stop count its acceptance line required (17 of 20). If it happens again, consider telling the test-writer to assert the count the seed actually reaches, or to loop until the target count is met, before handing off.
