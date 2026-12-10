@@ -2474,7 +2474,7 @@ unspecified:
 - Error text beyond the parts the acceptance lines pin (file name, page number, `checksum mismatch`, `unsupported format version N`)
 
 ## Step 57: A bounded LRU pool with eviction and counters
-status: todo
+status: done
 depends: 56
 decisions: D-25, D-26, D-27, D-32, D-23, D-46
 mode: single

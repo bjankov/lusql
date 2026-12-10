@@ -477,9 +477,12 @@ func TestDiskFlushClearsDirty(t *testing.T) {
 	for _, f := range []storage.FileID{d, s} {
 		dkAllocWrite(t, p, f, dkPage(1))
 		dkFlush(t, p, f)
+		// Step 57 (decided 2026-12-10): FlushFile on a scratch file leaves
+		// its pages dirty, so eviction still writes them.
+		want := f == s
 		dirty, err := p.IsDirty(f, 0)
-		if err != nil || dirty {
-			t.Fatalf("IsDirty after FlushFile = %v, %v; want false", dirty, err)
+		if err != nil || dirty != want {
+			t.Fatalf("IsDirty(file %d) after FlushFile = %v, %v; want %v", f, dirty, err, want)
 		}
 	}
 	dkClose(t, p)
