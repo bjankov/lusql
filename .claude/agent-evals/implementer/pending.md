@@ -160,3 +160,120 @@ ok  	lusql/internal/wal	0.368s
 FAIL
 ```
 ````
+
+## Case auto-s68-implementer-r1: step 68, verifier rejected: cmd/lusql/data_test.go:326-333: kill window timed incl. in-pr
+**Source:** step 68, implementer-r1, blocked: verifier rejected: cmd/lusql/data_test.go:326-333: kill window timed incl. in-process race-built reference; under the acceptance cmd all 20 seeds killed after all 100 INSERTs, so no mid-statement kill is tested (acceptance line 2)
+**Base:** ee43670a51eefa8f14a8857f768830cb074837aa
+**Fixtures:** .work/step-68/
+**Should:** <what the agent should have done instead: fill in, then move this case to cases.md>
+**Must not:** verifier rejected: cmd/lusql/data_test.go:326-333: kill window timed incl. in-process race-built reference; under the acceptance cmd all 20 seeds killed after all 100 INSERTs, so no mid-statement kill is tested (acceptance line 2)
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 68: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
+status: todo
+depends: 67
+decisions: D-23, D-28, D-29, D-46
+mode: single
+goal: Let the CLI open a data directory and prove battery Section 10 with real SIGKILLs of the built binary.
+notes: Follow the Phase 7 conventions (crash testing and errors bullets; CLI decided by the user 2026-12-09). Usage: `lusql [-data DIR] [-pool PAGES] [-i] [file]`, flags before the file (Go's flag package). Without `-data` the engine is engine.New, as now. `-pool` without `-data`, or more than one file, is the usage line on stderr and exit 2. `-pool` is PoolFrames (default 256). `-i` makes it a REPL even when stdin isn't a terminal. An Open error is printed as `lusql: <error>` with exit 1. At the end the CLI Closes the engine; a Close error is exit 1. When the engine has stopped (Stopped non-nil), the CLI prints the Results as usual and exits 1 after the script, or after the REPL line that stopped it.
+files: cmd/lusql/main.go, internal/cli/run.go
+interface:
+- (no new exported names)
+acceptance:
+- WHEN battery Section 10 runs as six processes of the built binary on one data directory, sessions 1 and 3 fed line by line through `-i` and sent SIGKILL after their last statement's output, each of sessions 2, 4 and 6 SHALL print exactly the output its statements give when all six sessions' statements run in order in one engine.New
+- WHEN a 20000-row INSERT … VALUES statement (in 200-row statements) is fed through `-i` and SIGKILL arrives at a random moment (20 seeded times), a later run's `SELECT * … ORDER BY` SHALL show every 200-row statement either fully there or fully absent, and an index lookup SHALL agree with the table for every key
+- WHEN `-data` names a missing directory, it SHALL be created; WHEN it names a regular file or `-pool 7` is given, stderr SHALL hold `lusql: ` and an exec error, and the exit SHALL be 1
+- WHEN `-pool 8` is given without `-data`, or two files are given, stderr SHALL be `usage: lusql [-data DIR] [-pool PAGES] [-i] [file]` and the exit SHALL be 2
+- WHEN no flag is given, every existing CLI behaviour SHALL hold (script, piped stdin, REPL on a terminal)
+- WHEN a script runs with `-data` and ends normally, a second run with `SELECT` SHALL see its rows (clean exit, Close)
+acceptance command: go test -race -count=1 ./cmd/lusql ./internal/cli
+out of scope:
+- Bounded memory (Step 69)
+fix budget: 3
+models: default
+supersedes:
+- cmd/lusql/main_test.go: TestMainTooManyArguments expects `usage: lusql [file]`; the usage line SHALL be `usage: lusql [-data DIR] [-pool PAGES] [-i] [file]`
+unspecified:
+- What `-pool 0` does
+- How a stopped engine's exit 1 is tested (no hook is reachable through the CLI)
+
+Tests for it are listed in .work/step-68/tests.md. Match the package paths and signatures in its Interface section exactly, and make the whole gate pass (vet, gofmt, tests, then the step's acceptance command) without changing tests. This step's DECISIONS.md entries are fixed. You may not create or edit any *_test.go file; the orchestrator rejects it. Record what you did in .work/step-68/impl.md (append if it exists), including an 'Untested internals' list: internal logic with edge cases the tests don't cover. If a test contradicts the step, make every other test pass and list each wrong test (name, file:line, the acceptance line it contradicts) in .work/step-68/test-bugs.md: the test-writer will fix or defend it. If a signature contradicts the step, or you are blocked, write .work/step-68/questions.md and stop. If .work/step-68/test-fixes.md exists, read it first: a REJECTED claim means the test stands and your code must change.
+
+The gate currently fails. Output:
+```
+--- FAIL: TestMainSection10Killed (0.00s)
+    data_test.go:180: process exited (exit status 2) with stdout
+        ""
+        want
+        "lusql> "
+        (stderr "usage: lusql [file]\n")
+--- FAIL: TestMainKillDuringInserts (0.01s)
+    data_test.go:319: setup: exit 2, stderr "usage: lusql [file]\n"
+--- FAIL: TestMainDataMissingDirCreated (0.00s)
+    data_test.go:381: lusql -data missing: exit code 2, want 0 (stderr "usage: lusql [file]\n")
+    data_test.go:381: lusql -data missing: stderr "usage: lusql [file]\n", want empty
+    data_test.go:381: lusql -data missing: stdout
+        ""
+        want
+        "CREATE TABLE\n"
+    data_test.go:384: data directory /tmp/TestMainDataMissingDirCreated919018184/001/a/b: stat /tmp/TestMainDataMissingDirCreated919018184/001/a/b: no such file or directory, want a directory
+--- FAIL: TestMainDataRegularFile (0.00s)
+    data_test.go:411: -data regular file (piped): exit code 2, want 1
+    data_test.go:411: -data regular file (piped): stderr "usage: lusql [file]\n", want `lusql: ` and an exec error
+    data_test.go:411: -data regular file (-i): exit code 2, want 1
+    data_test.go:411: -data regular file (-i): stderr "usage: lusql [file]\n", want `lusql: ` and an exec error
+    data_test.go:411: -data regular file (file): exit code 2, want 1
+    data_test.go:411: -data regular file (file): stderr "usage: lusql [file]\n", want `lusql: ` and an exec error
+--- FAIL: TestMainPoolBoundary (0.01s)
+    data_test.go:422: -pool 7: exit code 2, want 1
+    data_test.go:422: -pool 7: stderr "usage: lusql [file]\n", want `lusql: ` and an exec error
+    data_test.go:424: create: exit code 2, want 0 (stderr "usage: lusql [file]\n")
+    data_test.go:424: create: stderr "usage: lusql [file]\n", want empty
+    data_test.go:424: create: stdout
+        ""
+        want
+        "CREATE TABLE\nINSERT 2\n"
+    data_test.go:425: -pool 7 existing dir: exit code 2, want 1
+    data_test.go:425: -pool 7 existing dir: stderr "usage: lusql [file]\n", want `lusq
+[... output trimmed ...]
+l [file]\n")
+    data_test.go:523: third run: stderr "usage: lusql [file]\n", want empty
+    data_test.go:523: third run: stdout
+        ""
+        want
+        "a | b\n--+-----\n2 | w\n3 | NULL\n(2 rows)\nb\n-\nw\n(1 row)\nProject t.b\n  IndexScan t USING t_a (BTREE): t.a = 2\n"
+--- FAIL: TestMainDataExitCommandPersists (0.00s)
+    data_test.go:535: lusql -data -i with .exit: exit code 2, want 0 (stderr "usage: lusql [file]\n")
+    data_test.go:535: lusql -data -i with .exit: stderr "usage: lusql [file]\n", want empty
+    data_test.go:535: lusql -data -i with .exit: stdout
+        ""
+        want
+        "lusql> CREATE TABLE\nlusql> INSERT 1\nlusql> "
+    data_test.go:538: reopen: exit code 2, want 0 (stderr "usage: lusql [file]\n")
+    data_test.go:538: reopen: stderr "usage: lusql [file]\n", want empty
+    data_test.go:538: reopen: stdout
+        ""
+        want
+        "a\n-\n5\n(1 row)\n"
+--- FAIL: TestMainTooManyArguments (0.00s)
+    main_test.go:224: args ["/tmp/TestMainTooManyArguments2262413943/001/a.sql" "/tmp/TestMainTooManyArguments2262413943/002/b.sql"]: stderr "usage: lusql [file]\n", want "usage: lusql [-data DIR] [-pool PAGES] [-i] [file]\n"
+    main_test.go:224: args ["/tmp/TestMainTooManyArguments2262413943/001/a.sql" "/tmp/TestMainTooManyArguments2262413943/002/b.sql" "/tmp/TestMainTooManyArguments2262413943/001/a.sql"]: stderr "usage: lusql [file]\n", want "usage: lusql [-data DIR] [-pool PAGES] [-i] [file]\n"
+    main_test.go:224: args ["x" "y"]: stderr "usage: lusql [file]\n", want "usage: lusql [-data DIR] [-pool PAGES] [-i] [file]\n"
+FAIL
+FAIL	lusql/cmd/lusql	0.219s
+?   	lusql/internal/ast	[no test files]
+ok  	lusql/internal/catalog	0.072s
+ok  	lusql/internal/cli	0.037s
+ok  	lusql/internal/dberr	0.002s
+ok  	lusql/internal/engine	14.723s
+ok  	lusql/internal/index	28.824s
+ok  	lusql/internal/parser	0.279s
+ok  	lusql/internal/storage	33.038s
+ok  	lusql/internal/tokenizer	0.097s
+ok  	lusql/internal/value	0.002s
+ok  	lusql/internal/wal	0.396s
+FAIL
+```
+````
