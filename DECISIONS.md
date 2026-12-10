@@ -189,8 +189,8 @@ All 46 decisions are final.
   of repairing it. Every statement that would write (DDL and DML) is refused;
   SELECT, `.plan` and `.exit;` run as usual.
 - **D-49 Query limits:** ExecuteContext honours a context: cancellation is
-  checked each time an operator reads a row, so any query stops within one
-  row of being cancelled. A DML statement cancelled before its COMMIT
+  checked before each statement starts and each time an operator reads a
+  row, so any query stops within one row of being cancelled. A DML statement cancelled before its COMMIT
   changes nothing; once COMMIT is logged, it runs to completion. A row cap
   truncates a SELECT's result and marks it truncated.
 - **D-50 MCP protocol:** Newline-delimited JSON-RPC 2.0 over stdin/stdout,
