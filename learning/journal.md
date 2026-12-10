@@ -197,3 +197,7 @@ Evals: test-writer: 6/6 pass (prompt or lessons changed).
 
 ## 2026-12-10 22:47
 - **For you:** step 73 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-73/questions.md).
+
+## 2026-12-10 22:47
+Lessons update 85148444 was kept: penalty 2.00 per step over steps 70–73 with it, vs 2.00 over steps 67–69 before (lower is better).
+- **For you:** lesson L10 (planner) has been kept through 3 evaluations. Consider moving it into .claude/agents/planner.md: When a step changes output or files an earlier step pinned (plan lines, page counts, golden rows, the file set of a data dir), grep existing *_test.go and testdata for it and list every matching file:line in supersedes:.
