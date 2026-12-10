@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"lusql/internal/catalog"
 	"lusql/internal/dberr"
@@ -51,7 +52,7 @@ func Open(dir string, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, storageErr(err)
 	}
-	lock, err := lockDir(dir)
+	lock, err := lockDir(dir, syscall.LOCK_EX)
 	if err != nil {
 		_ = pool.Close()
 		return nil, err
@@ -152,12 +153,28 @@ func isDataFile(name string) bool {
 // or index of the catalog names: what a DDL stopped before or after its
 // catalog replace leaves behind (Phase 7 startup step 5).
 func (e *Engine) deleteOrphans(dir string) error {
+	names, err := orphans(dir, e.cat)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.Remove(path); err != nil {
+			return &dberr.ExecError{Msg: fmt.Sprintf("open: remove %s: %v", path, err)}
+		}
+	}
+	return nil
+}
+
+// orphans returns the names of dir's `.heap` and `.idx` files that no table
+// or index of cat names, in directory order.
+func orphans(dir string, cat *catalog.Catalog) ([]string, error) {
 	keep := map[string]struct{}{}
-	for _, name := range e.cat.TableNames() {
+	for _, name := range cat.TableNames() {
 		keep[heapFile(name)] = struct{}{}
-		defs, err := e.cat.Indexes(name)
+		defs, err := cat.Indexes(name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, def := range defs {
 			keep[indexFile(name, def.Name)] = struct{}{}
@@ -165,19 +182,17 @@ func (e *Engine) deleteOrphans(dir string) error {
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return &dberr.ExecError{Msg: fmt.Sprintf("open: read %s: %v", dir, err)}
+		return nil, &dberr.ExecError{Msg: fmt.Sprintf("open: read %s: %v", dir, err)}
 	}
+	var names []string
 	for _, ent := range entries {
 		name := ent.Name()
 		if _, kept := keep[name]; kept || !isDataFile(name) {
 			continue
 		}
-		path := filepath.Join(dir, name)
-		if err := os.Remove(path); err != nil {
-			return &dberr.ExecError{Msg: fmt.Sprintf("open: remove %s: %v", path, err)}
-		}
+		names = append(names, name)
 	}
-	return nil
+	return names, nil
 }
 
 // openHeap opens the named table's heap.

@@ -9,17 +9,18 @@ import (
 	"lusql/internal/dberr"
 )
 
-// lockDir opens the directory dir itself and takes an exclusive flock on it
-// without waiting (D-47): no lock file, so dir's file list doesn't change.
+// lockDir opens the directory dir itself and takes a flock of mode on it
+// (syscall.LOCK_EX for Open, syscall.LOCK_SH for OpenReadOnly) without
+// waiting (D-47): no lock file, so dir's file list doesn't change.
 // A lock held by another open file description, in this process or
 // another, is a *dberr.ExecError holding `database is locked`. The kernel
 // drops the lock when the returned file is closed or the process dies.
-func lockDir(dir string) (*os.File, error) {
+func lockDir(dir string, mode int) (*os.File, error) {
 	f, err := os.Open(dir)
 	if err != nil {
 		return nil, &dberr.ExecError{Msg: fmt.Sprintf("open: lock %s: %v", dir, err)}
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err := syscall.Flock(int(f.Fd()), mode|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
 			return nil, &dberr.ExecError{Msg: "database is locked: " + dir}

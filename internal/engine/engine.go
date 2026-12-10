@@ -72,6 +72,12 @@ type Engine struct {
 	// lock is the data directory, open and flocked while Open's engine
 	// holds it (D-47); nil for New, and once a stop or Close releases it.
 	lock *os.File
+	// readOnly is set by OpenReadOnly: every writing statement is refused
+	// (D-48).
+	readOnly bool
+	// scratch is OpenReadOnly's private directory of index scratch files,
+	// removed by Close; empty for New and Open.
+	scratch string
 }
 
 // New returns an empty engine.
@@ -105,11 +111,22 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
-	err := errors.Join(e.pool.Close(), e.log.Close(), e.unlock())
+	err := errors.Join(e.pool.Close(), e.log.Close(), e.removeScratch(), e.unlock())
 	if e.stopErr != nil {
 		return nil
 	}
 	return err
+}
+
+// removeScratch removes OpenReadOnly's scratch directory, if e has one.
+func (e *Engine) removeScratch() error {
+	if e.scratch == "" {
+		return nil
+	}
+	if err := os.RemoveAll(e.scratch); err != nil {
+		return &dberr.ExecError{Msg: fmt.Sprintf("close: remove scratch: %v", err)}
+	}
+	return nil
 }
 
 // PoolStats returns the counters of the engine's pool (D-25).
@@ -176,14 +193,21 @@ func (e *Engine) RowCount(table string) (int, error) {
 
 // run executes one parsed statement under the engine lock: a read lock for
 // SELECT and .plan, a write lock for everything else (D-41). On a closed or
-// stopped engine it returns the statement's Tag with that error.
+// stopped engine it returns the statement's Tag with that error; then, on a
+// read-only engine, a writing statement returns `exec error: read-only
+// database` before it is bound (D-48).
 func (e *Engine) run(stmt ast.Statement) Result {
 	tag := tagOf(stmt)
+	writes := false
 	switch tag {
 	case TagSelect, TagPlan:
 		e.mu.RLock()
 		defer e.mu.RUnlock()
-	case TagCreateTable, TagDropTable, TagAlterTable, TagCreateIndex, TagInsert, TagUpdate, TagDelete, TagExit:
+	case TagExit:
+		e.mu.Lock()
+		defer e.mu.Unlock()
+	case TagCreateTable, TagDropTable, TagAlterTable, TagCreateIndex, TagInsert, TagUpdate, TagDelete:
+		writes = true
 		e.mu.Lock()
 		defer e.mu.Unlock()
 	default:
@@ -191,6 +215,9 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	}
 	if err := e.available(); err != nil {
 		return Result{Tag: tag, Err: err}
+	}
+	if writes && e.readOnly {
+		return Result{Tag: tag, Err: errReadOnly()}
 	}
 	switch s := stmt.(type) {
 	case ast.CreateTable:

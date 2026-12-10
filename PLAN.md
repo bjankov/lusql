@@ -2981,7 +2981,7 @@ unspecified:
 - Whether OpenNamed on a read-only pool checks a file's pages before they are fetched
 
 ## Step 72: engine.OpenReadOnly: a database opened without changing a byte of it
-status: todo
+status: done
 depends: 71
 decisions: D-47, D-48, D-40, D-46, D-41
 mode: single
