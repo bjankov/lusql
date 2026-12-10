@@ -2845,18 +2845,18 @@ unspecified:
 - Error text beyond the file name and the parts the acceptance lines pin
 
 ## Step 68: The CLI's -data, -pool and -i flags, and battery Section 10 as killed processes
-status: blocked
+status: todo
 depends: 67
 decisions: D-23, D-28, D-29, D-46
 mode: single
 goal: Let the CLI open a data directory and prove battery Section 10 with real SIGKILLs of the built binary.
-notes: Follow the Phase 7 conventions (crash testing and errors bullets; CLI decided by the user 2026-12-09). Usage: `lusql [-data DIR] [-pool PAGES] [-i] [file]`, flags before the file (Go's flag package). Without `-data` the engine is engine.New, as now. `-pool` without `-data`, or more than one file, is the usage line on stderr and exit 2. `-pool` is PoolFrames (default 256). `-i` makes it a REPL even when stdin isn't a terminal. An Open error is printed as `lusql: <error>` with exit 1. At the end the CLI Closes the engine; a Close error is exit 1. When the engine has stopped (Stopped non-nil), the CLI prints the Results as usual and exits 1 after the script, or after the REPL line that stopped it.
+notes: Follow the Phase 7 conventions (crash testing and errors bullets; CLI decided by the user 2026-12-09). Usage: `lusql [-data DIR] [-pool PAGES] [-i] [file]`, flags before the file (Go's flag package). Without `-data` the engine is engine.New, as now. `-pool` without `-data`, or more than one file, is the usage line on stderr and exit 2. `-pool` is PoolFrames (default 256). `-i` makes it a REPL even when stdin isn't a terminal. Decided 2026-12-10 (the verifier found every random-time kill landed after the last statement): the kill test times each kill by the k-th statement's output, so statement k+1 is in flight or not started, and either outcome is whole. An Open error is printed as `lusql: <error>` with exit 1. At the end the CLI Closes the engine; a Close error is exit 1. When the engine has stopped (Stopped non-nil), the CLI prints the Results as usual and exits 1 after the script, or after the REPL line that stopped it.
 files: cmd/lusql/main.go, internal/cli/run.go
 interface:
 - (no new exported names)
 acceptance:
 - WHEN battery Section 10 runs as six processes of the built binary on one data directory, sessions 1 and 3 fed line by line through `-i` and sent SIGKILL after their last statement's output, each of sessions 2, 4 and 6 SHALL print exactly the output its statements give when all six sessions' statements run in order in one engine.New
-- WHEN a 20000-row INSERT … VALUES statement (in 200-row statements) is fed through `-i` and SIGKILL arrives at a random moment (20 seeded times), a later run's `SELECT * … ORDER BY` SHALL show every 200-row statement either fully there or fully absent, and an index lookup SHALL agree with the table for every key
+- WHEN 100 INSERT statements of 200 rows each (a TEXT value of 1 KiB per row, on an indexed table) are fed one at a time through `-i`, and for each of 20 seeds the test waits for the output of statement k (k seeded in 20–80), writes statement k+1 and sends SIGKILL at once without waiting for its output, a later run's `SELECT * … ORDER BY` SHALL show exactly the rows of the first k or the first k+1 statements, never part of a statement, and an index lookup SHALL agree with the table for every key. The kill SHALL be timed only by the process's own output, never by a clock calibrated on other work
 - WHEN `-data` names a missing directory, it SHALL be created; WHEN it names a regular file or `-pool 7` is given, stderr SHALL hold `lusql: ` and an exec error, and the exit SHALL be 1
 - WHEN `-pool 8` is given without `-data`, or two files are given, stderr SHALL be `usage: lusql [-data DIR] [-pool PAGES] [-i] [file]` and the exit SHALL be 2
 - WHEN no flag is given, every existing CLI behaviour SHALL hold (script, piped stdin, REPL on a terminal)
