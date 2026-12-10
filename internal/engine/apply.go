@@ -10,44 +10,64 @@ import (
 
 // commit ends a statement whose changes are all planned and logged (D-09
 // steps 3 and 4): it commits the log and the batch, then applies each
-// committed record, read back from the log, to heap and to ixs, the table's
-// indexes, forces the heap's file (D-27) and truncates the log. Rows are applied only from the log's
-// records, never from values held in memory. cols are the table's column
-// kinds. The caller holds the write lock.
+// committed record, read back from the log, at its LSN to heap and to ixs,
+// the table's indexes, forces the heap's file (D-27) and truncates the log.
+// Rows are applied only from the log's records, never from values held in
+// memory. cols are the table's column kinds. The hook is called at each
+// crash point; its error, or any error from COMMIT on, stops the engine
+// (D-29). The caller holds the write lock.
 func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch, cols []value.Kind, ixs []tableIndex) error {
+	if err := e.point(pointAppended); err != nil {
+		return e.stop(err)
+	}
 	if err := e.log.Commit(); err != nil {
-		return e.abort(batch, err)
+		return e.stop(err)
+	}
+	if err := e.point(pointCommitted); err != nil {
+		return e.stop(err)
 	}
 	if err := batch.Commit(); err != nil {
-		return storageErr(err)
+		return e.stop(err)
 	}
 	cur, err := e.log.Committed()
 	if err != nil {
-		return err
+		return e.stop(err)
 	}
 	for {
 		rec, ok, err := cur.Next()
 		if err != nil {
-			return err
+			return e.stop(err)
 		}
 		if !ok {
 			break
 		}
 		if rec.File != heap.File() {
-			return &dberr.ExecError{Msg: fmt.Sprintf("log record for file %d, statement heap is file %d", rec.File, heap.File())}
+			return e.stop(&dberr.ExecError{Msg: fmt.Sprintf("log record for file %d, statement heap is file %d", rec.File, heap.File())})
 		}
 		change, err := storage.DecodeChange(rec.Data)
 		if err != nil {
-			return storageErr(err)
+			return e.stop(storageErr(err))
 		}
-		if err := e.apply(heap, cols, ixs, change); err != nil {
-			return err
+		if err := e.apply(heap, cols, ixs, change, rec.LSN); err != nil {
+			return e.stop(err)
+		}
+		if err := e.point(pointApplied); err != nil {
+			return e.stop(err)
 		}
 	}
 	if err := e.pool.FlushFile(heap.File()); err != nil {
-		return storageErr(err)
+		return e.stop(storageErr(err))
 	}
-	return e.log.Truncate()
+	if err := e.point(pointFlushed); err != nil {
+		return e.stop(err)
+	}
+	if err := e.log.Truncate(); err != nil {
+		return e.stop(err)
+	}
+	if err := e.point(pointTruncated); err != nil {
+		return e.stop(err)
+	}
+	return nil
 }
 
 // apply makes one committed change to heap, its row count and ixs. Entries
@@ -55,12 +75,12 @@ func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch, cols []value.K
 // row's entries are removed before the heap changes, so they are gone
 // before its slot can be reused (D-17); the new row's entries are added
 // from the row as applied. An insert adds 1 to the row count, a delete
-// subtracts 1, an update leaves it.
-func (e *Engine) apply(heap *storage.Heap, cols []value.Kind, ixs []tableIndex, change storage.Change) error {
+// subtracts 1, an update leaves it. lsn is the change's log position.
+func (e *Engine) apply(heap *storage.Heap, cols []value.Kind, ixs []tableIndex, change storage.Change, lsn uint64) error {
 	rid := change.RID()
 	switch change.Kind() {
 	case storage.ChangeInsert:
-		if err := applyHeap(heap, change); err != nil {
+		if err := applyHeap(heap, change, lsn); err != nil {
 			return err
 		}
 		e.counts[heap.File()]++
@@ -69,7 +89,7 @@ func (e *Engine) apply(heap *storage.Heap, cols []value.Kind, ixs []tableIndex, 
 		if err := unindexRow(heap, cols, ixs, rid); err != nil {
 			return err
 		}
-		if err := applyHeap(heap, change); err != nil {
+		if err := applyHeap(heap, change, lsn); err != nil {
 			return err
 		}
 		return indexRow(heap, cols, ixs, rid)
@@ -77,7 +97,7 @@ func (e *Engine) apply(heap *storage.Heap, cols []value.Kind, ixs []tableIndex, 
 		if err := unindexRow(heap, cols, ixs, rid); err != nil {
 			return err
 		}
-		if err := applyHeap(heap, change); err != nil {
+		if err := applyHeap(heap, change, lsn); err != nil {
 			return err
 		}
 		e.counts[heap.File()]--
@@ -87,9 +107,19 @@ func (e *Engine) apply(heap *storage.Heap, cols []value.Kind, ixs []tableIndex, 
 	}
 }
 
-// applyHeap applies change to heap.
-func applyHeap(heap *storage.Heap, change storage.Change) error {
-	if err := heap.Apply(change); err != nil {
+// applyHeap applies change, logged at lsn, to heap: the one heap apply of
+// both a live statement and replay (D-28). A file log's records carry LSNs
+// from 1 and are applied with ApplyAt, stamping each page's pageLSN; a
+// memory log's records carry LSN 0, which no page records, so they are
+// applied with Apply.
+func applyHeap(heap *storage.Heap, change storage.Change, lsn uint64) error {
+	var err error
+	if lsn == 0 {
+		err = heap.Apply(change)
+	} else {
+		err = heap.ApplyAt(change, lsn)
+	}
+	if err != nil {
 		return storageErr(err)
 	}
 	return nil

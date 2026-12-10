@@ -2749,7 +2749,7 @@ unspecified:
 - Open of a directory that has files but no `catalog`, or a `catalog.tmp` (Steps 66–67)
 
 ## Step 65: The WAL on disk, a stop hook, and replay at startup
-status: todo
+status: done
 depends: 64
 decisions: D-28, D-09, D-27, D-29, D-40, D-46
 mode: single

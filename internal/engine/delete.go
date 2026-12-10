@@ -56,7 +56,7 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 		if err != nil {
 			return 0, e.abort(batch, storageErr(err))
 		}
-		if err := e.log.Append(wal.Record{File: heap.File(), Data: change.Encode()}); err != nil {
+		if err := e.log.Append(wal.Record{File: heap.File(), Table: t.Name, Data: change.Encode()}); err != nil {
 			return 0, e.abort(batch, err)
 		}
 		n++

@@ -61,8 +61,13 @@ type Engine struct {
 	log    *wal.Log
 	// save makes a DDL statement's new catalog durable before the engine
 	// keeps it (D-30); New's does nothing.
-	save   func(*catalog.Catalog) error
-	closed bool
+	save func(*catalog.Catalog) error
+	// hook, if set, is called at each crash point (Options.Hook).
+	hook func(point string) error
+	// stopErr is the error that stopped the engine (D-29), nil while it
+	// runs.
+	stopErr error
+	closed  bool
 }
 
 // New returns an empty engine.
@@ -85,7 +90,9 @@ func errClosed() error {
 
 // Close closes the engine's pool and log. Afterwards every statement that
 // parses, Table, RowCount and IndexLookup return `exec error: engine
-// closed`; Close again returns nil.
+// closed`; Close again returns nil. On a stopped engine Close writes
+// nothing (neither does a running one) and returns nil whatever closing the
+// files gives, since the stop has already been reported.
 func (e *Engine) Close() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -93,7 +100,11 @@ func (e *Engine) Close() error {
 		return nil
 	}
 	e.closed = true
-	return errors.Join(e.pool.Close(), e.log.Close())
+	err := errors.Join(e.pool.Close(), e.log.Close())
+	if e.stopErr != nil {
+		return nil
+	}
+	return err
 }
 
 // PoolStats returns the counters of the engine's pool (D-25).
@@ -132,8 +143,8 @@ func (e *Engine) Execute(sql string) []Result {
 func (e *Engine) Table(name string) (catalog.Table, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	if e.closed {
-		return catalog.Table{}, errClosed()
+	if err := e.available(); err != nil {
+		return catalog.Table{}, err
 	}
 	return e.cat.Table(name)
 }
@@ -144,8 +155,8 @@ func (e *Engine) Table(name string) (catalog.Table, error) {
 func (e *Engine) RowCount(table string) (int, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	if e.closed {
-		return 0, errClosed()
+	if err := e.available(); err != nil {
+		return 0, err
 	}
 	_, heap, err := e.table(table)
 	if err != nil {
@@ -159,8 +170,8 @@ func (e *Engine) RowCount(table string) (int, error) {
 }
 
 // run executes one parsed statement under the engine lock: a read lock for
-// SELECT and .plan, a write lock for everything else (D-41). On a closed
-// engine it returns the statement's Tag with the closed error.
+// SELECT and .plan, a write lock for everything else (D-41). On a closed or
+// stopped engine it returns the statement's Tag with that error.
 func (e *Engine) run(stmt ast.Statement) Result {
 	tag := tagOf(stmt)
 	switch tag {
@@ -173,8 +184,8 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	default:
 		return Result{Tag: tag, Err: &dberr.ExecError{Msg: fmt.Sprintf("run: unhandled tag %v", tag)}}
 	}
-	if e.closed {
-		return Result{Tag: tag, Err: errClosed()}
+	if err := e.available(); err != nil {
+		return Result{Tag: tag, Err: err}
 	}
 	switch s := stmt.(type) {
 	case ast.CreateTable:

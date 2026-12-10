@@ -2,11 +2,14 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"lusql/internal/catalog"
+	"lusql/internal/dberr"
 	"lusql/internal/storage"
 	"lusql/internal/value"
 	"lusql/internal/wal"
@@ -20,13 +23,17 @@ type Options struct {
 	// PoolFrames is the buffer pool's size in pages; 0 means 256, and fewer
 	// than 8 is an error.
 	PoolFrames int
+	// Hook, if set, is called at each crash point of a statement; a non-nil
+	// error stops the engine there (Phase 7 crash testing).
+	Hook func(point string) error
 }
 
 // Open returns an engine on the data directory dir, creating it if it is
 // missing and writing an empty catalog if it has none (D-23). It loads the
-// catalog, opens each table's heap file, counts its rows and rebuilds each
-// index in a new scratch file from its table's rows (D-40). The statement
-// log is kept in memory.
+// catalog, opens each table's heap file and the log `wal` (creating it),
+// replays the log's committed statement if it holds one (D-28), then counts
+// each table's rows and rebuilds each index in a new scratch file from its
+// table's rows (D-40). On any error it closes what it opened.
 func Open(dir string, opts Options) (*Engine, error) {
 	frames := opts.PoolFrames
 	if frames == 0 {
@@ -41,11 +48,13 @@ func Open(dir string, opts Options) (*Engine, error) {
 		_ = pool.Close()
 		return nil, err
 	}
+	e.hook = opts.Hook
 	return e, nil
 }
 
 // load builds the engine of dir on pool, writing an empty catalog first if
-// dir has none.
+// dir has none. On error it closes the log if it opened it; the caller
+// closes pool.
 func load(dir string, pool *storage.Pool) (*Engine, error) {
 	save := func(c *catalog.Catalog) error { return catalog.Save(dir, c, nil) }
 	if _, err := os.Stat(filepath.Join(dir, "catalog")); errors.Is(err, fs.ErrNotExist) {
@@ -63,24 +72,34 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 		heaps:   map[string]*storage.Heap{},
 		indexes: map[string]structure{},
 		counts:  map[storage.FileID]int{},
-		log:     wal.NewMem(),
 		save:    save,
 	}
-	for _, name := range cat.TableNames() {
-		if err := e.openTable(name); err != nil {
+	names := cat.TableNames()
+	for _, name := range names {
+		if err := e.openHeap(name); err != nil {
+			return nil, err
+		}
+	}
+	log, err := wal.Open(filepath.Join(dir, "wal"))
+	if err != nil {
+		return nil, err
+	}
+	e.log = log
+	if err := e.replay(); err != nil {
+		_ = log.Close()
+		return nil, err
+	}
+	for _, name := range names {
+		if err := e.rebuild(name); err != nil {
+			_ = log.Close()
 			return nil, err
 		}
 	}
 	return e, nil
 }
 
-// openTable opens the named table's heap, counts its rows and rebuilds its
-// indexes in creation order.
-func (e *Engine) openTable(name string) error {
-	t, err := e.cat.Table(name)
-	if err != nil {
-		return err
-	}
+// openHeap opens the named table's heap.
+func (e *Engine) openHeap(name string) error {
 	f, err := e.pool.OpenNamed(heapFile(name))
 	if err != nil {
 		return storageErr(err)
@@ -89,13 +108,70 @@ func (e *Engine) openTable(name string) error {
 	if err != nil {
 		return storageErr(err)
 	}
+	e.heaps[name] = heap
+	return nil
+}
+
+// replay applies the log's committed statement, if it holds one, to the
+// heaps its records name, each record at its LSN through the live
+// statement's heap apply (D-28), then forces those heaps (D-27) and
+// truncates the log. A record that names no table or fails to apply is a
+// *dberr.ExecError, and the log keeps the statement.
+func (e *Engine) replay() error {
+	cur, err := e.log.Committed()
+	if err != nil {
+		// An idle log: no statement to replay.
+		return nil
+	}
+	var touched []*storage.Heap
+	for {
+		rec, ok, err := cur.Next()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+		heap, found := e.heaps[rec.Table]
+		if !found {
+			return &dberr.ExecError{Msg: fmt.Sprintf("replay: log record %d names table %q, which the catalog doesn't have", rec.LSN, rec.Table)}
+		}
+		change, err := storage.DecodeChange(rec.Data)
+		if err != nil {
+			return storageErr(err)
+		}
+		if err := applyHeap(heap, change, rec.LSN); err != nil {
+			return fmt.Errorf("replay of log record %d: %w", rec.LSN, err)
+		}
+		if !slices.Contains(touched, heap) {
+			touched = append(touched, heap)
+		}
+	}
+	for _, heap := range touched {
+		if err := e.pool.FlushFile(heap.File()); err != nil {
+			return storageErr(err)
+		}
+	}
+	return e.log.Truncate()
+}
+
+// rebuild counts the named table's rows and rebuilds its indexes in
+// creation order.
+func (e *Engine) rebuild(name string) error {
+	t, err := e.cat.Table(name)
+	if err != nil {
+		return err
+	}
+	heap, ok := e.heaps[name]
+	if !ok {
+		return &dberr.ExecError{Msg: fmt.Sprintf("table %q has no heap", name)}
+	}
 	cols := kinds(t)
 	n, err := countRows(heap, cols)
 	if err != nil {
 		return err
 	}
-	e.heaps[name] = heap
-	e.counts[f] = n
+	e.counts[heap.File()] = n
 	defs, err := e.cat.Indexes(name)
 	if err != nil {
 		return err

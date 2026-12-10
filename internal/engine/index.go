@@ -293,8 +293,8 @@ func (e *Engine) dropIndexes(ixs []catalog.Index) error {
 func (e *Engine) IndexLookup(name string, key value.Value) ([][]value.Value, error) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	if e.closed {
-		return nil, errClosed()
+	if err := e.available(); err != nil {
+		return nil, err
 	}
 	ix, err := e.cat.Index(name)
 	if err != nil {

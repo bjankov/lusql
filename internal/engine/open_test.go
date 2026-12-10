@@ -380,7 +380,7 @@ func TestOpenEmptyDatabaseTwice(t *testing.T) {
 	dkClose(t, e)
 	e = dkOpen(t, dir, 0)
 	defer e.Close()
-	dkWantFiles(t, "reopened empty database", dkFiles(t, dir), map[string]bool{"catalog": true})
+	dkWantFiles(t, "reopened empty database", dkFiles(t, dir), map[string]bool{"catalog": true, "wal": true})
 	dkWantBindErr(t, "Table(t)", func() error { _, err := e.Table("t"); return err }())
 	dkOK(t, e, "CREATE TABLE t (a INTEGER);")
 }
@@ -578,11 +578,11 @@ func TestOpenDropTableRemovesFiles(t *testing.T) {
 
 	dkOK(t, e, "DROP TABLE T1;")
 	dkWantFiles(t, "after DROP TABLE T1", dkFiles(t, dir),
-		map[string]bool{"catalog": true, "t2.heap": true, "t2.t2_id.idx": true})
+		map[string]bool{"catalog": true, "wal": true, "t2.heap": true, "t2.t2_id.idx": true})
 	dkWantBindErr(t, "Table(t1)", func() error { _, err := e.Table("t1"); return err }())
 	dkOK(t, e, "DROP TABLE IF EXISTS t1;")
 	dkWantFiles(t, "after DROP TABLE IF EXISTS t1", dkFiles(t, dir),
-		map[string]bool{"catalog": true, "t2.heap": true, "t2.t2_id.idx": true})
+		map[string]bool{"catalog": true, "wal": true, "t2.heap": true, "t2.t2_id.idx": true})
 	dkClose(t, e)
 
 	e = dkOpen(t, dir, 0)

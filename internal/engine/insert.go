@@ -47,7 +47,7 @@ func (e *Engine) insert(s ast.Insert) (int, error) {
 		if err := checkKeys(ixs, row); err != nil {
 			return 0, e.abort(batch, err)
 		}
-		if err := e.log.Append(wal.Record{File: heap.File(), Data: change.Encode()}); err != nil {
+		if err := e.log.Append(wal.Record{File: heap.File(), Table: t.Name, Data: change.Encode()}); err != nil {
 			return 0, e.abort(batch, err)
 		}
 	}
