@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/ast"
@@ -14,10 +15,12 @@ import (
 // insert binds s and inserts its rows atomically through the statement log
 // (D-09), returning the number of rows inserted. Binding checks the table,
 // then the column list left to right, then each row in order: its count,
-// then its values left to right. Each row is planned and logged as soon as
-// it is bound. On any error nothing is stored. The caller holds the write
-// lock.
-func (e *Engine) insert(s ast.Insert) (int, error) {
+// then its values left to right, then its size as the batch plans it, then
+// its keys against the table's indexes. Once every row is bound and planned
+// it checks ctx before it starts (D-49); then each planned change is logged
+// in order, and commit checks ctx again before COMMIT. On any error nothing
+// is stored. The caller holds the write lock.
+func (e *Engine) insert(ctx context.Context, s ast.Insert) (int, error) {
 	t, heap, err := e.table(s.Table)
 	if err != nil {
 		return 0, err
@@ -35,6 +38,7 @@ func (e *Engine) insert(s ast.Insert) (int, error) {
 	if err != nil {
 		return 0, storageErr(err)
 	}
+	changes := make([]storage.Change, len(s.Rows))
 	for i, vals := range s.Rows {
 		row, err := bindRow(t, positions, i+1, vals)
 		if err != nil {
@@ -47,11 +51,17 @@ func (e *Engine) insert(s ast.Insert) (int, error) {
 		if err := checkKeys(ixs, row); err != nil {
 			return 0, e.abort(batch, err)
 		}
+		changes[i] = change
+	}
+	if err := cancelled(ctx); err != nil {
+		return 0, e.abort(batch, err)
+	}
+	for _, change := range changes {
 		if err := e.log.Append(wal.Record{File: heap.File(), Table: t.Name, Data: change.Encode()}); err != nil {
 			return 0, e.abort(batch, err)
 		}
 	}
-	if err := e.commit(heap, batch, cols, ixs); err != nil {
+	if err := e.commit(ctx, heap, batch, cols, ixs); err != nil {
 		return 0, err
 	}
 	return len(s.Rows), nil

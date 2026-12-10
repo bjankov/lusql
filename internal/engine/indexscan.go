@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/catalog"
@@ -13,8 +14,10 @@ import (
 // indexScan is the Volcano operator that reads a table's rows through an
 // index (D-08): the full row at each candidate RID, read from the heap with
 // the catalog's current column kinds, so columns added by ALTER read NULL
-// (D-18). Open may be called again after Close.
+// (D-18). It checks ctx before it returns each row (D-49). Open may be
+// called again after Close.
 type indexScan struct {
+	ctx  context.Context
 	heap *storage.Heap
 	cols []value.Kind
 	path accessPath
@@ -136,7 +139,7 @@ func (s *indexScan) Open() {
 }
 
 // Next returns the next kept row, or ok == false once every candidate was
-// read.
+// read; the cancelled error instead of a row once ctx is done.
 func (s *indexScan) Next() ([]value.Value, bool, error) {
 	if s.err != nil {
 		return nil, false, storageErr(s.err)
@@ -155,6 +158,9 @@ func (s *indexScan) Next() ([]value.Value, bool, error) {
 			return nil, false, err
 		}
 		if keep {
+			if err := cancelled(s.ctx); err != nil {
+				return nil, false, err
+			}
 			return row, true, nil
 		}
 	}

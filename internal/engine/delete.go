@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+
 	"lusql/internal/ast"
 	"lusql/internal/wal"
 )
@@ -8,9 +10,11 @@ import (
 // deleteRows binds s, then deletes the rows its WHERE matches (every row
 // without WHERE) atomically through the statement log (D-09), returning the
 // number of rows matched. Each matched row is planned and logged as soon as
-// the scan reaches it; nothing is applied before COMMIT. On any error
+// the scan reaches it; nothing is applied before COMMIT. Once bound it
+// checks ctx before it starts, and commit checks it again before COMMIT
+// (D-49). On any error
 // nothing is deleted. The caller holds the write lock.
-func (e *Engine) deleteRows(s ast.Delete) (int, error) {
+func (e *Engine) deleteRows(ctx context.Context, s ast.Delete) (int, error) {
 	t, heap, err := e.table(s.Table)
 	if err != nil {
 		return 0, err
@@ -22,6 +26,9 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+	}
+	if err := cancelled(ctx); err != nil {
+		return 0, err
 	}
 	cols := kinds(t)
 	ixs, err := e.tableIndexes(t)
@@ -61,7 +68,7 @@ func (e *Engine) deleteRows(s ast.Delete) (int, error) {
 		}
 		n++
 	}
-	if err := e.commit(heap, batch, cols, ixs); err != nil {
+	if err := e.commit(ctx, heap, batch, cols, ixs); err != nil {
 		return 0, err
 	}
 	return n, nil

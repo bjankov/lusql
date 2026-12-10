@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+
 	"lusql/internal/ast"
 	"lusql/internal/value"
 )
@@ -41,14 +43,21 @@ func (p *project) Close() {
 // serves reads through an IndexScan, with the other conjuncts in the Filter
 // (none: no Filter); otherwise the Filter holds the whole WHERE, when there
 // is one, over planJoins' left-deep tree over the tables ordered by row
-// count (Phase 5 conventions). The caller holds the read lock.
-func (e *Engine) selectRows(s ast.Select) Result {
+// count (Phase 5 conventions). Once bound and planned it checks ctx before
+// it starts, and its leaves check ctx before each row (D-49). With
+// lim.MaxRows > 0 it keeps the first MaxRows rows Project returns (so after
+// any Sort) and sets Truncated when Project had another. The caller holds
+// the read lock.
+func (e *Engine) selectRows(ctx context.Context, s ast.Select, lim Limits) Result {
 	b, err := e.bindSelect(s)
 	if err != nil {
 		return Result{Tag: TagSelect, Err: err}
 	}
-	input, err := e.rowSource(s, b)
+	input, err := e.rowSource(ctx, s, b)
 	if err != nil {
+		return Result{Tag: TagSelect, Err: err}
+	}
+	if err := cancelled(ctx); err != nil {
 		return Result{Tag: TagSelect, Err: err}
 	}
 	if len(b.keys) > 0 {
@@ -58,6 +67,7 @@ func (e *Engine) selectRows(s ast.Select) Result {
 	op.Open()
 	defer op.Close()
 	rows := [][]value.Value{}
+	truncated := false
 	for {
 		row, ok, err := op.Next()
 		if err != nil {
@@ -66,16 +76,20 @@ func (e *Engine) selectRows(s ast.Select) Result {
 		if !ok {
 			break
 		}
+		if lim.MaxRows > 0 && len(rows) == lim.MaxRows {
+			truncated = true
+			break
+		}
 		rows = append(rows, row)
 	}
-	return Result{Tag: TagSelect, Columns: b.names, Rows: rows, Count: len(rows)}
+	return Result{Tag: TagSelect, Columns: b.names, Rows: rows, Count: len(rows), Truncated: truncated}
 }
 
 // rowSource is the operator below Sort and Project that yields the rows of
 // the bound SELECT s passing its WHERE: an IndexScan under a Filter of the
 // remaining conjuncts when chooseAccess picks an index, else the join tree
-// under a Filter of the whole WHERE.
-func (e *Engine) rowSource(s ast.Select, b boundSelect) (operator, error) {
+// under a Filter of the whole WHERE. Its leaves check ctx.
+func (e *Engine) rowSource(ctx context.Context, s ast.Select, b boundSelect) (operator, error) {
 	a, err := e.chooseAccess(s, b)
 	if err != nil {
 		return nil, err
@@ -85,7 +99,7 @@ func (e *Engine) rowSource(s ast.Select, b boundSelect) (operator, error) {
 		if err != nil {
 			return nil, err
 		}
-		input := tree.operator(b)
+		input := tree.operator(ctx, b)
 		if b.where != nil {
 			input = &filter{input: input, cond: b.where}
 		}
@@ -96,7 +110,7 @@ func (e *Engine) rowSource(s ast.Select, b boundSelect) (operator, error) {
 		return nil, err
 	}
 	bt := b.tables[0]
-	var input operator = &indexScan{heap: bt.heap, cols: kinds(bt.table), path: path}
+	var input operator = &indexScan{ctx: ctx, heap: bt.heap, cols: kinds(bt.table), path: path}
 	if len(a.rest) == 0 {
 		return input, nil
 	}

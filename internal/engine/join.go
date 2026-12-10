@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"sort"
 
@@ -299,14 +300,14 @@ func equiJoin(sc scope, c joinCond, inner int) *seek {
 	return &seek{inner: l.pos, outer: r.pos}
 }
 
-// operator builds t's Volcano tree over b's heaps. Each join's condition is
+// operator builds t's Volcano tree over b's heaps, its leaves checking ctx. Each join's condition is
 // TRUE ANDed with its conjuncts in written order, which under three-valued
 // logic is the same as the conjuncts ANDed.
-func (t joinTree) operator(b boundSelect) operator {
+func (t joinTree) operator(ctx context.Context, b boundSelect) operator {
 	last := b.scope[len(b.scope)-1]
 	width := last.offset + len(last.table.Columns)
 	first := t.order[0]
-	var input operator = scanOf(b.tables[first])
+	var input operator = scanOf(ctx, b.tables[first])
 	outerAt := b.scope[first].offset
 	for k := 1; k < len(t.order); k++ {
 		inner := t.order[k]
@@ -316,7 +317,7 @@ func (t joinTree) operator(b boundSelect) operator {
 		}
 		j := &nestedLoopJoin{
 			outer:   input,
-			inner:   scanOf(b.tables[inner]),
+			inner:   scanOf(ctx, b.tables[inner]),
 			on:      on,
 			outerAt: outerAt,
 			innerAt: b.scope[inner].offset,
@@ -324,7 +325,7 @@ func (t joinTree) operator(b boundSelect) operator {
 		}
 		if sk := t.seeks[k]; sk != nil {
 			bt := b.tables[inner]
-			scan := &indexScan{heap: bt.heap, cols: kinds(bt.table)}
+			scan := &indexScan{ctx: ctx, heap: bt.heap, cols: kinds(bt.table)}
 			j.inner = scan
 			j.probe = &probe{scan: scan, st: sk.st, pos: sk.inner - j.innerAt, at: sk.outer - outerAt}
 		}
@@ -334,9 +335,9 @@ func (t joinTree) operator(b boundSelect) operator {
 	return input
 }
 
-// scanOf is a SeqScan of bt's heap.
-func scanOf(bt boundTable) *seqScan {
-	return &seqScan{heap: bt.heap, cols: kinds(bt.table)}
+// scanOf is a SeqScan of bt's heap checking ctx.
+func scanOf(ctx context.Context, bt boundTable) *seqScan {
+	return &seqScan{ctx: ctx, heap: bt.heap, cols: kinds(bt.table)}
 }
 
 // columnsOf appends to into the combined-row position of every column e

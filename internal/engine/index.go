@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/ast"
@@ -125,8 +126,9 @@ func catalogMethod(m ast.IndexMethod) (catalog.IndexMethod, error) {
 // catalog names the index only once it is built). The caller holds the
 // write lock. If creating or filling fails, the file is dropped and nothing
 // changes; from the point on, a hook stop or any error stops the engine
-// (D-29).
-func (e *Engine) createIndex(s ast.CreateIndex) error {
+// (D-29). Once the copy accepts the definition it checks ctx before it
+// starts (D-49).
+func (e *Engine) createIndex(ctx context.Context, s ast.CreateIndex) error {
 	method, err := catalogMethod(s.Method)
 	if err != nil {
 		return err
@@ -147,6 +149,9 @@ func (e *Engine) createIndex(s ast.CreateIndex) error {
 		return err
 	}
 	if err := cat.CreateIndex(def); err != nil {
+		return err
+	}
+	if err := cancelled(ctx); err != nil {
 		return err
 	}
 	st, err := e.newStructure(t.Name, def, t.Columns[pos].Type)

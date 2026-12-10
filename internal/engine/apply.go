@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/dberr"
@@ -15,10 +16,15 @@ import (
 // Rows are applied only from the log's records, never from values held in
 // memory. cols are the table's column kinds. The hook is called at each
 // crash point; its error, or any error from COMMIT on, stops the engine
-// (D-29). The caller holds the write lock.
-func (e *Engine) commit(heap *storage.Heap, batch *storage.Batch, cols []value.Kind, ixs []tableIndex) error {
+// (D-29). After the appended point and before COMMIT it checks ctx: done
+// then, the statement is aborted and changes nothing (D-49, D-09 step 2);
+// from COMMIT on it runs to completion. The caller holds the write lock.
+func (e *Engine) commit(ctx context.Context, heap *storage.Heap, batch *storage.Batch, cols []value.Kind, ixs []tableIndex) error {
 	if err := e.point(pointAppended); err != nil {
 		return e.stop(err)
+	}
+	if err := cancelled(ctx); err != nil {
+		return e.abort(batch, err)
 	}
 	if err := e.log.Commit(); err != nil {
 		return e.stop(err)

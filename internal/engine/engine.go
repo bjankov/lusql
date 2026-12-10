@@ -2,15 +2,17 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
 	"lusql/internal/ast"
 	"lusql/internal/catalog"
 	"lusql/internal/dberr"
-	"lusql/internal/parser"
 	"lusql/internal/storage"
 	"lusql/internal/value"
 	"lusql/internal/wal"
@@ -42,6 +44,9 @@ type Result struct {
 	Count   int
 	Plan    []string
 	Err     error
+	// Truncated is set on a SELECT that Limits.MaxRows cut short: at
+	// least one more row existed.
+	Truncated bool
 }
 
 // Engine is one database: a catalog, one heap per table and one structure
@@ -143,21 +148,10 @@ func (e *Engine) ResidentPages() int {
 // Execute parses sql as a script and runs its statements in order, each
 // bound against the catalog as the earlier ones left it (D-13). It returns
 // one Result per statement; a failing statement doesn't stop later ones.
-// `.exit;` gives the last Result: nothing after it runs.
+// `.exit;` gives the last Result: nothing after it runs. It is
+// ExecuteContext without a deadline or a row cap.
 func (e *Engine) Execute(sql string) []Result {
-	var results []Result
-	for _, pr := range parser.ParseScript(sql) {
-		if pr.Err != nil {
-			results = append(results, Result{Err: pr.Err})
-			continue
-		}
-		r := e.run(pr.Stmt)
-		results = append(results, r)
-		if r.Tag == TagExit {
-			break
-		}
-	}
-	return results
+	return e.ExecuteContext(context.Background(), sql, Limits{})
 }
 
 // Table returns a copy of the named table's schema, ignoring case, or a
@@ -169,6 +163,43 @@ func (e *Engine) Table(name string) (catalog.Table, error) {
 		return catalog.Table{}, err
 	}
 	return e.cat.Table(name)
+}
+
+// Tables returns a copy of every table's schema, sorted by lowercase name;
+// an engine without tables gives an empty slice.
+func (e *Engine) Tables() ([]catalog.Table, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if err := e.available(); err != nil {
+		return nil, err
+	}
+	names := e.cat.TableNames()
+	tables := make([]catalog.Table, len(names))
+	for i, name := range names {
+		t, err := e.cat.Table(name)
+		if err != nil {
+			return nil, err
+		}
+		tables[i] = t
+	}
+	return tables, nil
+}
+
+// Indexes returns the named table's index definitions sorted by name,
+// ignoring the table name's case, or a *dberr.BindError if there is no
+// such table (D-43).
+func (e *Engine) Indexes(table string) ([]catalog.Index, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	if err := e.available(); err != nil {
+		return nil, err
+	}
+	ixs, err := e.cat.Indexes(table)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(ixs, func(a, b catalog.Index) int { return strings.Compare(a.Name, b.Name) })
+	return ixs, nil
 }
 
 // RowCount returns the named table's live row count, ignoring case, as kept
@@ -195,8 +226,10 @@ func (e *Engine) RowCount(table string) (int, error) {
 // SELECT and .plan, a write lock for everything else (D-41). On a closed or
 // stopped engine it returns the statement's Tag with that error; then, on a
 // read-only engine, a writing statement returns `exec error: read-only
-// database` before it is bound (D-48).
-func (e *Engine) run(stmt ast.Statement) Result {
+// database` before it is bound (D-48). ctx and lim are ExecuteContext's:
+// every statement but `.plan` and `.exit;` checks ctx (D-49), and lim caps
+// a SELECT's rows.
+func (e *Engine) run(ctx context.Context, stmt ast.Statement, lim Limits) Result {
 	tag := tagOf(stmt)
 	writes := false
 	switch tag {
@@ -221,24 +254,24 @@ func (e *Engine) run(stmt ast.Statement) Result {
 	}
 	switch s := stmt.(type) {
 	case ast.CreateTable:
-		return Result{Tag: tag, Err: e.createTable(s)}
+		return Result{Tag: tag, Err: e.createTable(ctx, s)}
 	case ast.DropTable:
-		return Result{Tag: tag, Err: e.dropTable(s)}
+		return Result{Tag: tag, Err: e.dropTable(ctx, s)}
 	case ast.AddColumn:
-		return Result{Tag: tag, Err: e.addColumn(s)}
+		return Result{Tag: tag, Err: e.addColumn(ctx, s)}
 	case ast.CreateIndex:
-		return Result{Tag: tag, Err: e.createIndex(s)}
+		return Result{Tag: tag, Err: e.createIndex(ctx, s)}
 	case ast.Insert:
-		n, err := e.insert(s)
+		n, err := e.insert(ctx, s)
 		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Update:
-		n, err := e.update(s)
+		n, err := e.update(ctx, s)
 		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Delete:
-		n, err := e.deleteRows(s)
+		n, err := e.deleteRows(ctx, s)
 		return Result{Tag: tag, Count: n, Err: err}
 	case ast.Select:
-		return e.selectRows(s)
+		return e.selectRows(ctx, s, lim)
 	case ast.Plan:
 		return e.planSelect(s.Select)
 	case ast.Exit:

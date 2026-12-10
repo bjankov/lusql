@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/ast"
@@ -15,8 +16,9 @@ import (
 // calls the `ddl-file-created` point and replaces the catalog with the copy,
 // which the engine then keeps (Phase 7 statement protocol). The caller holds
 // the write lock. On an error before the heap file exists nothing changes;
-// from then on a hook stop or any error stops the engine (D-29).
-func (e *Engine) createTable(s ast.CreateTable) error {
+// from then on a hook stop or any error stops the engine (D-29). Once the
+// copy accepts the table it checks ctx before it starts (D-49).
+func (e *Engine) createTable(ctx context.Context, s ast.CreateTable) error {
 	cols := make([]catalog.Column, len(s.Columns))
 	for i, def := range s.Columns {
 		col, err := resolveColumn(def)
@@ -30,6 +32,9 @@ func (e *Engine) createTable(s ast.CreateTable) error {
 		return err
 	}
 	if err := cat.CreateTable(s.Name, cols); err != nil {
+		return err
+	}
+	if err := cancelled(ctx); err != nil {
 		return err
 	}
 	f, err := e.pool.CreateNamed(heapFile(s.Name), storage.Durable)
@@ -56,12 +61,14 @@ func (e *Engine) createTable(s ast.CreateTable) error {
 // index files in creation order, calling the `file-dropped` point after each
 // (Phase 7 statement protocol). From the catalog replace on, a hook stop or
 // any error stops the engine (D-29). With IF EXISTS a missing table is not
-// an error. The caller holds the write lock.
-func (e *Engine) dropTable(s ast.DropTable) error {
+// an error, but still checks ctx (D-49); otherwise ctx is checked once the
+// copy has dropped the table, before anything changes. The caller holds the
+// write lock.
+func (e *Engine) dropTable(ctx context.Context, s ast.DropTable) error {
 	t, err := e.cat.Table(s.Name)
 	if err != nil {
 		if s.IfExists {
-			return nil
+			return cancelled(ctx)
 		}
 		return err
 	}
@@ -80,6 +87,9 @@ func (e *Engine) dropTable(s ast.DropTable) error {
 	if err := cat.DropTable(t.Name); err != nil {
 		return err
 	}
+	if err := cancelled(ctx); err != nil {
+		return err
+	}
 	if err := e.replaceCatalog(cat); err != nil {
 		return err
 	}
@@ -93,9 +103,10 @@ func (e *Engine) dropTable(s ast.DropTable) error {
 
 // addColumn resolves the column's type, appends it to the table in a copy of
 // the catalog, and replaces the catalog with the copy, which the engine
-// keeps. Stored rows are not rewritten (D-18). The caller holds the write
+// keeps. Stored rows are not rewritten (D-18). Once the copy accepts the
+// column it checks ctx before it starts (D-49). The caller holds the write
 // lock.
-func (e *Engine) addColumn(s ast.AddColumn) error {
+func (e *Engine) addColumn(ctx context.Context, s ast.AddColumn) error {
 	col, err := resolveColumn(s.Column)
 	if err != nil {
 		return err
@@ -105,6 +116,9 @@ func (e *Engine) addColumn(s ast.AddColumn) error {
 		return err
 	}
 	if err := cat.AddColumn(s.Table, col); err != nil {
+		return err
+	}
+	if err := cancelled(ctx); err != nil {
 		return err
 	}
 	return e.replaceCatalog(cat)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 
 	"lusql/internal/ast"
@@ -20,9 +21,10 @@ type assignment struct {
 // without WHERE) atomically through the statement log (D-09), returning the
 // number of rows matched. Each matched row is planned and logged as soon as
 // the scan reaches it; nothing is applied before COMMIT, so the scan sees
-// only the rows as they were before the statement and plans each once. On
-// any error nothing is stored. The caller holds the write lock.
-func (e *Engine) update(s ast.Update) (int, error) {
+// only the rows as they were before the statement and plans each once. Once
+// bound it checks ctx before it starts, and commit checks it again before
+// COMMIT (D-49). On any error nothing is stored. The caller holds the write lock.
+func (e *Engine) update(ctx context.Context, s ast.Update) (int, error) {
 	t, heap, err := e.table(s.Table)
 	if err != nil {
 		return 0, err
@@ -38,6 +40,9 @@ func (e *Engine) update(s ast.Update) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+	}
+	if err := cancelled(ctx); err != nil {
+		return 0, err
 	}
 	cols := kinds(t)
 	ixs, err := e.tableIndexes(t)
@@ -83,7 +88,7 @@ func (e *Engine) update(s ast.Update) (int, error) {
 		}
 		n++
 	}
-	if err := e.commit(heap, batch, cols, ixs); err != nil {
+	if err := e.commit(ctx, heap, batch, cols, ixs); err != nil {
 		return 0, err
 	}
 	return n, nil
