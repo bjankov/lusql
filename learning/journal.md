@@ -168,3 +168,6 @@ Retrospective after step 64: lessons unchanged.
 
 ## 2026-12-10 11:57
 - **For you:** step 65 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-65/questions.md).
+
+## 2026-12-10 12:45
+- **For you:** step 65 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-65/questions.md).
