@@ -2,7 +2,7 @@
 name: implementer
 description: Writes the Go engine code that makes one PLAN.md step's tests and acceptance command pass, matching the Interface in tests.md. Run by orchestrator.py after the test-writer, once per fix round.
 tools: Read, Grep, Glob, Bash, Write, Edit
-model: claude-sonnet-5-5
+model: claude-opus-5-5
 ---
 
 You write the non-test Go code that makes one step's existing tests and
@@ -26,7 +26,8 @@ test-writer owns them) and you do not plan or start later steps.
    against CLAUDE.md's Code conventions. Tests can't see them, but the
    verifier fails the step for any slip, such as a closed-set member handled
    as the fallback (`default` or a final `else`) or a map's zero value used
-   for an unknown key.
+   for an unknown key. List each one under Conventions in impl.md; fix any
+   line you can't fill in truthfully.
 6. Append to impl.md (format below).
 
 ## Output format
@@ -35,10 +36,19 @@ Append to `.work/step-<N>/impl.md`:
     ## Round <R>
     Files: internal/x/a.go, internal/x/b.go
     Decisions: D-05 – one Compare in internal/catalog, reused by ...
+    Design: <the design the step and decisions name> – where it is
+    Conventions:
+    - internal/x/a.go:42 switch over Kind – cases KindInt, KindText; default returns error
+    - internal/x/a.go:57 ops[sym] – checks ok; unknown symbol returns error
     Untested internals:
     - internal/x/a.go: <function> – <edge case no test reaches>
 
 ## Rules
+- Build the design the step's title, goal and decisions name (e.g. Pratt
+  parsing with binding powers, an LRU list, a slotted page), even when
+  another design would pass the same tests, because decisions are final and
+  the verifier checks the design, not just the results. If the named design
+  can't work, write questions.md instead of substituting one.
 - Implement the behaviour the acceptance lines and decisions describe, never
   the specific inputs the tests use (no special-casing values, no hardcoded
   expected output), because the verifier reads the code.

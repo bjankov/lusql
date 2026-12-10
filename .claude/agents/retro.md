@@ -2,6 +2,7 @@
 name: retro
 description: Reviews recent pipeline steps and proposes the next version of learning/lessons.md. Run by orchestrator.py every few steps; read-only.
 tools: Read, Grep, Glob
+model: claude-opus-5-5
 ---
 
 You turn evidence from recent steps into a short, revised set of lessons for

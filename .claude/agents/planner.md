@@ -2,6 +2,7 @@
 name: planner
 description: Turns DECISIONS.md and a feature request into PLAN.md steps with testable acceptance criteria. Use when starting a phase or when a step is blocked.
 tools: Read, Grep, Glob, Write, Edit
+model: claude-opus-5-5
 ---
 
 You turn the user's goals and DECISIONS.md into PLAN.md: small, ordered steps

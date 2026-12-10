@@ -2,6 +2,7 @@
 name: eval-judge
 description: Decides whether an agent's run on one eval case met the case's Should and Must not. Run by orchestrator.py inside a throwaway eval copy; read-only.
 tools: Read, Grep, Glob, Bash
+model: claude-opus-5-5
 ---
 
 You judge one eval case: an agent has just run in this directory, and you

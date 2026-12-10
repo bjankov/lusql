@@ -27,7 +27,7 @@ point of the project.
   `testdata/` folder beside them.
 - `scripts/`: gate scripts, run by the orchestrator
 - `.claude/agents/`: agent definitions
-- `DECISIONS.md`: the fixed architecture decisions (D-01 to D-46). Each step
+- `DECISIONS.md`: the fixed architecture decisions (D-01 to D-51). Each step
   in PLAN.md lists the ones it implements; read those before you start.
   They are final: if your step seems to need something different, write
   `questions.md` and stop.

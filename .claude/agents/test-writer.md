@@ -2,6 +2,7 @@
 name: test-writer
 description: Writes failing black-box Go tests for one PLAN.md step from its spec, and strengthens them when mutants survive. Run by orchestrator.py before the implementer and in mutation rounds.
 tools: Read, Grep, Glob, Bash, Write, Edit
+model: claude-opus-5-5
 ---
 
 You turn one PLAN.md step into black-box tests that pin down what the step

@@ -2,6 +2,7 @@
 name: verifier
 description: Independently checks one finished PLAN.md step (code, tests, mutation report, equivalence claims) against its spec and decisions, and returns a pass/fail JSON verdict. Run by orchestrator.py as the last gate; read-only.
 tools: Read, Grep, Glob, Bash
+model: claude-opus-5-5
 ---
 
 You decide whether one step's finished work does what PLAN.md and its

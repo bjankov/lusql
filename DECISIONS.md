@@ -172,3 +172,34 @@ All 46 decisions are final.
   startup: indexes, the heap free-space map (D-17) and per-table row counts
   (D-11). Also on startup, delete heap and index files the catalog doesn't
   reference (left by a crash between a DDL file operation and the catalog rename).
+
+## Phase 8 · hardening: read-only access and MCP
+
+- **D-47 Directory lock:** Open takes an exclusive `flock` on the data
+  directory itself (no lock file, so the directory's file list doesn't
+  change); OpenReadOnly takes a shared one. Neither waits: a held lock is an
+  ExecError `database is locked`. The kernel drops the lock when the process
+  dies, so a kill never leaves a stale lock. A stopped engine releases it at
+  once, since it writes nothing more. engine.New takes no lock.
+- **D-48 Read-only open:** OpenReadOnly never creates, writes, truncates or
+  deletes anything in the data directory: heap files and the WAL are opened
+  O_RDONLY, and index scratch files live in a private temporary directory
+  removed by Close. It refuses a directory that needs recovery (no catalog,
+  a `catalog.tmp`, a committed statement in `wal`, or an orphan file) instead
+  of repairing it. Every statement except SELECT and `.plan` is refused.
+- **D-49 Query limits:** ExecuteContext honours a context: cancellation is
+  checked each time an operator reads a row, so any query stops within one
+  row of being cancelled. A DML statement cancelled before its COMMIT
+  changes nothing; once COMMIT is logged, it runs to completion. A row cap
+  truncates a SELECT's result and marks it truncated.
+- **D-50 MCP protocol:** Newline-delimited JSON-RPC 2.0 over stdin/stdout,
+  protocol 2026-07-28 (`server/discover`, the version in each request's
+  `_meta`), plus the legacy 2025-11-25 `initialize` handshake. stdout carries
+  only protocol messages; logs go to stderr. Every request line, tool call
+  and result has a limit. Tool failures are results with `isError: true`
+  and an error class; protocol failures are JSON-RPC errors.
+- **D-51 MCP tools:** Three read-only tools: `list_tables`, `describe_table`
+  and `query` (exactly one SELECT or `.plan SELECT`, checked by the parser
+  before anything runs). No tool can write, run a command or name a file.
+  Each call opens the database read-only, runs, and closes it, so the lock
+  is held only during a call.
