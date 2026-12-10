@@ -58,7 +58,8 @@ type poolPage struct {
 }
 
 // Handle is a pinned page. Release unpins it and marks the page dirty (D-26);
-// releasing a handle more than once has no further effect.
+// ReleaseClean unpins it and leaves the dirty flag as it was. Only a
+// handle's first release, of either kind, has any effect.
 type Handle struct {
 	pool     *Pool
 	file     *poolFile
@@ -318,8 +319,21 @@ func (h *Handle) Data() []byte {
 	return h.page.data
 }
 
-// Release unpins the page and marks it dirty (D-26). Later calls do nothing.
+// Release unpins the page and marks it dirty (D-26). Later releases of
+// either kind do nothing.
 func (h *Handle) Release() {
+	h.release(true)
+}
+
+// ReleaseClean unpins the page and leaves its dirty flag as it was, for a
+// caller that only read the page; calling it after changing the page's bytes
+// is a caller bug. Later releases of either kind do nothing.
+func (h *Handle) ReleaseClean() {
+	h.release(false)
+}
+
+// release unpins the page once, marking it dirty if dirty is set.
+func (h *Handle) release(dirty bool) {
 	p := h.pool
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -327,7 +341,9 @@ func (h *Handle) Release() {
 		return
 	}
 	h.released = true
-	h.page.dirty = true
+	if dirty {
+		h.page.dirty = true
+	}
 	h.page.pins--
 	h.file.pins--
 	p.pinned--

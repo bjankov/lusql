@@ -164,31 +164,31 @@ func (t *BTree) insert(key value.Value, rid storage.RID) error {
 		var at int
 		var next storage.PageID
 		var leaf, stored bool
-		err := t.page(id, func(d []byte) error {
+		err := t.access(id, func(d []byte) (bool, error) {
 			n := node{d}
 			i, eq, err := t.find(n, key, rid)
 			if err != nil {
-				return err
+				return false, err
 			}
 			switch n.kind() {
 			case nodeLeaf:
 				if eq {
-					return &dberr.ExecError{Msg: fmt.Sprintf("btree index already holds this key with RID (%d, %d)", rid.Page, rid.Slot)}
+					return false, &dberr.ExecError{Msg: fmt.Sprintf("btree index already holds this key with RID (%d, %d)", rid.Page, rid.Slot)}
 				}
 				leaf, at = true, i
 				if n.fits(len(cell)) {
 					n.insertCell(i, cell)
 					stored = true
 				}
-				return nil
+				return stored, nil
 			case nodeInner:
 				if eq {
 					i++ // an entry equal to separator i starts child i+1
 				}
 				at, next = i, n.child(i)
-				return nil
+				return false, nil
 			default:
-				return fmt.Errorf("btree: unhandled node kind %d", n.kind())
+				return false, fmt.Errorf("btree: unhandled node kind %d", n.kind())
 			}
 		})
 		if err != nil {
@@ -350,7 +350,7 @@ func (t *BTree) seek(c *Cursor, lo Bound) error {
 		return err
 	}
 	for leaf := false; !leaf; {
-		err := t.page(id, func(d []byte) error {
+		err := t.view(id, func(d []byte) error {
 			n := node{d}
 			i, err := t.start(n, lo)
 			if err != nil {
@@ -427,7 +427,7 @@ func (t *BTree) Shape() ([][]int, error) {
 		counts := make([]int, 0, len(level))
 		var next []storage.PageID
 		for _, id := range level {
-			err := t.page(id, func(d []byte) error {
+			err := t.view(id, func(d []byte) error {
 				n := node{d}
 				switch n.kind() {
 				case nodeLeaf:
@@ -456,7 +456,7 @@ func (t *BTree) Shape() ([][]int, error) {
 // root returns the root's page id.
 func (t *BTree) root() (storage.PageID, error) {
 	var root storage.PageID
-	err := t.page(btreeMeta, func(d []byte) error {
+	err := t.view(btreeMeta, func(d []byte) error {
 		root = storage.PageID(binary.LittleEndian.Uint32(d[metaRoot:]))
 		return nil
 	})
@@ -471,14 +471,31 @@ func (t *BTree) setRoot(id storage.PageID) error {
 	})
 }
 
-// page fetches page id, runs fn on its bytes and releases it (D-26).
+// page fetches page id, runs fn on its bytes and releases it dirty (D-26).
 func (t *BTree) page(id storage.PageID, fn func([]byte) error) error {
+	return t.access(id, func(d []byte) (bool, error) { return true, fn(d) })
+}
+
+// view fetches page id, runs fn on its bytes, which fn must not change, and
+// releases it clean.
+func (t *BTree) view(id storage.PageID, fn func([]byte) error) error {
+	return t.access(id, func(d []byte) (bool, error) { return false, fn(d) })
+}
+
+// access fetches page id and runs fn on its bytes, then releases it dirty
+// (D-26) if fn reports that it changed them, and clean otherwise.
+func (t *BTree) access(id storage.PageID, fn func([]byte) (bool, error)) error {
 	hd, err := t.pool.Fetch(t.file, id)
 	if err != nil {
 		return err
 	}
-	defer hd.Release()
-	return fn(hd.Data())
+	changed, err := fn(hd.Data())
+	if changed {
+		hd.Release()
+	} else {
+		hd.ReleaseClean()
+	}
+	return err
 }
 
 // alloc takes a page from the free list, or appends one to the tree's file
@@ -557,7 +574,7 @@ func (c *Cursor) Next() (value.Value, storage.RID, bool, error) {
 		if c.next == noPage {
 			break
 		}
-		if err := c.tree.page(c.next, func(d []byte) error { return c.load(node{d}, 0) }); err != nil {
+		if err := c.tree.view(c.next, func(d []byte) error { return c.load(node{d}, 0) }); err != nil {
 			return value.Null(), storage.RID{}, false, fmt.Errorf("btree scan: %w", err)
 		}
 	}

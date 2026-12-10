@@ -125,14 +125,14 @@ func directory(p SlottedPage) SlottedPage {
 }
 
 // withSlotted runs fn on slotted page id, pinned for the duration of the
-// call; fn is not run on an overflow or free page. Any other page yields a
-// *dberr.ExecError.
+// call and released clean, so fn must not change the page; fn is not run on
+// an overflow or free page. Any other page yields a *dberr.ExecError.
 func (h *Heap) withSlotted(id PageID, fn func(SlottedPage) error) error {
 	hd, err := h.pool.Fetch(h.file, id)
 	if err != nil {
 		return err
 	}
-	defer hd.Release()
+	defer hd.ReleaseClean()
 	if isOverflowPage(hd.Data()) || isFreePage(hd.Data()) {
 		return nil
 	}

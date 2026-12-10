@@ -11,7 +11,8 @@ import (
 // marked free going on the list (D-22), so no column kinds are needed. A file
 // that doesn't exist, or that holds a page which is neither a slotted, an
 // overflow nor a free page, yields a *dberr.ExecError. No page's bytes
-// change, and every page is released before OpenHeap returns.
+// change or is marked dirty, and every page is released before OpenHeap
+// returns.
 func OpenHeap(p *Pool, f FileID) (*Heap, error) {
 	count, err := p.NumPages(f)
 	if err != nil {
@@ -31,7 +32,7 @@ func OpenHeap(p *Pool, f FileID) (*Heap, error) {
 			_, err := LoadSlottedPage(buf)
 			known = err == nil
 		}
-		hd.Release()
+		hd.ReleaseClean()
 		if !known {
 			return nil, &dberr.ExecError{Msg: fmt.Sprintf("open heap: page %d of file %d is neither a slotted, an overflow nor a free page", id, f)}
 		}

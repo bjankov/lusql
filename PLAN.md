@@ -2539,7 +2539,7 @@ unspecified:
 - What an index holds after a call that returned the pool's all-frames-pinned error
 
 ## Step 59: Clean release for reads, used by heaps and indexes
-status: todo
+status: done
 depends: 58
 decisions: D-26, D-27, D-25
 mode: single

@@ -241,7 +241,7 @@ func (h *Hash) split(b storage.PageID, entries []entry, depth uint) error {
 func (h *Hash) bucketFor(key uint64) (storage.PageID, error) {
 	var slot uint64
 	var dirPage storage.PageID
-	err := h.page(metaPage, func(d []byte) {
+	err := h.view(metaPage, func(d []byte) {
 		depth := binary.LittleEndian.Uint32(d[metaDepth:])
 		slot = dirBits(key) & (1<<depth - 1)
 		dirPage = storage.PageID(binary.LittleEndian.Uint32(d[metaDirPages+slot/dirPerPage*4:]))
@@ -250,7 +250,7 @@ func (h *Hash) bucketFor(key uint64) (storage.PageID, error) {
 		return 0, err
 	}
 	var b storage.PageID
-	err = h.page(dirPage, func(d []byte) {
+	err = h.view(dirPage, func(d []byte) {
 		b = storage.PageID(binary.LittleEndian.Uint32(d[slot%dirPerPage*dirSlotSize:]))
 	})
 	return b, err
@@ -260,7 +260,7 @@ func (h *Hash) bucketFor(key uint64) (storage.PageID, error) {
 func (h *Hash) readDir() (uint, []storage.PageID, error) {
 	var depth uint
 	var dirPages []storage.PageID
-	err := h.page(metaPage, func(d []byte) {
+	err := h.view(metaPage, func(d []byte) {
 		depth = uint(binary.LittleEndian.Uint32(d[metaDepth:]))
 		n := int(binary.LittleEndian.Uint32(d[metaDirCount:]))
 		for i := 0; i < n; i++ {
@@ -273,7 +273,7 @@ func (h *Hash) readDir() (uint, []storage.PageID, error) {
 	dir := make([]storage.PageID, 1<<depth)
 	for i := range dir {
 		if i%dirPerPage == 0 {
-			err := h.page(dirPages[i/dirPerPage], func(d []byte) {
+			err := h.view(dirPages[i/dirPerPage], func(d []byte) {
 				for j := i; j < len(dir) && j < i+dirPerPage; j++ {
 					dir[j] = storage.PageID(binary.LittleEndian.Uint32(d[(j-i)*dirSlotSize:]))
 				}
@@ -290,7 +290,7 @@ func (h *Hash) readDir() (uint, []storage.PageID, error) {
 // pages as it grows.
 func (h *Hash) writeDir(depth uint, dir []storage.PageID) error {
 	var dirPages []storage.PageID
-	err := h.page(metaPage, func(d []byte) {
+	err := h.view(metaPage, func(d []byte) {
 		n := int(binary.LittleEndian.Uint32(d[metaDirCount:]))
 		for i := 0; i < n; i++ {
 			dirPages = append(dirPages, storage.PageID(binary.LittleEndian.Uint32(d[metaDirPages+i*4:])))
@@ -335,7 +335,7 @@ func (h *Hash) readChain(b storage.PageID) ([]storage.PageID, []entry, uint, err
 	for id := b; ; {
 		pages = append(pages, id)
 		next := endOfChain
-		err := h.page(id, func(d []byte) {
+		err := h.view(id, func(d []byte) {
 			next = storage.PageID(binary.LittleEndian.Uint32(d[bucketNext:]))
 			depth = uint(binary.LittleEndian.Uint16(d[bucketDepth:]))
 			n := int(binary.LittleEndian.Uint16(d[bucketCount:]))
@@ -396,13 +396,25 @@ func (h *Hash) writeChain(pages []storage.PageID, entries []entry, depth uint) e
 	return nil
 }
 
-// page fetches page id, runs fn on its bytes and releases it (D-26).
+// page fetches page id, runs fn on its bytes and releases it dirty (D-26).
 func (h *Hash) page(id storage.PageID, fn func([]byte)) error {
 	hd, err := h.pool.Fetch(h.file, id)
 	if err != nil {
 		return err
 	}
 	defer hd.Release()
+	fn(hd.Data())
+	return nil
+}
+
+// view fetches page id, runs fn on its bytes, which fn must not change, and
+// releases it clean.
+func (h *Hash) view(id storage.PageID, fn func([]byte)) error {
+	hd, err := h.pool.Fetch(h.file, id)
+	if err != nil {
+		return err
+	}
+	defer hd.ReleaseClean()
 	fn(hd.Data())
 	return nil
 }
