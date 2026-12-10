@@ -2817,7 +2817,7 @@ unspecified:
 - The text of the error when replacing the catalog fails, beyond naming the file
 
 ## Step 67: Bad files at startup: corrupt pages, an unsupported version, a corrupt or missing catalog, a missing heap file
-status: todo
+status: done
 depends: 66
 decisions: D-24, D-30, D-23, D-46
 mode: single

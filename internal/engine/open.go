@@ -30,7 +30,9 @@ type Options struct {
 }
 
 // Open returns an engine on the data directory dir, creating it if it is
-// missing and writing an empty catalog if it has none (D-23). It deletes
+// missing and writing an empty catalog if it has none (D-23); a directory
+// without a catalog that holds a `.heap`, `.idx` or `wal` file is a
+// *dberr.ExecError holding `missing catalog` instead. It deletes
 // `catalog.tmp`, loads the catalog, opens each table's heap file and the
 // log `wal` (creating it), replays the log's committed statement if it
 // holds one (D-28), deletes every `.heap` and `.idx` file the catalog
@@ -64,6 +66,9 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 		return nil, &dberr.ExecError{Msg: fmt.Sprintf("open: remove %s: %v", tmp, err)}
 	}
 	if _, err := os.Stat(filepath.Join(dir, "catalog")); errors.Is(err, fs.ErrNotExist) {
+		if err := refuseWithoutCatalog(dir); err != nil {
+			return nil, err
+		}
 		if err := catalog.Save(dir, catalog.New(), nil); err != nil {
 			return nil, err
 		}
@@ -110,6 +115,29 @@ func load(dir string, pool *storage.Pool) (*Engine, error) {
 	return e, nil
 }
 
+// refuseWithoutCatalog returns a *dberr.ExecError holding `missing catalog`
+// if dir, which has no catalog, holds a `.heap`, `.idx` or `wal` file: a lost
+// catalog must never start a new database, whose startup would delete every
+// heap file as an orphan.
+func refuseWithoutCatalog(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return &dberr.ExecError{Msg: fmt.Sprintf("open: read %s: %v", dir, err)}
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if name == "wal" || isDataFile(name) {
+			return &dberr.ExecError{Msg: fmt.Sprintf("open: missing catalog in %s, which holds %s", dir, name)}
+		}
+	}
+	return nil
+}
+
+// isDataFile reports whether name is a heap or index file's name.
+func isDataFile(name string) bool {
+	return strings.HasSuffix(name, ".heap") || strings.HasSuffix(name, ".idx")
+}
+
 // deleteOrphans deletes every `.heap` and `.idx` file of dir that no table
 // or index of the catalog names: what a DDL stopped before or after its
 // catalog replace leaves behind (Phase 7 startup step 5).
@@ -131,7 +159,7 @@ func (e *Engine) deleteOrphans(dir string) error {
 	}
 	for _, ent := range entries {
 		name := ent.Name()
-		if _, kept := keep[name]; kept || !(strings.HasSuffix(name, ".heap") || strings.HasSuffix(name, ".idx")) {
+		if _, kept := keep[name]; kept || !isDataFile(name) {
 			continue
 		}
 		path := filepath.Join(dir, name)
