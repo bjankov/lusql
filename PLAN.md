@@ -3050,7 +3050,7 @@ unspecified:
 - Whether Truncated is computed by reading exactly one extra row or more
 
 ## Step 74: internal/mcp: the protocol server over stdin and stdout
-status: blocked
+status: todo
 depends: 73
 decisions: D-50, D-46
 mode: single
@@ -3073,7 +3073,7 @@ acceptance:
 - WHEN a tool ignores its context and sleeps past Timeout, the result SHALL have class `timeout`; WHEN it honours the context, it SHALL be answered within Timeout + 200 ms
 - WHEN `notifications/cancelled` names an in-flight call, that call's context SHALL be cancelled and no response SHALL be written for it, while other calls are answered; WHEN it names an unknown or finished id, nothing SHALL happen
 - WHEN MaxInFlight calls are running, one more `tools/call` SHALL be answered at once with class `busy`, and after one finishes, a new call SHALL run
-- WHEN a tool's text holds newlines, quotes, control characters and invalid UTF-8, every output line SHALL be one valid JSON object and the output SHALL hold nothing but such lines; log text SHALL go only to Config.Log
+- WHEN a tool's text holds newlines, quotes, control characters and invalid UTF-8, every output line SHALL be one valid JSON object and the output SHALL hold nothing but such lines; log text SHALL go only to Config.Log; WHEN writing a response to out fails, Serve SHALL write a line to Config.Log and go on reading requests
 - WHEN in reaches EOF with two calls in flight, Serve SHALL cancel them, write their results or nothing, and return nil; WHEN ctx is cancelled, Serve SHALL return
 - WHEN 50 concurrent calls (MaxInFlight 50) run under the race detector, every one SHALL be answered once with its own id
 acceptance command: go test -race -count=1 ./internal/mcp
@@ -3086,6 +3086,7 @@ unspecified:
 - Error messages' text, beyond the codes and classes pinned
 - The order of responses to concurrent calls
 - Whether a timed-out call's late result is dropped or its goroutine is abandoned (no second response either way)
+- What else Config.Log receives, and its wording, beyond a line for a failed write to out (decided 2026-12-11, the first run's mutation round)
 
 ## Step 75: The lusql tools: list_tables, describe_table and query
 status: todo
