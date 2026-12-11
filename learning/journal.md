@@ -213,3 +213,6 @@ Retrospective after step 73: lessons updated to da6ec879: added ['L14', 'L15'], 
 
 ## 2026-12-11 01:18
 - **For you:** step 74 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-74/questions.md).
+
+## 2026-12-11 01:58
+Lessons update da6ec879 was REVERTED: penalty 3.10 per step over steps 73–74 with it, vs 2.00 over steps 70–73 before (lower is better).
