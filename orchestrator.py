@@ -74,7 +74,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 # ── Configuration ────────────────────────────────────────────────────────────
@@ -140,6 +140,7 @@ PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested fo
 # Evals: each agent's test cases live in .claude/agent-evals/<role>/cases.md.
 # They run in a throwaway git worktree, so they never touch your files.
 EVALS_DIR = ROOT / ".claude" / "agent-evals"
+LOG_MD = ROOT / "LOG.md"               # append-only: one entry per step attempt
 NIGHTLY = LEARNING / "nightly"         # one report per day from --nightly
 EVAL_STATE = LEARNING / "evals.json"   # last result per case, plus what it ran with
 EVAL_ATTEMPTS = 2             # agents aren't deterministic: a case passes if any attempt does
@@ -159,7 +160,7 @@ WRITE_SCOPE = {
 
 # Nobody in the pipeline may touch these. go.mod/go.sum: dependencies are your call.
 PROTECTED = ["PLAN.md", "DECISIONS.md", "CLAUDE.md", "orchestrator.py", "scripts/", ".claude/", "learning/",
-             ".gitignore", "go.mod", "go.sum", "pyproject.toml", "uv.lock", ".mcp.json"]
+             ".gitignore", "go.mod", "go.sum", "pyproject.toml", "uv.lock", ".mcp.json", "LOG.md"]
 
 # Test files from the test-writer must be black-box: `package <name>_test`.
 PACKAGE_CLAUSE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
@@ -1976,6 +1977,9 @@ def block_step(n, branch, home, reason, log, base):
         log(f"an agent committed to {home}; those commits moved to {rogue}, {home} restored")
     set_status(n, "blocked")
     record_history(n, "blocked", reason, log)
+    step = parse_plan(PLAN.read_text(encoding="utf-8"))[0].get(n)
+    append_log(log_entry(n, step.title if step else "", log.dir, load_history()[-1],
+                         accept_cmd=step.accept_cmd if step else ""))
     drafted = [str(p.relative_to(ROOT)) for p in draft_case(n, reason, log)]
     if reason.startswith("agent asked for help"):
         who = log.runs[-1]["label"] if log.runs else "an agent"
@@ -1983,7 +1987,7 @@ def block_step(n, branch, home, reason, log, base):
                 f"answered it, fix the plan; if the agent didn't need to ask, add an eval "
                 f"case by hand (see .work/step-{n}/questions.md).")
         drafted.append(str(JOURNAL.relative_to(ROOT)))
-    git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)), *drafted)
+    git("add", "PLAN.md", str(HISTORY.relative_to(ROOT)), str(LOG_MD.relative_to(ROOT)), *drafted)
     git("commit", "-q", "-m", f"Step {n} blocked: {reason[:60]}")
     print(f"  Work kept on branch {branch}; details in .work/step-{n}/run.log.md")
 
@@ -2216,9 +2220,12 @@ async def run_step(step, home):
     git("merge", "-q", "--squash", branch)
     set_status(n, "done")
     record_history(n, "done", "", log)
+    log(f"DONE: merged into {home}")
+    files = [f for f in git("diff", "--cached", "--name-only").splitlines() if f]
+    append_log(log_entry(n, step.title, log.dir, load_history()[-1], files=files,
+                         accept_cmd=step.accept_cmd))
     git("add", "-A")
     git("commit", "-q", "-m", f"Step {n}: {step.title}")
-    log(f"DONE: merged into {home}")
     return True
 
 
@@ -2280,6 +2287,96 @@ def summary(steps):
                "runnable" if n in ready else "waiting")
         groups[key].append(n)
     return "  ".join(f"{k}: {v}" for k, v in groups.items() if v)
+
+
+def transcript_models(attempt_dir):
+    """{label: model} from each transcript's init message, in the order the agents ran."""
+    out = {}
+    tdir = attempt_dir / "transcripts"
+    files = sorted(tdir.glob("*.jsonl"), key=lambda f: f.stat().st_mtime) if tdir.is_dir() else []
+    for f in files:
+        model = "?"
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("type") == "SystemMessage" and row.get("subtype") == "init":
+                    model = (row.get("data") or {}).get("model") or "?"
+                    break
+        out[f.stem] = model
+    return out
+
+
+def log_entry(n, title, attempt_dir, record, *, files=(), commit=None, accept_cmd="",
+              attempt=None, attempts=None):
+    """One LOG.md entry for one step attempt, built only from that attempt's own records:
+    its run log (quoted verbatim), its transcripts (models), its history record
+    (rounds, cost) and its git commit (files). record None: the run log ends without
+    an outcome. commit None: the entry goes into the step's own commit."""
+    run_log = attempt_dir / "run.log.md"
+    text = run_log.read_text(encoding="utf-8", errors="replace").rstrip() if run_log.exists() else ""
+    rows = text.splitlines()
+    end = datetime.fromtimestamp(run_log.stat().st_mtime) if run_log.exists() else datetime.now()
+    first = re.match(r"- (\d\d):(\d\d):(\d\d) ", rows[0]) if rows else None
+    start = end
+    if first:
+        start = end.replace(hour=int(first[1]), minute=int(first[2]), second=int(first[3]))
+        if start > end + timedelta(minutes=10):   # the attempt began before midnight
+            start -= timedelta(days=1)
+        elif start > end:                          # coarse file times (a copied folder)
+            end = start
+    blocked_line = next((r.split("BLOCKED: ", 1)[1] for r in rows if " BLOCKED: " in r), None)
+    if record is None and blocked_line is not None:
+        outcome, result = "BLOCKED", blocked_line[:500] + " (no history record was written)"
+    elif record is None:
+        outcome = "INTERRUPTED"
+        result = ("the run log ends without an outcome and there is no history record: "
+                  "the orchestrator process was stopped mid-step")
+    elif record["outcome"] == "done":
+        outcome, result = "DONE", "merged into main"
+    else:
+        outcome, result = "BLOCKED", record.get("block_reason", "")[:500]
+    head = f"## Step {n}: {title} · {outcome}"
+    if attempts and attempts > 1:
+        head += f" · attempt {attempt} of {attempts}"
+    out = [head, "",
+           f"- **When:** {start:%Y-%m-%d %H:%M} to {end:%H:%M}",
+           "- **Agents (label: model):** " + (", ".join(f"{k}: {v}" for k, v in
+                                                    transcript_models(attempt_dir).items()) or "none ran")]
+    gates = [r.split(" ", 2)[2] for r in rows if " gate after " in r]
+    muts = [r.split(" ", 2)[2] for r in rows if " mutation run " in r]
+    cmds = [f"`{' '.join(TEST_CMD)}`" + (": " + "; ".join(gates) if gates else "")]
+    if accept_cmd:
+        cmds.append(f"acceptance `{accept_cmd}`")
+    if muts:
+        cmds.append("mutation gate: " + "; ".join(muts))
+    out.append("- **Commands and results:** " + " · ".join(cmds))
+    if record is not None:
+        out.append(f"- **Attempts:** implementer rounds {record.get('impl_rounds', 0)}"
+                   + (f" of {record['fix_budget']}" if record.get("fix_budget") else "")
+                   + f", mutation rounds {record.get('mutation_rounds', 0)}"
+                   + f", test-fix rounds {record.get('test_fix_rounds', 0)}"
+                   + f", verifier fix rounds {record.get('verifier_fix_rounds', 0)}"
+                   + f"; claims: {record.get('equivalence_claims', 0)} equivalent, "
+                   + f"{record.get('unspecified_claims', 0)} unspecified")
+        out.append(f"- **Cost:** ${record.get('cost_usd', 0):.2f}, {record.get('turns', 0)} agent turns")
+    out.append(f"- **Result:** {result}")
+    if files:
+        out.append("- **Files changed:** " + ", ".join(f"`{f}`" for f in files))
+    out.append("- **Commit:** " + (f"`{commit[0]}` {commit[1]}" if commit else
+                                   ("this entry's own commit" if record is not None else "none")))
+    rel = attempt_dir.relative_to(ROOT) if attempt_dir.is_relative_to(ROOT) else attempt_dir
+    out += [f"- **Source:** `{rel}/` (run log, transcripts, notes)", "", "Run log, verbatim:", "",
+            "```text", text or "(no run log)", "```", ""]
+    return "\n".join(out) + "\n"
+
+
+def append_log(entry):
+    """LOG.md is append-only: entries are added at the end, never rewritten."""
+    with open(LOG_MD, "a", encoding="utf-8") as f:
+        f.write(entry)
 
 
 def run_lock():

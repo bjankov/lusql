@@ -161,8 +161,8 @@ Each waits until no orchestrator run is going. Rubric area and points in bracket
 7. **Eval reporting** [Evals and observability, 14]: cost, latency and
    failure summary per run; versioned eval sets.
 8. **Evidence** [Logs, prompts, rationale, 8; caps Part B at 49 if missing]:
-   deferred by the user until the laptop's `.work/` arrives. Merge it,
-   commit traces, and an append-only LOG.md written by the orchestrator.
+   laptop `.work/` merged and LOG.md compiled 2026-12-11 (orchestrator now
+   appends to it); the traces are committed as evidence/work-20261211.tar.zst.
 
 ### Upkeep
 

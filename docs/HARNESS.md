@@ -41,6 +41,8 @@ Corollaries used throughout:
 | `.claude/skills/new-agent/` | user | Skill + template + linter for creating/revising agents |
 | `.claude/skills/mutation-round/`, `test-fix-round/` | test-writer | The round procedures; the orchestrator's task names the one to use |
 | `scripts/systemd/`, `scripts/install_nightly.sh` | user | The nightly check's timer and its installer |
+| `LOG.md` | orchestrator | Append-only build log, one entry per step attempt |
+| `scripts/build_log.py` | user (once) | Compiled LOG.md's entries for Steps 0–76 from the build's records |
 | `learning/nightly/` | orchestrator | One report per nightly check |
 | `.claude/settings.json` | user | Permissions for interactive sessions and pipeline agents |
 | `learning/` | orchestrator only | `history.jsonl`, `lessons.md`, `evals.json`, `journal.md` |
@@ -130,6 +132,24 @@ verdict: replayed over Steps 20–55 it fired on 6 steps, one of them the real
 Step 53 block. It can't see a value crossing a new threshold (Step 13's
 block), only shared battery lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
+
+## LOG.md (since 2026-12-11)
+
+`LOG.md` is the append-only build log: one entry per step attempt, oldest
+first. When a step merges or blocks, `orchestrator.py` appends an entry
+(`log_entry()`) in that step's own commit: when it ran, each agent's label and
+model (from its transcript), the gate, acceptance and mutation results,
+rounds against budgets, claims, cost and turns, the result or block reason,
+the files changed, and the attempt's run log verbatim. Agents can't edit it
+(a protected path).
+
+Steps 0–76 ran before the orchestrator wrote it. Their entries were compiled
+on 2026-12-11 by `scripts/build_log.py` from the records written during each
+attempt (run logs, transcripts, `learning/history.jsonl`, git commits), using
+the same `log_entry()`, and the file's provenance section says exactly that.
+Steps 1–40 ran on a laptop and 41–76 on this PC; the two `.work/` folders
+were merged on 2026-12-11, checked by SHA-256. The records are committed as
+`evidence/work-20261211.tar.zst` (16 MB; its SHA-256 is in LOG.md).
 
 ## Nightly check (since 2026-12-11)
 
