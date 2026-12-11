@@ -240,3 +240,8 @@ Evals: test-writer: 7/7 pass (requested); verifier: 1/1 pass (new or edited case
 
 ## 2026-12-11 14:20
 Lessons update 723dbdc4 was kept: penalty 1.40 per step over steps 75–78 with it, vs 3.10 over steps 73–74 before (lower is better).
+
+## 2026-12-11 14:20
+Retrospective after step 78: lessons updated to 497bb28e: added ['L16'], removed none, revised none.
+- **For you:** Before steps 79+ run, parse every SQL statement in their acceptance lines with the current build. Steps 73 (LIMIT) and 77 (CREATE INDEX without USING BTREE) each lost a blocked test-writer attempt because the plan's SQL failed as a parse error before it reached the check under test. The new planner lesson only reaches steps planned from now on.
+- **For you:** Steps 76 and 78 each had 0 mutants, so the mutation gate measured nothing there. If wording-only steps keep showing up, consider whether the gate should flag a step with 0 mutants that changed non-test .go lines, so you see it before it merges.
