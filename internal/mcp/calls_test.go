@@ -490,8 +490,20 @@ func TestEOFCancelsInFlight(t *testing.T) {
 	s := start(t, baseConfig(g.tool()))
 	s.send(callReq(1, "block", map[string]any{"k": "a"}))
 	s.send(callReq("two", "block", map[string]any{"k": "b"}))
-	g.waitStarted(t, "a")
-	g.waitStarted(t, "b")
+	// Calls run concurrently, so either may start first (unspecified:
+	// order of concurrent calls); require only that both started.
+	started := map[string]bool{}
+	for i := 0; i < 2; i++ {
+		select {
+		case k := <-g.started:
+			started[k] = true
+		case <-time.After(wait):
+			t.Fatalf("only %v started within %v, want a and b", started, wait)
+		}
+	}
+	if !started["a"] || !started["b"] {
+		t.Fatalf("started %v, want a and b", started)
+	}
 	if err := s.eof(wait); err != nil {
 		t.Fatalf("Serve = %v, want nil", err)
 	}
