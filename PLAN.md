@@ -3179,3 +3179,28 @@ fix budget: 3
 models: implementer=claude-sonnet-5-5
 unspecified:
 - The wording of the two descriptions, beyond mentioning that the `;` is optional
+
+## Step 78: WAL wrong-state errors name the state instead of a number
+status: todo
+depends: 77
+decisions: D-46, D-28
+mode: single
+goal: Make the statement log's wrong-state errors say which state it was in (`idle`, `open`, `committed`) instead of a number, closing the Step 29 backlog item.
+notes: Found in docs/BACKLOG.md (Step 29 · internal/wal/log.go refuse): wrong-state errors print the state as a number (`wal: Commit not allowed in state 2`) and no test checks the text. Give the unexported state type a String method: `idle`, `open`, `committed`, and for any other value something that names the number (unspecified below). refuse keeps its message shape with the name: `wal: <call> not allowed in state <name>`. The `unhandled state` defaults print the state with %v, so they use the same names. Its switch over the three states follows the closed-set rule in CLAUDE.md: each constant has its own case, and only values outside the set reach the default. The refusals today, all *dberr.ExecError: Append, Commit and Discard on a committed log; Committed on an idle or open log; Truncate on an open log. Also decided 2026-12-11: this step's implementer starts on Haiku (models below), so a failed round shows the harness escalating to Sonnet, then Opus, in a real run.
+files: internal/wal/log.go
+interface:
+- internal/wal: unchanged (NewMem, Open, and the Log methods as today)
+acceptance:
+- WHEN Append, Commit or Discard is called on a log in the committed state (after Append then Commit), the error SHALL be a *dberr.ExecError with message exactly `wal: Append not allowed in state committed`, `wal: Commit not allowed in state committed` or `wal: Discard not allowed in state committed`
+- WHEN Committed is called on an idle log (new, or after Truncate) and on an open log (after Append), the error SHALL be a *dberr.ExecError with message exactly `wal: Committed not allowed in state idle` and `wal: Committed not allowed in state open`
+- WHEN Truncate is called on an open log, the error SHALL be a *dberr.ExecError with message exactly `wal: Truncate not allowed in state open`
+- WHEN the same calls are made on a file log (wal.Open on a fresh path), the messages SHALL be the same as on a memory log
+- WHEN a refused call returns, the log SHALL still be in the state it was in: the call that is allowed there next (Truncate after a refused Append on a committed log, Commit after a refused Truncate on an open log) SHALL succeed
+acceptance command: go test -race -count=1 ./internal/wal
+out of scope:
+- Error messages outside internal/wal, and the closed-log errors (`closedErr`)
+- Any change to which calls are allowed in which state
+fix budget: 3
+models: implementer=claude-haiku-5-5
+unspecified:
+- What String gives for a value outside the three states, as long as it names the number
