@@ -3050,7 +3050,7 @@ unspecified:
 - Whether Truncated is computed by reading exactly one extra row or more
 
 ## Step 74: internal/mcp: the protocol server over stdin and stdout
-status: todo
+status: done
 depends: 73
 decisions: D-50, D-46
 mode: single
