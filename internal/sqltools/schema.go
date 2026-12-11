@@ -23,7 +23,7 @@ var (
 	queryInput = json.RawMessage(`{
   "type": "object",
   "properties": {
-    "sql": {"type": "string", "minLength": 1, "description": "Exactly one SELECT or .plan SELECT statement, 1 to 65536 bytes"}
+    "sql": {"type": "string", "minLength": 1, "description": "Exactly one SELECT or .plan SELECT statement, 1 to 65536 bytes; the trailing ; is optional"}
   },
   "required": ["sql"],
   "additionalProperties": false

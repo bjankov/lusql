@@ -69,7 +69,7 @@ func Tools(open func(ctx context.Context) (*engine.Engine, error), lim Limits) [
 		{
 			Name:  "query",
 			Title: "Run a read-only query",
-			Description: "Runs exactly one SELECT statement, or `.plan SELECT …` to show its plan. " +
+			Description: "Runs exactly one SELECT statement, or `.plan SELECT …` to show its plan; the trailing `;` is optional. " +
 				"Results are capped in rows and bytes; truncated is true when rows were dropped. Nothing else runs.",
 			InputSchema:  queryInput,
 			OutputSchema: queryOutput,

@@ -3645,3 +3645,34 @@ Acceptance 3 says: WHEN query gets `DROP TABLE t`, `INSERT INTO t VALUES (1)`,
 SHALL be `not_all
 ```
 
+## Step 77: The query tool accepts one statement without its trailing `;` · DONE
+
+- **When:** 2026-12-11 14:04 to 14:12
+- **Agents (label: model):** test-writer: claude-opus-5-5, implementer-r1: claude-sonnet-5-5, verifier: claude-opus-5-5
+- **Commands and results:** `./scripts/run_tests.sh`: gate after round 1/3: PASS · acceptance `go test -race -count=1 ./internal/sqltools ./cmd/lusql-mcp` · mutation gate: mutation run 1: 6 mutants, efficacy 100.0%, coverage 100.0%, 0 claimed equivalent, 0 claimed unspecified, 0 unexplained survivor(s)
+- **Attempts:** implementer rounds 1 of 3, mutation rounds 0, test-fix rounds 0, verifier fix rounds 0; claims: 0 equivalent, 0 unspecified
+- **Cost:** $1.31, 33 agent turns (budget $25.00)
+- **Result:** merged into main
+- **Files changed:** `internal/sqltools/query.go`, `internal/sqltools/schema.go`, `internal/sqltools/semicolon_test.go`, `internal/sqltools/tools.go`
+- **Commit:** this entry's own commit
+- **Source:** `.work/step-77/` (run log, transcripts, notes)
+
+Run log, verbatim:
+
+```text
+- 14:04:58 Step 77: The query tool accepts one statement without its trailing `;` (branch agent/step-77, base ce29e3bd)
+- 14:04:58 **test-writer** started (test-writer)
+- 14:07:22 **test-writer** done: 15 turns, 143s, $0.87
+- 14:07:22 test-writer changed 1 file(s)
+- 14:07:50 **implementer** started (implementer-r1)
+- 14:08:40 **implementer** done: 6 turns, 50s, $0.11
+- 14:08:40 implementer changed 3 file(s)
+- 14:09:15 gate after round 1/3: PASS
+- 14:11:12 mutation run 1: 6 mutants, efficacy 100.0%, coverage 100.0%, 0 claimed equivalent, 0 claimed unspecified, 0 unexplained survivor(s)
+- 14:11:12 lusql MCP server attached (fresh battery database)
+- 14:11:12 **verifier** started (verifier)
+- 14:12:43 **verifier** done: 12 turns, 90s, $0.33
+- 14:12:43 verifier changed 0 file(s)
+- 14:12:43 DONE: merged into main
+```
+
