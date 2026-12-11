@@ -199,6 +199,81 @@ class Escalation(unittest.TestCase):
         self.assertEqual(o.impl_model(steps()[4], log), o.load_agent("implementer")["model"])
 
 
+class EscalationThroughTheLoop(unittest.IsolatedAsyncioTestCase):
+    """implement_rounds(), the real implementer loop run_step uses, with stub agents
+    and gates: which model each round ran on, and what the history record and the
+    step's LOG.md entry say about it."""
+
+    PLAN = """## Step 78: Wording
+status: todo
+depends:
+fix budget: 3
+models: implementer=claude-haiku-5-5
+"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.patches = [mock.patch.object(o, "WORK", Path(self.tmp.name))]
+        for p in self.patches:
+            p.start()
+        self.step = steps(self.PLAN)[78]
+        self.log = o.StepLog("step-78")
+        self.wd = Path(self.tmp.name) / "step-78"
+        self.models = []
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        self.tmp.cleanup()
+
+    async def run_loop(self, gate_results):
+        gates = iter(gate_results)
+
+        async def agent(role, task, log, label, model=None, **kw):
+            self.models.append((label, model))
+            log(f"**{role}** done: 3 turns, 1s, $0.01")
+            return ""
+
+        with mock.patch.object(o, "run_agent", agent), \
+                mock.patch.object(o, "checkpoint", lambda *a, **k: []), \
+                mock.patch.object(o, "check_questions", lambda wd: None), \
+                mock.patch.object(o, "lessons_block", lambda role: ""), \
+                mock.patch.object(o, "run_gate", lambda step: next(gates)):
+            await o.implement_rounds(self.step, 78, self.wd, self.log, lambda f: f, False, "FAIL")
+
+    async def test_each_failed_round_moves_one_model_up(self):
+        await self.run_loop([(False, "FAIL"), (False, "FAIL"), (True, "ok")])
+        self.assertEqual(self.models, [("implementer-r1", "claude-haiku-5-5"),
+                                       ("implementer-r2", "claude-sonnet-5-5"),
+                                       ("implementer-r3", "claude-opus-5-5")])
+        self.assertEqual(self.log.stats["impl_rounds"], 3)
+        self.assertEqual([(e["from"], e["to"]) for e in self.log.stats["escalations"]],
+                         [("claude-haiku-5-5", "claude-sonnet-5-5"), ("claude-sonnet-5-5", "claude-opus-5-5")])
+        run_log = (self.wd / "run.log.md").read_text()
+        self.assertIn("escalation: implementer claude-haiku-5-5 → claude-sonnet-5-5 after implementer "
+                      "round 1 left the gate failing", run_log)
+
+    async def test_a_passing_first_round_stays_on_the_cheap_model(self):
+        await self.run_loop([(True, "ok")])
+        self.assertEqual(self.models, [("implementer-r1", "claude-haiku-5-5")])
+        self.assertNotIn("escalations", self.log.stats)
+
+    async def test_no_escalation_after_the_last_round_and_the_step_blocks(self):
+        with self.assertRaisesRegex(o.StepBlocked, "fix budget of 3"):
+            await self.run_loop([(False, "FAIL")] * 3)
+        self.assertEqual(len(self.models), 3)
+        self.assertEqual(len(self.log.stats["escalations"]), 2)
+
+    async def test_the_log_entry_records_the_escalations(self):
+        await self.run_loop([(False, "FAIL"), (True, "ok")])
+        record = {"step": 78, "outcome": "done", "block_reason": "", **self.log.stats}
+        entry = o.log_entry(78, "Wording", self.wd, record, commit="abc1234")
+        self.assertIn("- **Escalations:** claude-haiku-5-5 → claude-sonnet-5-5 after implementer "
+                      "round 1 left the gate failing", entry)
+        self.assertIn("gate after round 1/3: FAIL", entry)
+        self.assertIn("gate after round 2/3: PASS", entry)
+
+
 class PhaseGate(unittest.TestCase):
     def test_steps_know_their_phase(self):
         s = steps()

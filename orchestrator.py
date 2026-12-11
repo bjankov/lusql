@@ -2200,6 +2200,51 @@ async def _verifier_reply(step, base, log, rel, earlier, label, mcp):
     ), log, label, model=step.models.get("verifier"), mcp=mcp)
 
 
+async def implement_rounds(step, n, wd, log, rel, ok, out):
+    """Implementer rounds until the gate passes, within the step's fix budget. A round
+    that leaves the gate failing moves the implementer one model up (escalate()).
+    Raises StepBlocked when the budget is used up. tests/test_harness.py drives it
+    with stub agents and gates."""
+    budget = step.fix_budget or DEFAULT_FIX_BUDGET
+    log.stats["fix_budget"] = budget
+    log.stats.setdefault("impl_rounds", 0)
+    test_fixes = 0
+    for r in range(1, (0 if step.mode == "checkpoint" and ok else budget) + 1):
+        await run_agent("implementer", (
+            f"Your step from PLAN.md:\n\n{step.text}\n\n"
+            f"Tests for it are listed in {rel('tests.md')}. Match the package paths "
+            f"and signatures in its Interface section exactly, and make the whole "
+            f"gate pass (vet, gofmt, tests, then the step's acceptance command) without "
+            f"changing tests. This step's DECISIONS.md entries are fixed. You may not "
+            f"create or edit any *_test.go file; the orchestrator rejects it. Record what you "
+            f"did in {rel('impl.md')} (append if it exists), including an "
+            f"'Untested internals' list: internal logic with edge cases the tests "
+            f"don't cover. If a test contradicts the step, make every other test pass and "
+            f"list each wrong test (name, file:line, the acceptance line it contradicts) in "
+            f"{rel('test-bugs.md')}: the test-writer will fix or defend it. If a signature "
+            f"contradicts the step, or you are blocked, write {rel('questions.md')} and stop. "
+            f"If {rel('test-fixes.md')} exists, read it first: a REJECTED claim means the "
+            f"test stands and your code must change.\n\n"
+            f"The gate currently fails. Output:\n```\n{out}\n```"
+            + lessons_block("implementer")
+        ), log, f"implementer-r{r}", model=impl_model(step, log))
+        log.stats["impl_rounds"] = r
+        checkpoint("implementer", n, f"implementer round {r}", log)
+        check_questions(wd)
+        if (wd / "test-bugs.md").exists():
+            test_fixes += 1
+            await test_fix_round(step, n, wd, log, rel, test_fixes)
+        ok, out = run_gate(step)
+        log(f"gate after round {r}/{budget}: {'PASS' if ok else 'FAIL'}")
+        if ok:
+            break
+        if r < budget:
+            escalate(log, f"implementer round {r} left the gate failing")
+    else:
+        if not ok:
+            raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
+
+
 async def run_step(step, home):
     n = step.n
     wd = prepare_workdir(n)
@@ -2259,44 +2304,8 @@ async def run_step(step, home):
                 if ok else "checkpoint: the gate fails, so a test found a bug; the implementer fixes it")
 
         # 2. Implement until the tests pass (a checkpoint whose gate passes skips this).
-        budget = step.fix_budget or DEFAULT_FIX_BUDGET
-        log.stats["fix_budget"] = budget
-        log.stats.setdefault("impl_rounds", 0)
-        test_fixes = 0
-        for r in range(1, (0 if step.mode == "checkpoint" and ok else budget) + 1):
-            await run_agent("implementer", (
-                f"Your step from PLAN.md:\n\n{step.text}\n\n"
-                f"Tests for it are listed in {rel('tests.md')}. Match the package paths "
-                f"and signatures in its Interface section exactly, and make the whole "
-                f"gate pass (vet, gofmt, tests, then the step's acceptance command) without "
-                f"changing tests. This step's DECISIONS.md entries are fixed. You may not "
-                f"create or edit any *_test.go file; the orchestrator rejects it. Record what you "
-                f"did in {rel('impl.md')} (append if it exists), including an "
-                f"'Untested internals' list: internal logic with edge cases the tests "
-                f"don't cover. If a test contradicts the step, make every other test pass and "
-                f"list each wrong test (name, file:line, the acceptance line it contradicts) in "
-                f"{rel('test-bugs.md')}: the test-writer will fix or defend it. If a signature "
-                f"contradicts the step, or you are blocked, write {rel('questions.md')} and stop. "
-                f"If {rel('test-fixes.md')} exists, read it first: a REJECTED claim means the "
-                f"test stands and your code must change.\n\n"
-                f"The gate currently fails. Output:\n```\n{out}\n```"
-                + lessons_block("implementer")
-            ), log, f"implementer-r{r}", model=impl_model(step, log))
-            log.stats["impl_rounds"] = r
-            checkpoint("implementer", n, f"implementer round {r}", log)
-            check_questions(wd)
-            if (wd / "test-bugs.md").exists():
-                test_fixes += 1
-                await test_fix_round(step, n, wd, log, rel, test_fixes)
-            ok, out = run_gate(step)
-            log(f"gate after round {r}/{budget}: {'PASS' if ok else 'FAIL'}")
-            if ok:
-                break
-            if r < budget:
-                escalate(log, f"implementer round {r} left the gate failing")
-        else:
-            if not ok:
-                raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
+        await implement_rounds(step, n, wd, log, rel, ok, out)
+        budget = step.fix_budget or DEFAULT_FIX_BUDGET   # the verifier fix round below uses it
 
         # 3. Mutation gate. The implementer writes no tests, so every mutant
         #    has to be caught by the independent tests.

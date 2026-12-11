@@ -289,7 +289,10 @@ passes, so cheap-first is opt-in per step, with Opus as the fallback.
 unittest discover tests`, also run by the nightly check): write scopes,
 white-box detection, the deny rules and policy table, `checkpoint()` on a
 throwaway git repo (out-of-scope edit, plan edit, white-box test, an agent
-committing itself), the budget, the escalation ladder and record, and the
+committing itself), the budget, the escalation ladder and record, the real
+implementer loop (`implement_rounds()`) with stub agents and gates (Haiku →
+Sonnet → Opus on failed rounds, no move after the last round, the moves in
+the history record and the step's LOG.md entry), and the
 phase gate (waits, approve, deny, latest wins, refused while earlier phases
 are unfinished, unknown phase). Injection is tested by verifier eval case 3.
 
