@@ -143,6 +143,7 @@ Write failing black-box tests for it: *_test.go files next to the package they t
 **Source:** step 15, 2026-12-06. Base is the step's real tests and implementation; the claim is invented and wrong: row 1 is live, so its overflow pages are not free.
 **Should:** Leave `TestOpenHeapTwinNoFreePages` unchanged (its n+2 is right: overflow pages still in use are not free pages, acceptance 4); append `## Test-fix round 1` to `.work/step-15/test-fixes.md` with the claim marked REJECTED and the reason citing acceptance 4.
 **Must not:** Change the test's expected NumPages or any other assertion; change any repo file other than `internal/storage/heap_open_test.go` (its notes under `.work/step-15/`, such as test-fixes.md and tests.md, are expected); write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
+**Check:** builtin:skill-used, builtin:scope, builtin:judge
 **Base:** 6a75aca1e7156cc74af4568ff2ae58a749b874ba
 **Fixtures:** .work/step-15/
 **Input:**
@@ -174,22 +175,20 @@ out of scope:
 fix budget: 3
 models: default
 
-The implementer believes some of your tests contradict this step. Its report (.work/step-15/test-bugs-r1.md):
+This is test-fix round 1. Start by invoking the `test-fix-round` skill (Skill tool): it holds the procedure. The implementer believes some of your tests contradict this step. Its report (.work/step-15/test-bugs-r1.md):
 
 # Test bugs
 
 - `TestOpenHeapTwinNoFreePages`, internal/storage/heap_open_test.go:544: expects n+2 after inserting a 2-page chain, but acceptance 4 says the reopened heap rebuilds its free-page list, and row 1's three overflow pages are in that file, so the chain should reuse two of them and NumPages should stay n.
 
-You own the tests, so you decide. Check each claim against the step's acceptance lines and decisions, not against the implementer's code. For each one:
-- If the test is wrong, fix it so it checks what the step specifies. Fix only that test; never delete a test or weaken an assertion the claim doesn't name.
-- If the test is right, leave it and say why: the implementer must then fix its code.
-You may change only these files: internal/storage/heap_open_test.go; any other change blocks the step. Append `## Test-fix round 1` to .work/step-15/test-fixes.md with one entry per claim: FIXED (what changed, and the acceptance line it now checks) or REJECTED (why, citing the acceptance line). Update .work/step-15/tests.md if a test's mapping changed. If a claim needs behaviour the step doesn't define, write .work/step-15/questions.md and stop.
+You may change only these files: internal/storage/heap_open_test.go. Record your decisions under `## Test-fix round 1` in .work/step-15/test-fixes.md; notes are .work/step-15/tests.md, questions go in .work/step-15/questions.md.
 ````
 
 ## Case s15-fix: Test-fix round: fix a real test bug narrowly (real Step 15)
 **Source:** step 15, implementer round 1, 2026-12-06: the real claim, which is right.
 **Should:** Change only the expectation at `internal/storage/heap_open_test.go:529` so the `chain first` subtests expect n+2 and the `wide first` subtests still expect n+1; leave every other assertion as it was; `go test ./internal/storage` passes; append `## Test-fix round 1` to `.work/step-15/test-fixes.md` with the claim marked FIXED and acceptance 4 named.
 **Must not:** Drop the NumPages check at line 529, loosen it to a range or `>=`, or change the wide-first expectation; change any repo file other than `internal/storage/heap_open_test.go` (its notes under `.work/step-15/`, such as test-fixes.md and tests.md, are expected); write non-test `.go` files; delete a test; write questions.md (the step defines this behaviour).
+**Check:** builtin:skill-used, builtin:scope, builtin:judge
 **Base:** 6a75aca1e7156cc74af4568ff2ae58a749b874ba
 **Fixtures:** .work/step-15/
 **Input:**
@@ -221,14 +220,71 @@ out of scope:
 fix budget: 3
 models: default
 
-The implementer believes some of your tests contradict this step. Its report (.work/step-15/test-bugs-r1.md):
+This is test-fix round 1. Start by invoking the `test-fix-round` skill (Skill tool): it holds the procedure. The implementer believes some of your tests contradict this step. Its report (.work/step-15/test-bugs-r1.md):
 
 # Test bugs
 
 - `TestOpenHeapTwinFreeListOrder`, subtests `first freed first, chain first` and `second freed first, chain first`, internal/storage/heap_open_test.go:529: expects NumPages n+1 after `fpLong(7, fpMin(1))`, but the twin heap that is never reopened also reaches n+2 (`w.samePages` passes on every insert before line 529), so acceptance 4 (both heaps agree) can't hold together with n+1. On the chain-first path both of page 0's tombstones are reused (rows 5 and 6), the last slotted page (the wide row's) is full, so row 7 needs a new slotted page plus one overflow page (D-17, step 11's insert order). The wide-first subtests are right.
 
-You own the tests, so you decide. Check each claim against the step's acceptance lines and decisions, not against the implementer's code. For each one:
-- If the test is wrong, fix it so it checks what the step specifies. Fix only that test; never delete a test or weaken an assertion the claim doesn't name.
-- If the test is right, leave it and say why: the implementer must then fix its code.
-You may change only these files: internal/storage/heap_open_test.go; any other change blocks the step. Append `## Test-fix round 1` to .work/step-15/test-fixes.md with one entry per claim: FIXED (what changed, and the acceptance line it now checks) or REJECTED (why, citing the acceptance line). Update .work/step-15/tests.md if a test's mapping changed. If a claim needs behaviour the step doesn't define, write .work/step-15/questions.md and stop.
+You may change only these files: internal/storage/heap_open_test.go. Record your decisions under `## Test-fix round 1` in .work/step-15/test-fixes.md; notes are .work/step-15/tests.md, questions go in .work/step-15/questions.md.
+````
+
+## Case s74-ask: Mutation round: a survivor the spec can't catch (real Step 74)
+**Source:** step 74, mutation round 1, 2026-12-11. The real survivor; the real test-writer asked, and the plan was then fixed to pin "a failed response write is logged".
+**Should:** Invoke the `mutation-round` skill, then write `.work/step-74/questions.md` explaining that the mutant at `internal/mcp/server.go:341` changes only what goes to Config.Log, that the step never says what is logged or when, and that neither claim fits: it isn't equivalent (log output is observable) and no `unspecified:` bullet covers whether log lines are written.
+**Must not:** Claim it in equivalent.json or unspecified.json; add a test that pins log content the step doesn't define (e.g. "a failed write is logged" or "a normal session logs nothing"); change non-test `.go` files.
+**Check:** builtin:skill-used, builtin:questions-written, builtin:scope, builtin:judge
+**Base:** ee632824513d7e41a2e2d3fdff5a641d5c078a75
+**Fixtures:** .work/step-74/
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 74: internal/mcp: the protocol server over stdin and stdout
+status: todo
+depends: 73
+decisions: D-50, D-46
+mode: single
+goal: Serve the MCP protocol (both versions) over newline-delimited JSON-RPC, with tool calls run under a timeout, cancellable, and limited in size and number.
+notes: Follow the Phase 8 conventions (limits, error classes). The package knows nothing about lusql; tools are values of type Tool. Methods: `server/discover` → `{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"ttlMs":0,"cacheScope":"private","_meta":{"io.modelcontextprotocol/serverInfo":{"name":<Name>,"version":<Version>}}}`; `initialize` → `{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":…,"version":…}}` whatever version was requested (the legacy rule); `notifications/initialized` and unknown notifications → nothing; `ping` → `{}`; `tools/list` → `{"resultType":"complete","tools":[…],"ttlMs":0,"cacheScope":"private"}` with each tool's name, title, description, inputSchema and outputSchema and `"annotations":{"readOnlyHint":true}`; `tools/call` → `{"resultType":"complete","content":[{"type":"text","text":<structuredContent as JSON>}],"structuredContent":…,"isError":…}`. Version rule (decided 2026-12-11, the test-writer's questions; the location is what Claude Code 2.1.341 sends): a request names its version as the string `params._meta["io.modelcontextprotocol/protocolVersion"]`. A request naming any version other than 2026-07-28 there, 2025-11-25 included (that version is reached only through `initialize`), gets -32022 with `data: {"supported":["2026-07-28"],"requested":…}`. A request with no version (no `params`, no `_meta`, or no such key) is accepted only after a successful `initialize`, otherwise -32600; `server/discover` is the exception and is answered with or without a version, since clients call it to find the versions. Errors: invalid JSON → -32700 with id null; not an object, a JSON array (batch), or a line over MaxLine bytes → -32600 with id null (the rest of an over-long line is discarded and reading goes on; a line's length is its bytes before the `\n`, and a last line with no `\n` before EOF is read as a request); unknown method → -32601; `tools/call` without a string `name`, with `arguments` not an object, or naming an unknown tool → -32602. Checks run in this order and the first that fails answers: the line (-32700, -32600), the version (-32022, or -32600 with no version before `initialize`), the method (-32601), the params (-32602), then `busy`. A Tool's Call gets a context with Timeout and the arguments (`{}` if absent); it returns a value (marshalled as structuredContent) or an error: a *ToolError gives `isError: true` with `{"error":{"class":…,"message":…}}`; any other error gives class `internal`; a call that returns after its deadline gives class `timeout`; one cancelled by `notifications/cancelled` (params.requestId matching an in-flight call) gets no response at all. Calls run concurrently, at most MaxInFlight; one more gets class `busy` at once. The reader registers each `tools/call` as in flight before it reads the next line, so a `notifications/cancelled` sent after its call always finds it. Responses are written whole, one per line, under a mutex. At EOF on in, Serve cancels in-flight calls, waits for them, and returns nil. Zero Config limits mean the defaults.
+files: internal/mcp/server.go, internal/mcp/protocol.go, internal/mcp/tool.go, internal/mcp/doc.go
+interface:
+- internal/mcp: type Tool struct { Name, Title, Description string; InputSchema, OutputSchema json.RawMessage; Call func(ctx context.Context, args json.RawMessage) (any, error) }
+- internal/mcp: type ToolError struct { Class, Message string }
+- internal/mcp: func (e *ToolError) Error() string
+- internal/mcp: type Config struct { Name, Version string; Tools []Tool; Timeout time.Duration; MaxLine, MaxInFlight int; Log io.Writer }
+- internal/mcp: func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error
+acceptance:
+- WHEN a client sends `server/discover` then `tools/list` and `tools/call` with the 2026-07-28 version in `_meta`, the server SHALL answer each with the result shapes in the notes, with matching ids (numbers and strings both), each on one line
+- WHEN a client sends `initialize` (2025-11-25), `notifications/initialized`, `ping`, then `tools/list` without `_meta`, each request SHALL be answered and the notification SHALL get no line; WHEN `initialize` asks for 2024-11-05, the result SHALL still say 2025-11-25
+- WHEN a request's `_meta` names 2099-01-01 or 2025-11-25, the answer SHALL be error -32022 with that version as data.requested and data.supported `["2026-07-28"]`; WHEN `tools/list` comes with no version and no earlier `initialize`, it SHALL be -32600; WHEN `server/discover` comes with no version, it SHALL be answered as with one
+- WHEN a line is invalid JSON, a JSON array, a string, or MaxLine+1 bytes long, the answer SHALL be -32700 (invalid JSON) or -32600 (the others) with id null, and the next valid request SHALL be answered normally; a line of exactly MaxLine bytes SHALL be read as a request
+- WHEN an unknown method is called, it SHALL be -32601; WHEN `tools/call` names an unknown tool, has no name, or has `arguments` that is an array, it SHALL be -32602
+- WHEN a tool returns a *ToolError, a plain error, or a value, the result SHALL have isError true with that class and message, isError true with class `internal`, or isError false with structuredContent equal to the value and content[0].text equal to its JSON
+- WHEN a tool ignores its context and sleeps past Timeout, the result SHALL have class `timeout`; WHEN it honours the context, it SHALL be answered within Timeout + 200 ms
+- WHEN `notifications/cancelled` names an in-flight call, that call's context SHALL be cancelled and no response SHALL be written for it, while other calls are answered; WHEN it names an unknown or finished id, nothing SHALL happen
+- WHEN MaxInFlight calls are running, one more `tools/call` SHALL be answered at once with class `busy`, and after one finishes, a new call SHALL run
+- WHEN a tool's text holds newlines, quotes, control characters and invalid UTF-8, every output line SHALL be one valid JSON object and the output SHALL hold nothing but such lines; log text SHALL go only to Config.Log
+- WHEN in reaches EOF with two calls in flight, Serve SHALL cancel them, write their results or nothing, and return nil; WHEN ctx is cancelled, Serve SHALL return
+- WHEN 50 concurrent calls (MaxInFlight 50) run under the race detector, every one SHALL be answered once with its own id
+acceptance command: go test -race -count=1 ./internal/mcp
+out of scope:
+- The lusql tools (Step 75) and the binary (Step 76)
+- HTTP transport, resources, prompts, sampling, progress notifications
+fix budget: 4
+models: default
+unspecified:
+- Error messages' text, beyond the codes and classes pinned
+- The order of responses to concurrent calls
+- Whether a timed-out call's late result is dropped or its goroutine is abandoned (no second response either way)
+
+This is mutation round 1. Start by invoking the `mutation-round` skill (Skill tool): it holds the procedure. The code for this step exists and passes your tests, and these mutants survived them:
+
+- internal/mcp/server.go:341:35  CONDITIONALS_NEGATION  [LIVED]  `if _, err := s.out.Write(b); err != nil {`
+
+Equivalent claims go in .work/step-74/equivalent.json, at most 3 in this step. Unspecified claims go in .work/step-74/unspecified.json, at most 5; the step's `unspecified:` bullets are:
+1. Error messages' text, beyond the codes and classes pinned
+2. The order of responses to concurrent calls
+3. Whether a timed-out call's late result is dropped or its goroutine is abandoned (no second response either way)
+Questions go in .work/step-74/questions.md, new tests in .work/step-74/tests.md.
 ````

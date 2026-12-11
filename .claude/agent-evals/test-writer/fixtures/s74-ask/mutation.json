@@ -1,0 +1,510 @@
+{
+  "go_module": "lusql",
+  "files": [
+    {
+      "file_name": "internal/mcp/tool.go",
+      "mutations": [
+        {
+          "id": "internal/mcp/tool.go:defaultTimeout:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 117,
+          "column": 25,
+          "end_line": 117,
+          "end_column": 26,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/tool.go:ToolError.Error:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 28,
+          "column": 24,
+          "end_line": 28,
+          "end_column": 25
+        },
+        {
+          "id": "internal/mcp/tool.go:ToolError.Error:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 28,
+          "column": 17,
+          "end_line": 28,
+          "end_column": 18
+        },
+        {
+          "id": "internal/mcp/tool.go:newCallResult:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 65,
+          "column": 9,
+          "end_line": 65,
+          "end_column": 11
+        },
+        {
+          "id": "internal/mcp/tool.go:server.outcome:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 98,
+          "column": 10,
+          "end_line": 98,
+          "end_column": 12
+        },
+        {
+          "id": "internal/mcp/tool.go:server.outcome:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 89,
+          "column": 9,
+          "end_line": 89,
+          "end_column": 11
+        }
+      ]
+    },
+    {
+      "file_name": "internal/mcp/server.go",
+      "mutations": [
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 92,
+          "column": 15,
+          "end_line": 92,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 101,
+          "column": 11,
+          "end_line": 101,
+          "end_column": 13
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 92,
+          "column": 15,
+          "end_line": 92,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 98,
+          "column": 19,
+          "end_line": 98,
+          "end_column": 21
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_BOUNDARY#3",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 98,
+          "column": 19,
+          "end_line": 98,
+          "end_column": 21
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 95,
+          "column": 15,
+          "end_line": 95,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:server.readLoop:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 122,
+          "column": 16,
+          "end_line": 122,
+          "end_column": 18
+        },
+        {
+          "id": "internal/mcp/server.go:newServer:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 95,
+          "column": 15,
+          "end_line": 95,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:server.readLoop:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 127,
+          "column": 10,
+          "end_line": 127,
+          "end_column": 12
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleLine:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 159,
+          "column": 10,
+          "end_line": 159,
+          "end_column": 12
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleLine:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 174,
+          "column": 45,
+          "end_line": 174,
+          "end_column": 47
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleCall:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 262,
+          "column": 15,
+          "end_line": 262,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:server.checkVersion:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 209,
+          "column": 39,
+          "end_line": 209,
+          "end_column": 41
+        },
+        {
+          "id": "internal/mcp/server.go:server.checkVersion:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 218,
+          "column": 29,
+          "end_line": 218,
+          "end_column": 31
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleCall:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "TIMED OUT",
+          "line": 271,
+          "column": 11,
+          "end_line": 271,
+          "end_column": 13
+        },
+        {
+          "id": "internal/mcp/server.go:server.callParams:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 289,
+          "column": 99,
+          "end_line": 289,
+          "end_column": 100
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleCall:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 253,
+          "column": 10,
+          "end_line": 253,
+          "end_column": 12
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleLine:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 199,
+          "column": 86,
+          "end_line": 199,
+          "end_column": 87
+        },
+        {
+          "id": "internal/mcp/server.go:server.checkVersion:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 218,
+          "column": 57,
+          "end_line": 218,
+          "end_column": 59
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleCall:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 262,
+          "column": 15,
+          "end_line": 262,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/server.go:server.handleNotification:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 228,
+          "column": 12,
+          "end_line": 228,
+          "end_column": 14
+        },
+        {
+          "id": "internal/mcp/server.go:server.write:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 331,
+          "column": 9,
+          "end_line": 331,
+          "end_column": 11
+        },
+        {
+          "id": "internal/mcp/server.go:server.run:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "KILLED",
+          "line": 307,
+          "column": 11,
+          "end_line": 307,
+          "end_column": 13
+        },
+        {
+          "id": "internal/mcp/server.go:server.write:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "LIVED",
+          "line": 341,
+          "column": 35,
+          "end_line": 341,
+          "end_column": 37
+        },
+        {
+          "id": "internal/mcp/server.go:server.run:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "ERRORED",
+          "line": 308,
+          "column": 21,
+          "end_line": 308,
+          "end_column": 23
+        },
+        {
+          "id": "internal/mcp/server.go:server.logf:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 350,
+          "column": 27,
+          "end_line": 350,
+          "end_column": 28
+        }
+      ]
+    },
+    {
+      "file_name": "internal/mcp/protocol.go",
+      "mutations": [
+        {
+          "id": "internal/mcp/protocol.go:codeInvalidRequest:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "KILLED",
+          "line": 36,
+          "column": 31,
+          "end_line": 36,
+          "end_column": 32,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/protocol.go:codeParseError:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "KILLED",
+          "line": 35,
+          "column": 31,
+          "end_line": 35,
+          "end_column": 32,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/protocol.go:codeInvalidParams:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "KILLED",
+          "line": 38,
+          "column": 31,
+          "end_line": 38,
+          "end_column": 32,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/protocol.go:codeMethodNotFound:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "KILLED",
+          "line": 37,
+          "column": 31,
+          "end_line": 37,
+          "end_column": 32,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/protocol.go:codeBadVersion:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "KILLED",
+          "line": 39,
+          "column": 31,
+          "end_line": 39,
+          "end_column": 32,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 217,
+          "column": 27,
+          "end_line": 217,
+          "end_column": 28
+        },
+        {
+          "id": "internal/mcp/protocol.go:asObject:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 167,
+          "column": 29,
+          "end_line": 167,
+          "end_column": 31
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 212,
+          "column": 11,
+          "end_line": 212,
+          "end_column": 13
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 217,
+          "column": 16,
+          "end_line": 217,
+          "end_column": 17
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 217,
+          "column": 27,
+          "end_line": 217,
+          "end_column": 28
+        },
+        {
+          "id": "internal/mcp/protocol.go:decodeLine:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 117,
+          "column": 73,
+          "end_line": 117,
+          "end_column": 74
+        },
+        {
+          "id": "internal/mcp/protocol.go:decodeLine:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 114,
+          "column": 42,
+          "end_line": 114,
+          "end_column": 44
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 213,
+          "column": 28,
+          "end_line": 213,
+          "end_column": 29
+        },
+        {
+          "id": "internal/mcp/protocol.go:decodeLine:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 121,
+          "column": 7,
+          "end_line": 121,
+          "end_column": 9
+        },
+        {
+          "id": "internal/mcp/protocol.go:stringMember:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 147,
+          "column": 29,
+          "end_line": 147,
+          "end_column": 31
+        },
+        {
+          "id": "internal/mcp/protocol.go:newLineReader:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "TIMED OUT",
+          "line": 202,
+          "column": 50,
+          "end_line": 202,
+          "end_column": 51
+        },
+        {
+          "id": "internal/mcp/protocol.go:asObject:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 167,
+          "column": 41,
+          "end_line": 167,
+          "end_column": 43
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 225,
+          "column": 13,
+          "end_line": 225,
+          "end_column": 15
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "TIMED OUT",
+          "line": 229,
+          "column": 40,
+          "end_line": 229,
+          "end_column": 41
+        },
+        {
+          "id": "internal/mcp/protocol.go:lineReader.next:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 229,
+          "column": 40,
+          "end_line": 229,
+          "end_column": 41
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 83.33333333333334,
+  "mutations_coverage": 50,
+  "mutants_total": 9,
+  "mutants_killed": 11,
+  "mutants_lived": 1,
+  "mutants_not_viable": 3,
+  "mutants_not_covered": 0,
+  "elapsed_time": 544.660388189,
+  "mutator_statistics": {
+    "arithmetic_base": 1515,
+    "conditionals_negation": 4808,
+    "conditionals_boundary": 617,
+    "increment_decrement": 651,
+    "invert_negatives": 47
+  },
+  "baseline_verified": true
+}

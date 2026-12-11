@@ -126,7 +126,7 @@ Each waits until no orchestrator run is going. Rubric area and points in bracket
 
 ### Agreed with the user
 
-1. **Round procedures as skills** [Skills and automation, 8] (agreed 2026-12-10)
+1. **Round procedures as skills** [Skills and automation, 8] (agreed 2026-12-10; done 2026-12-11, see docs/HARNESS.md "Skills")
    - Move the mutation-round procedure (catch / equivalent / unspecified,
      the JSON formats) and the test-fix procedure (test-bugs.md,
      FIXED/REJECTED in test-fixes.md) out of CLAUDE.md into project skills.

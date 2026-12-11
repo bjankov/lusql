@@ -27,6 +27,7 @@ point of the project.
   `testdata/` folder beside them.
 - `scripts/`: gate scripts, run by the orchestrator
 - `.claude/agents/`: agent definitions
+- `.claude/skills/`: round procedures the orchestrator names in a task (`mutation-round`, `test-fix-round`), and `new-agent` for people
 - `DECISIONS.md`: the fixed architecture decisions (D-01 to D-51). Each step
   in PLAN.md lists the ones it implements; read those before you start.
   They are final: if your step seems to need something different, write
@@ -84,8 +85,8 @@ Each step has a folder `.work/step-<N>/`. These names are fixed, because
 | `test-bugs.md` | implementer | Tests it believes contradict the step (name, file:line, the acceptance line). Triggers a test-fix round instead of a block. |
 | `test-fixes.md` | test-writer | Per test-fix round: each claim FIXED (what changed) or REJECTED (why, citing the acceptance line) |
 | `mutation.json` | orchestrator | Latest Gremlins report (earlier runs: `mutation-r<N>.json`) |
-| `equivalent.json` | test-writer | Mutants that can't change behaviour, each with a reason (see below) |
-| `unspecified.json` | test-writer | Mutants that change only what the step's `unspecified:` field leaves open (see below) |
+| `equivalent.json` | test-writer | Mutants that can't change behaviour, each with a reason (`mutation-round` skill) |
+| `unspecified.json` | test-writer | Mutants that change only what the step's `unspecified:` field leaves open (`mutation-round` skill) |
 | `verify.json` | orchestrator | Saved from the verifier's final message (see below) |
 | `run.log.md`, `transcripts/` | orchestrator | Timeline and full agent transcripts |
 
@@ -99,34 +100,16 @@ If the step in PLAN.md has an `interface:` field, the test-writer copies it
 exactly; otherwise it chooses. The implementer must match it. If a signature
 seems wrong, it says so in `questions.md`; it doesn't deviate.
 
-### Mutation rounds (test-writer)
+### Mutation and test-fix rounds (test-writer)
 
-When mutants survive, the test-writer gets a list of them (file, line, type,
-the mutated code). For each one:
-
-- **Catch it with a black-box test** that fails with the mutation and passes
-  against the current code. Base the test on the step's spec and on SQL
-  semantics, never on quirks of this implementation, because a test that
-  pins down an accident makes the code harder to change correctly.
-- **Claim it equivalent only if the mutation cannot change any observable
-  behaviour** (e.g. `i < len(s)` vs `i != len(s)` in a loop that only ever
-  counts up). Add it to `equivalent.json`:
-  `[{"file": "internal/x/x.go", "line": 12, "type": "CONDITIONALS_BOUNDARY", "reason": "..."}]`
-  using the exact file, line and type from the list. The verifier checks
-  every claim, and more than three in one step blocks it for the user.
-- **Claim it unspecified only if the mutation changes nothing but behaviour
-  the step leaves open on purpose**, in its optional `unspecified:` field
-  (e.g. an error's text beyond the part the step pins). Add it to
-  `unspecified.json`, citing the bullet by number (counted from 1):
-  `[{"file": "internal/x/x.go", "line": 12, "type": "ARITHMETIC_BASE", "item": 1, "reason": "..."}]`.
-  The reason says what the mutation changes and why that is all it changes.
-  The verifier checks every claim, and more than five in one step blocks it
-  for the user. Without the field there is nothing to claim: ask instead.
-- **If catching it needs behaviour the spec doesn't define**, write
-  `questions.md` and stop. That's a gap in the plan, not in the tests.
-
-If a new test fails against the current code, it has found a real bug, and
-the implementer gets a round to fix the code.
+The test-writer's procedures for these rounds are skills,
+`.claude/skills/mutation-round/` and `.claude/skills/test-fix-round/`, and the
+orchestrator's task message names the one to use. In short: catch each
+surviving mutant with a black-box test, or claim it **equivalent** (no
+observable behaviour can change) or **unspecified** (only what the step's
+`unspecified:` field leaves open), or ask; and judge each test-bug claim
+against the acceptance lines, never the implementer's code. The orchestrator
+checks what the rounds produce, whether or not the skill was loaded.
 
 The verifier is read-only, so it does not write files. It ends its final
 message with a single JSON object, and the orchestrator saves it:

@@ -39,6 +39,7 @@ Corollaries used throughout:
 | `.claude/agents/*.md` | user | planner, test-writer, implementer, verifier, retro, eval-judge |
 | `.claude/agent-evals/<role>/` | user + orchestrator | `cases.md`, `pending.md`, `fixtures/` |
 | `.claude/skills/new-agent/` | user | Skill + template + linter for creating/revising agents |
+| `.claude/skills/mutation-round/`, `test-fix-round/` | test-writer | The round procedures; the orchestrator's task names the one to use |
 | `.claude/settings.json` | user | Permissions for interactive sessions and pipeline agents |
 | `learning/` | orchestrator only | `history.jsonl`, `lessons.md`, `evals.json`, `journal.md` |
 | `.work/` (gitignored) | orchestrator + agents | Per-step notes, logs, transcripts |
@@ -127,6 +128,32 @@ verdict: replayed over Steps 20–55 it fired on 6 steps, one of them the real
 Step 53 block. It can't see a value crossing a new threshold (Step 13's
 block), only shared battery lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
+
+## Skills (since 2026-12-11)
+
+Procedures that only one role needs, and only in one kind of round, are
+skills rather than text every agent loads:
+- `mutation-round`: catch each surviving mutant with a black-box test, or
+  claim it equivalent or unspecified (the JSON formats, the limits), or ask.
+- `test-fix-round`: judge each of the implementer's test-bug claims against
+  the acceptance lines, fix narrowly (keeping the assertion exact) or reject,
+  and record FIXED/REJECTED in `test-fixes.md`.
+
+The task message for those rounds says "Start by invoking the `<name>`
+skill" and carries only the round's own data (the survivors, the report,
+the files it may change, the limits). An agent's `skills:` frontmatter is
+its allowlist, passed to the SDK's `skills` option: the test-writer sees
+these two and nothing else (a probe asking it for `dataviz` got "not in this
+session's skills allowlist"), and every other role sees no skills at all.
+
+Not a gate: after each round `note_skill()` records in history whether the
+skill was invoked, and the orchestrator checks what the round produced
+(`equivalent.json`, `unspecified.json`, `test-fixes.md`, scope) either way.
+Eval cases test each skill: test-writer cases s15-reject and s15-fix
+(test-fix round) and s74-ask (mutation round, where the right answer is to
+ask) use `builtin:skill-used`, which reads the transcript, plus the
+eval-judge (`builtin:judge`). Rules that must hold stay in code, where an
+agent can't skip them; skills hold know-how.
 
 ## MCP: the lusql server (since 2026-12-11)
 

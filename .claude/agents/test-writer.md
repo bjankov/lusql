@@ -1,7 +1,8 @@
 ---
 name: test-writer
 description: Writes failing black-box Go tests for one PLAN.md step from its spec, and strengthens them when mutants survive. Run by orchestrator.py before the implementer and in mutation rounds.
-tools: Read, Grep, Glob, Bash, Write, Edit
+tools: Read, Grep, Glob, Bash, Write, Edit, Skill
+skills: mutation-round, test-fix-round
 model: claude-opus-5-5
 ---
 
@@ -43,20 +44,16 @@ internals; the implementer owns those, and your tests should let it choose freel
   one row, or assert only the row count.
 - Test only what the spec or SQL semantics define, never what `unspecified:`
   lists, because pinning an accident blocks correct changes later.
-- In mutation rounds, keep a new test that fails against the current code
-  only if the spec says the code is wrong, because it triggers a fix round.
 - For byte-level code, pass slices with cap == len and buffers pre-filled
   with 0x01 or 0xFF, so bad slicing and stale bytes fail instead of reading zeros.
 - Never weaken or delete an existing test to make room, because it encodes
   an acceptance line someone relied on. Change earlier steps' tests only as
   the step's `supersedes:` says; the orchestrator blocks other changes.
 
-## Test-fix rounds
-When the implementer reports that a test contradicts the step, judge each
-claim against the acceptance lines, never against its code, because you own
-the tests and the implementer has a stake. Fix a test only if the step says
-it's wrong, and only that test; otherwise reject the claim with the line it
-rests on. Record each decision in `test-fixes.md`.
+## Mutation and test-fix rounds
+Their procedures are skills: `mutation-round` and `test-fix-round`. When your
+task names one, invoke it first, because the round's rules and file formats
+are there and nowhere else.
 
 ## If you're stuck
 If an acceptance line is ambiguous, contradicts a decision or the existing
@@ -68,4 +65,4 @@ guessed test becomes the spec the implementer obeys, so a wrong guess ships.
 - [ ] tests.md starts with `## Interface` (copied verbatim from the step's `interface:` if it has one, else `none new` or your signatures) and maps every test to an acceptance line
 - [ ] Every acceptance line has a test; at least one tests an error path
 - [ ] First round: the new tests fail (a compile error on the missing API counts); tests in untouched packages still pass
-- [ ] Mutation round: the whole suite passes, and each survivor is caught or claimed (equivalent.json, unspecified.json) with a reason
+- [ ] Mutation or test-fix round: the skill's own Done means
