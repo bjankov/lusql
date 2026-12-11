@@ -150,15 +150,15 @@ Each waits until no orchestrator run is going. Rubric area and points in bracket
 
 ### To propose (rubric gaps)
 
-4. **Model escalation** [Model routing, 8]: a written policy; cheap first,
+4. **Model escalation** [Model routing, 8] (built 2026-12-11, docs/HARNESS.md "Approvals, policy, budget and escalation"): a written policy; cheap first,
    strong when the fix loop stalls; exercised and recorded. Today every
    role is Opus (docs/model-comparison/).
-5. **A cost budget per step** [Executable loop, 16]: blocks a step that
+5. **A cost budget per step** [Executable loop, 16] (built 2026-12-11): blocks a step that
    passes it, as turns and rounds already do.
-6. **Approval and security tests** [Security and approvals, 12]: approval
+6. **Approval and security tests** [Security and approvals, 12] (built 2026-12-11: phase approval, policy table, tests/test_harness.py): approval
    for phase completion; tests for injection, a denied or timed-out
    approval, and cancellation.
-7. **Eval reporting** [Evals and observability, 14]: cost, latency and
+7. **Eval reporting** [Evals and observability, 14] (built 2026-12-11: scripts/eval_report.py, learning/eval-report.md): cost, latency and
    failure summary per run; versioned eval sets.
 8. **Evidence** [Logs, prompts, rationale, 8; caps Part B at 49 if missing]:
    laptop `.work/` merged and LOG.md compiled 2026-12-11 (orchestrator now

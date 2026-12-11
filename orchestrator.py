@@ -108,6 +108,17 @@ MAX_EQUIVALENT = 3                         # more "can't change behaviour" claim
 MAX_UNSPECIFIED = 5                        # more "changes only what the step leaves open"
                                            # claims (unspecified.json): ask you
 VERIFIER_FIX_ROUNDS = 1                    # implementer rounds for code-only verifier findings
+# Cost budget per step attempt (USD, what the SDK reports). Through Step 76 the median
+# attempt cost $2.62, the 90th percentile $5.27, the most $6.53: 25 stops a runaway
+# step long before it matters and never touched a real one. A step may set
+# `cost budget: N`. Exceeding it blocks the step for the user (not an infra block).
+STEP_COST_BUDGET = 25.0
+# Escalation (guide §5: "attempt a step on a cheaper model, and if the bounded fix loop
+# stalls, retry on a stronger model"). Every role is pinned to Opus, so this only acts
+# when a step's `models:` field starts a role lower: after a failed gate round, or a
+# verifier rejection, the next implementer round runs one rung up, and the run log,
+# history and LOG.md record it.
+ESCALATION = {"claude-haiku-5-5": "claude-sonnet-5-5", "claude-sonnet-5-5": "claude-opus-5-5"}
 # A finding citing a non-test Go file (file:line) is a code problem the implementer
 # can fix; any other finding (tests, equivalence claims, QUESTION:) blocks the step.
 CODE_FINDING_RE = re.compile(r"^(?:internal|cmd)/[^\s:]+(?<!_test)\.go:\d+")
@@ -141,6 +152,7 @@ PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested fo
 # They run in a throwaway git worktree, so they never touch your files.
 EVALS_DIR = ROOT / ".claude" / "agent-evals"
 LOG_MD = ROOT / "LOG.md"               # append-only: one entry per step attempt
+EVAL_REPORT = LEARNING / "eval-report.md"
 NIGHTLY = LEARNING / "nightly"         # one report per day from --nightly
 EVAL_STATE = LEARNING / "evals.json"   # last result per case, plus what it ran with
 EVAL_ATTEMPTS = 2             # agents aren't deterministic: a case passes if any attempt does
@@ -160,7 +172,7 @@ WRITE_SCOPE = {
 
 # Nobody in the pipeline may touch these. go.mod/go.sum: dependencies are your call.
 PROTECTED = ["PLAN.md", "DECISIONS.md", "CLAUDE.md", "orchestrator.py", "scripts/", ".claude/", "learning/",
-             ".gitignore", "go.mod", "go.sum", "pyproject.toml", "uv.lock", ".mcp.json", "LOG.md"]
+             ".gitignore", "go.mod", "go.sum", "pyproject.toml", "uv.lock", ".mcp.json", "LOG.md", "tests/"]
 
 # Test files from the test-writer must be black-box: `package <name>_test`.
 PACKAGE_CLAUSE = re.compile(r"^package\s+(\w+)", re.MULTILINE)
@@ -190,6 +202,8 @@ class Step:
     # Behaviour the step leaves open on purpose (optional field): a mutant that
     # changes only that may be claimed in unspecified.json instead of caught.
     unspecified: list = dataclasses.field(default_factory=list)
+    cost_budget: float = 0.0  # optional `cost budget:` field; 0 means STEP_COST_BUDGET
+    phase: int = None         # the last `## Phase N` heading above the step, if any
 
 
 def _has_field(block, name):
@@ -250,6 +264,9 @@ def parse_plan(text):
             models={k.strip().lower(): v.strip() for k, v in _models(_field(block, "models")).items()},
             supersedes=_field_text(block, "supersedes"),
             unspecified=_bullets(block, "unspecified"),
+            cost_budget=float(c) if re.fullmatch(r"\d+(\.\d+)?",
+                                                 c := _field(block, "cost budget").lstrip("$")) else 0.0,
+            phase=_phase_at(text, start),
         ))
     errors = [f"Step {n} appears {len(v)} times" for n, v in steps.items() if len(v) > 1]
     steps = {n: v[0] for n, v in steps.items()}
@@ -414,11 +431,106 @@ def _cycles(steps):
     return errors
 
 
+def _phase_at(text, pos):
+    heads = [int(m.group(1)) for m in re.finditer(r"^## Phase (\d+)\b", text[:pos], re.MULTILINE)]
+    return heads[-1] if heads else None
+
+
 def runnable(steps):
     """Detailed, unfinished steps whose dependencies are all done, in order."""
     return [s for _, s in sorted(steps.items())
             if s.status == "todo" and s.detailed
             and all(steps[d].status == "done" for d in s.depends)]
+
+
+# Phase approval: the human approves each phase's completion before the next phase
+# starts (guide §12: approval for "phase completion"). A step needs it if it would be
+# the first step of its phase to run while steps of earlier phases exist; later steps
+# of a phase that already started don't. Decisions go to learning/approvals.jsonl,
+# only through --approve-phase / --deny-phase, and the latest one for a phase counts.
+APPROVALS = LEARNING / "approvals.jsonl"
+
+
+def load_approvals():
+    if not APPROVALS.exists():
+        return []
+    return [json.loads(l) for l in APPROVALS.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def phase_decision(phase, approvals=None):
+    """'approve', 'deny' or None: the latest decision recorded for starting this phase."""
+    last = None
+    for a in approvals if approvals is not None else load_approvals():
+        if a.get("phase") == phase:
+            last = a.get("decision")
+    return last
+
+
+def needs_phase_approval(step, steps, approvals=None):
+    """The phase that must be approved before this step may start, or None."""
+    if step.phase is None:
+        return None
+    started = any(s.phase == step.phase and s.status == "done" for s in steps.values())
+    earlier = any(s.n < step.n and s.phase != step.phase for s in steps.values())
+    if started or not earlier:
+        return None
+    return None if phase_decision(step.phase, approvals) == "approve" else step.phase
+
+
+def record_phase_decision(phase, decision, note, steps):
+    """--approve-phase / --deny-phase: check, record, commit. Returns a problem or ''."""
+    unfinished = [s.n for s in steps.values() if s.phase != phase
+                  and (s.phase is None or s.phase < phase) and s.status != "done"]
+    if decision == "approve" and unfinished:
+        return f"earlier phases still have steps not done: {unfinished[:10]}"
+    if not any(s.phase == phase for s in steps.values()):
+        return f"PLAN.md has no steps under a '## Phase {phase}' heading"
+    rec = {"phase": phase, "decision": decision, "note": note,
+           "by": git("config", "user.name") or "?", "head": git("rev-parse", "--short", "HEAD"),
+           "time": f"{datetime.now():%Y-%m-%dT%H:%M}"}
+    with open(APPROVALS, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec) + "\n")
+    done = {"approve": "approved", "deny": "denied"}[decision]
+    journal(f"- Phase {phase}: {done} by {rec['by']} at {rec['head']}" + (f": {note}" if note else "") + ".")
+    git("add", str(APPROVALS.relative_to(ROOT)), str(JOURNAL.relative_to(ROOT)))
+    git("commit", "-q", "-m", f"learning: phase {phase} {done}" + (f": {note[:60]}" if note else ""))
+    return ""
+
+
+def next_model(model):
+    """One rung up the escalation ladder, or None at the top."""
+    return ESCALATION.get(model)
+
+
+def impl_model(step, log):
+    """The implementer's model for this step now: the step's `models:` field or the
+    agent's own, until escalate() moves it up."""
+    if "impl_model" not in log.stats:
+        log.stats["impl_model"] = step.models.get("implementer") or load_agent("implementer")["model"]
+    return log.stats["impl_model"]
+
+
+def escalate(log, why):
+    """Move the implementer one model up after a failed round. Recorded in the run
+    log, the history (stats["escalations"]) and the step's LOG.md entry. False
+    when it is already on the strongest model."""
+    cur = log.stats.get("impl_model")
+    nxt = next_model(cur)
+    if not nxt:
+        return False
+    log.stats["impl_model"] = nxt
+    log.stats.setdefault("escalations", []).append({"from": cur, "to": nxt, "after": why})
+    log(f"escalation: implementer {cur} → {nxt} after {why}")
+    return True
+
+
+def charge(log, cost):
+    """Add an agent run's cost to the step; block the step once it passes its budget."""
+    log.stats["cost_usd"] += cost or 0.0
+    budget = getattr(log, "cost_budget", None)
+    if budget and log.stats["cost_usd"] > budget:
+        raise StepBlocked(f"cost budget: this attempt has spent ${log.stats['cost_usd']:.2f}, "
+                          f"over its ${budget:.2f} budget")
 
 
 def set_status(n, status):
@@ -547,11 +659,34 @@ GIT_STATE_COMMANDS = ["commit", "reset", "checkout", "switch", "restore", "stash
                       "tag", "worktree", "update-ref", "am", "apply"]
 
 
+# Commands with effects outside the checkout: network, installs, privileges. The
+# engine is standard library only (no downloads), and agents publish nothing.
+EXTERNAL_COMMANDS = ["curl", "wget", "ssh", "scp", "rsync", "nc", "sudo", "go get", "go install",
+                     "pip install", "uv add", "uv pip", "npm", "gh"]
+
+# Who decides each kind of action. Agents act alone only inside their write scope;
+# the rest needs the user or never happens. HARNESS.md "Approvals and policy" shows
+# this table, and tests/test_harness.py checks the code that enforces each row.
+POLICY = [
+    ("Write in your role's scope (tests / engine code / .work notes)", "auto", "checkpoint(): in_scope()"),
+    ("White-box test (package not <name>_test)", "deny", "checkpoint(): whitebox_tests()"),
+    ("Edit PLAN, DECISIONS, CLAUDE.md, the harness, learning/, LOG.md", "deny", "deny rules + checkpoint()"),
+    ("Change git state (commit, branch, reset, push, ...)", "deny", "deny rules + checkpoint()"),
+    ("Network, installs, sudo, publishing", "deny", "deny rules (EXTERNAL_COMMANDS)"),
+    ("Weaken a test, change a decision or interface", "approve", "questions.md blocks the step for the user"),
+    ("Start a new phase", "approve", "--approve-phase N (learning/approvals.jsonl)"),
+    ("Spend past the step's cost budget", "escalate", "charge(): the step blocks for the user"),
+    ("Implementer round fails", "escalate", "escalate(): next model up (ESCALATION)"),
+]
+
+
 def _deny_rules():
     # A leading "/" anchors the rule at the project root (the cwd below).
     rules = [f"Edit(/{p}**)" if p.endswith("/") else f"Edit(/{p})" for p in PROTECTED]
     for c in GIT_STATE_COMMANDS:  # a first line of defence; checkpoint() verifies
         rules += [f"Bash(git {c})", f"Bash(git {c} *)"]
+    for c in EXTERNAL_COMMANDS:
+        rules += [f"Bash({c})", f"Bash({c} *)"]
     return rules
 
 
@@ -710,10 +845,10 @@ async def query_agent(role, task, log, label, model=None, cwd=None, mcp=None):
     if result is None or result.is_error:
         raise StepBlocked(f"{role} ended with an error ({getattr(result, 'subtype', 'no result')}); "
                           f"see transcripts/{label}.jsonl")
-    log.stats["cost_usd"] += result.total_cost_usd or 0.0
     log.stats["turns"] += result.num_turns or 0
     cost = f"${result.total_cost_usd:.2f}" if result.total_cost_usd is not None else "?"
     log(f"**{role}** done: {result.num_turns} turns, {result.duration_ms / 1000:.0f}s, {cost}")
+    charge(log, result.total_cost_usd)
     return result.result or ""
 
 
@@ -1132,7 +1267,7 @@ async def mutation_gate(step, n, base, wd, log, rel, first=1):
                     f"{rel('impl.md')}.\n\nThe gate currently fails. Output:\n```\n{out}\n```"
                     + lessons_block("implementer")
                 ), log, f"implementer-mutation-fix-r{rnd}" + ("" if attempt == 1 else f"-{attempt}"),
-                    model=step.models.get("implementer"))
+                    model=impl_model(step, log))
                 checkpoint("implementer", n, f"implementer mutation fix {rnd}.{attempt}", log)
                 check_questions(wd)
                 reported = (wd / "test-bugs.md").exists()
@@ -2072,6 +2207,8 @@ async def run_step(step, home):
     base = git("rev-parse", "HEAD")
     branch = start_branch(n)
     log.branch, log.head = branch, base   # what checkpoint() expects to find
+    log.cost_budget = step.cost_budget or STEP_COST_BUDGET
+    log.stats["cost_budget"] = log.cost_budget
     rel = lambda name: f".work/step-{n}/{name}"
     log(f"Step {n}: {step.title} (branch {branch}, base {base[:8]})")
     if step.mode == "council":
@@ -2144,7 +2281,7 @@ async def run_step(step, home):
                 f"test stands and your code must change.\n\n"
                 f"The gate currently fails. Output:\n```\n{out}\n```"
                 + lessons_block("implementer")
-            ), log, f"implementer-r{r}", model=step.models.get("implementer"))
+            ), log, f"implementer-r{r}", model=impl_model(step, log))
             log.stats["impl_rounds"] = r
             checkpoint("implementer", n, f"implementer round {r}", log)
             check_questions(wd)
@@ -2155,6 +2292,8 @@ async def run_step(step, home):
             log(f"gate after round {r}/{budget}: {'PASS' if ok else 'FAIL'}")
             if ok:
                 break
+            if r < budget:
+                escalate(log, f"implementer round {r} left the gate failing")
         else:
             if not ok:
                 raise StepBlocked(f"gate still failing after the step's fix budget of {budget} implementer rounds")
@@ -2180,6 +2319,7 @@ async def run_step(step, home):
             # Only code problems, and rounds left: one implementer round fixes them.
             # It can't touch tests, and the gates and a fresh verifier run again.
             log(f"verifier found code problems only; implementer round {r}/{budget} fixes them")
+            escalate(log, "the verifier rejected the code")
             await run_agent("implementer", (
                 f"Your step from PLAN.md:\n\n{step.text}\n\n"
                 f"The gate and the mutation tests pass, but the independent verifier failed the "
@@ -2191,7 +2331,7 @@ async def run_step(step, home):
                 f"Append what you changed to {rel('impl.md')} and update its 'Untested "
                 f"internals' list."
                 + lessons_block("implementer")
-            ), log, f"implementer-verifier-fix-r{fix + 1}", model=step.models.get("implementer"))
+            ), log, f"implementer-verifier-fix-r{fix + 1}", model=impl_model(step, log))
             log.stats["impl_rounds"] = r
             log.stats["verifier_fix_rounds"] = fix + 1
             checkpoint("implementer", n, f"implementer verifier fix {fix + 1}", log)
@@ -2361,7 +2501,11 @@ def log_entry(n, title, attempt_dir, record, *, files=(), commit=None, accept_cm
                    + f", verifier fix rounds {record.get('verifier_fix_rounds', 0)}"
                    + f"; claims: {record.get('equivalence_claims', 0)} equivalent, "
                    + f"{record.get('unspecified_claims', 0)} unspecified")
-        out.append(f"- **Cost:** ${record.get('cost_usd', 0):.2f}, {record.get('turns', 0)} agent turns")
+        out.append(f"- **Cost:** ${record.get('cost_usd', 0):.2f}, {record.get('turns', 0)} agent turns"
+                   + (f" (budget ${record['cost_budget']:.2f})" if record.get("cost_budget") else ""))
+        if record.get("escalations"):
+            out.append("- **Escalations:** " + "; ".join(f"{e['from']} → {e['to']} after {e['after']}"
+                                                       for e in record["escalations"]))
     out.append(f"- **Result:** {result}")
     if files:
         out.append("- **Files changed:** " + ", ".join(f"`{f}`" for f in files))
@@ -2406,6 +2550,11 @@ def nightly():
     t0 = datetime.now()
     gate_ok, gate_out = run_tests()
     gate_s = (datetime.now() - t0).seconds
+    # The harness's own tests (tests/test_harness.py): scopes, deny rules, budget,
+    # escalation, the phase gate.
+    h = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=ROOT,
+                       capture_output=True, text=True)
+    harness_ok, harness_out = h.returncode == 0, (h.stdout + h.stderr)
     state = load_eval_state()
     stale = {r: stale_cases(r, state) for r in eval_roles()}
     prune_eval_leftovers()
@@ -2413,7 +2562,9 @@ def nightly():
     after = load_eval_state()
     lines = [f"# Nightly check {started:%Y-%m-%d %H:%M}", "",
              f"- **Commit:** {head} (branch {home})",
-             f"- **Gate** (`{' '.join(TEST_CMD)}`): " + ("PASS" if gate_ok else "FAIL") + f" in {gate_s} s"]
+             f"- **Gate** (`{' '.join(TEST_CMD)}`): " + ("PASS" if gate_ok else "FAIL") + f" in {gate_s} s",
+             "- **Harness tests** (`tests/`): " + ("PASS" if harness_ok else "FAIL")
+             + (f" ({m.group(1)} tests)" if (m := re.search(r"Ran (\d+) test", harness_out)) else "")]
     ran = {r: (todo, why) for r, (todo, why) in stale.items() if todo}
     if not ran:
         lines.append("- **Evals:** nothing out of date, none run")
@@ -2433,16 +2584,25 @@ def nightly():
     if any(pending.values()):
         lines.append("- **Drafted eval cases waiting for you:** "
                      + ", ".join(f"{r} {n}" for r, n in pending.items() if n))
+    r = subprocess.run([sys.executable, "scripts/eval_report.py", "--out", str(EVAL_REPORT)],
+                       cwd=ROOT, capture_output=True, text=True)
+    lines.append("- **Eval report** (pass rates, cost, latency, failures): "
+                 + (f"`{EVAL_REPORT.relative_to(ROOT)}`" if r.returncode == 0
+                    else f"FAILED: {r.stderr.strip()[-300:]}"))
     if not gate_ok:
         lines += ["", "## Gate output (end)", "", "```", gate_out[-3000:], "```"]
+    if not harness_ok:
+        lines += ["", "## Harness test output (end)", "", "```", harness_out[-3000:], "```"]
     NIGHTLY.mkdir(exist_ok=True)
     report = NIGHTLY / f"{started:%Y-%m-%d}.md"
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     git("add", str(report.relative_to(ROOT)))
+    if EVAL_REPORT.exists():
+        git("add", str(EVAL_REPORT.relative_to(ROOT)))
     if git("diff", "--cached", "--name-only"):
         git("commit", "-q", "-m", f"learning: nightly check {started:%Y-%m-%d}")
     print("\n".join(lines))
-    return 0 if gate_ok and not regressions else 1
+    return 0 if gate_ok and harness_ok and not regressions else 1
 
 
 def main():
@@ -2456,12 +2616,30 @@ def main():
                     help="the scheduled check: gate, out-of-date evals, report in learning/nightly/")
     ap.add_argument("--skip-evals", action="store_true",
                     help="don't run out-of-date eval cases before starting steps")
+    ap.add_argument("--approve-phase", type=int, metavar="N",
+                    help="record your approval to start phase N (its earlier phases must be done)")
+    ap.add_argument("--deny-phase", type=int, metavar="N",
+                    help="record that phase N may not start")
+    ap.add_argument("--note", default="", help="a reason, stored with --approve-phase/--deny-phase")
     args = ap.parse_args()
     if not args.dry_run:
         _lock = run_lock()  # noqa: F841 (held until exit)
 
     if args.nightly:
         sys.exit(nightly())
+
+    if args.approve_phase is not None or args.deny_phase is not None:
+        if args.approve_phase is not None and args.deny_phase is not None:
+            sys.exit("Give --approve-phase or --deny-phase, not both")
+        phase = args.approve_phase if args.approve_phase is not None else args.deny_phase
+        decision = "approve" if args.approve_phase is not None else "deny"
+        steps, errors = parse_plan(PLAN.read_text(encoding="utf-8"))
+        if errors:
+            sys.exit("PLAN.md problems:\n  " + "\n  ".join(errors))
+        if git("status", "--porcelain", "--untracked-files=no"):
+            sys.exit("Not recording: commit or stash your changes first (the decision is its own commit)")
+        problem = record_phase_decision(phase, decision, args.note, steps)
+        sys.exit(f"Not recorded: {problem}" if problem else 0)
 
     if args.eval is not None:
         home, problems = preflight(run_baseline=False)
@@ -2499,6 +2677,10 @@ def main():
         print(summary(steps))
         nxt = runnable(steps)
         print("Next:", f"Step {nxt[0].n}: {nxt[0].title}" if nxt else "nothing runnable")
+        if nxt and (ph := needs_phase_approval(nxt[0], steps)) is not None:
+            print(f"Approval: phase {ph} needs your approval before Step {nxt[0].n} starts "
+                  f"(`uv run python orchestrator.py --approve-phase {ph}`)"
+                  + ("; it was denied" if phase_decision(ph) == "deny" else ""))
         recorded = sum("event" not in r for r in load_history())
         print(f"Learning: {recorded} step(s) recorded; " + (
             "retrospectives off (RETRO_EVERY = None)" if not RETRO_EVERY else
@@ -2538,6 +2720,13 @@ def main():
         if not queue:
             break
         step = queue[0]
+        if (ph := needs_phase_approval(step, steps)) is not None:
+            denied = phase_decision(ph) == "deny"
+            print(f"\nStopping before Step {step.n}: phase {ph} "
+                  + ("was denied" if denied else "needs your approval") + ". Review the phase in "
+                  f"PLAN.md, then run `uv run python orchestrator.py --approve-phase {ph}` "
+                  f"(or --deny-phase {ph} --note \"why\").")
+            break
         print(f"\n=== Step {step.n}: {step.title} ===")
         asyncio.run(run_step(step, home))
         asyncio.run(maybe_learn(step.n))

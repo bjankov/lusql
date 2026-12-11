@@ -44,13 +44,17 @@ Corollaries used throughout:
 | `LOG.md` | orchestrator | Append-only build log, one entry per step attempt |
 | `scripts/build_log.py` | user (once) | Compiled LOG.md's entries for Steps 0–76 from the build's records |
 | `learning/nightly/` | orchestrator | One report per nightly check |
+| `learning/approvals.jsonl` | orchestrator (`--approve-phase`/`--deny-phase`) | Your phase decisions |
+| `learning/eval-report.md` | orchestrator (nightly) | Eval pass rates, cost, latency, failure classes |
+| `scripts/eval_report.py` | user | Builds the eval report from the recorded runs |
+| `tests/test_harness.py` | user | Tests for the harness's rules (scopes, deny rules, budget, escalation, phase gate) |
 | `.claude/settings.json` | user | Permissions for interactive sessions and pipeline agents |
 | `learning/` | orchestrator only | `history.jsonl`, `lessons.md`, `evals.json`, `journal.md` |
 | `.work/` (gitignored) | orchestrator + agents | Per-step notes, logs, transcripts |
 
 Pipeline agents may never edit `PLAN.md`, `DECISIONS.md`, `CLAUDE.md`,
 `orchestrator.py`, `scripts/`, `.claude/`, `learning/`, `go.mod`, `go.sum`,
-`.gitignore` (enforced in code, see Gates).
+`.gitignore`, `tests/` (enforced in code, see Gates).
 
 ## One step, end to end
 
@@ -227,6 +231,85 @@ verifier queried the server (`builtin:mcp-queried`) and still failed the step.
 
 The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`), and
 since 2026-12-05 so are the user's in this repo (see Operating it).
+
+## Approvals, policy, budget and escalation (since 2026-12-11)
+
+**Policy.** `POLICY` in orchestrator.py says who decides each kind of action,
+and names the code that enforces it:
+
+| Action | Decision | Enforced by |
+|---|---|---|
+| Write in your role's scope (tests / engine code / .work notes) | auto | `checkpoint()`: `in_scope()` |
+| White-box test (package not `<name>_test`) | deny | `checkpoint()`: `white_box_tests()` |
+| Edit PLAN, DECISIONS, CLAUDE.md, the harness, learning/, LOG.md | deny | deny rules + `checkpoint()` |
+| Change git state (commit, branch, reset, push, ...) | deny | deny rules + `checkpoint()` |
+| Network, installs, sudo, publishing | deny | deny rules (`EXTERNAL_COMMANDS`) |
+| Weaken a test, change a decision or interface | approve | questions.md blocks the step for the user |
+| Start a new phase | approve | `--approve-phase N` (learning/approvals.jsonl) |
+| Spend past the step's cost budget | escalate | `charge()`: the step blocks for the user |
+| Implementer round fails | escalate | `escalate()`: next model up |
+
+The deny rules are the first line (the agent's own tool call is refused);
+`checkpoint()` is the second (git shows what actually changed, and the step
+blocks). Agents never get a prompt to approve anything: `permission_mode`
+is `dontAsk`, so anything not allowed is refused.
+
+**Phase approval.** A `## Phase N ...` heading in PLAN.md starts phase N.
+Before the first step of a phase runs (no step of it done yet, earlier steps
+exist), the orchestrator needs your decision:
+
+    uv run python orchestrator.py --approve-phase 9 --note "reviewed steps 77-80"
+    uv run python orchestrator.py --deny-phase 9 --note "re-plan the WAL steps"
+
+Each decision is one line in `learning/approvals.jsonl` (phase, decision,
+note, who, the commit it was made at, time), a journal line, and its own
+commit. The latest decision wins. Approval is refused while an earlier
+phase has steps not done. No decision, or a denial, stops the run before
+that step with the command to run; `--dry-run` shows it too. It fails
+closed: nothing times out into an approval.
+
+**Cost budget.** Every agent run's cost is charged to its step attempt
+(`charge()`); past the budget the attempt blocks with reason
+`cost budget: ...`, like a used-up fix budget. Default `STEP_COST_BUDGET`
+($25: about 4x the p90 attempt, $5.24, so it catches runaways, not normal
+steps); a step overrides it with `cost budget: N`. Eval and retro runs have
+no step budget. LOG.md entries show the budget.
+
+**Escalation.** The implementer starts on the step's `models:` entry or its
+agent file's model. After a round that leaves the gate failing (with rounds
+left), and before a verifier fix round, it moves one rung up `ESCALATION`
+(haiku → sonnet → opus). Each move is a run-log line, an `escalations`
+entry in the history record and a line in the step's LOG.md entry. Today
+every agent is pinned to Opus, so it only acts on a step that names a
+cheaper implementer (`models: implementer=claude-sonnet-5-5`): the
+comparison in docs/model-comparison/ showed Sonnet failing a case Opus
+passes, so cheap-first is opt-in per step, with Opus as the fallback.
+
+**Tests.** `tests/test_harness.py` (stdlib unittest, `uv run python -m
+unittest discover tests`, also run by the nightly check): write scopes,
+white-box detection, the deny rules and policy table, `checkpoint()` on a
+throwaway git repo (out-of-scope edit, plan edit, white-box test, an agent
+committing itself), the budget, the escalation ladder and record, and the
+phase gate (waits, approve, deny, latest wins, refused while earlier phases
+are unfinished, unknown phase). Injection is tested by verifier eval case 3.
+
+## Eval report (since 2026-12-11)
+
+`scripts/eval_report.py` reads what the harness already records
+(`.work/evals/*/run.log.md`, `.work/step-*/run.log.md`, the retros' logs,
+`learning/history.jsonl`) and writes:
+
+- each eval case's pass rate per role and model (from the transcripts), how
+  often it needed a second attempt, median cost and time, and every failed run;
+- cost and latency per role: runs, total, median, p90, turns;
+- step attempts: cost and wall time (median, p90), implementer rounds,
+  escalations, and why attempts blocked, by class.
+
+The nightly check writes it to `learning/eval-report.md` and commits it with
+the night's report; `python3 scripts/eval_report.py` prints it any time.
+Eval sets are versioned in git (`.claude/agent-evals/<role>/cases.md`), and
+each recorded result in `learning/evals.json` carries the hash of the case
+and prompt it ran against.
 
 ## Learning loop
 
