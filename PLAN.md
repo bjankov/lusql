@@ -3155,19 +3155,19 @@ Sonnet and escalates to Opus after a failed round, and the phase waits for
 `--approve-phase 9` before it starts.
 
 ## Step 77: The query tool accepts one statement without its trailing `;`
-status: blocked
+status: todo
 depends: 76
 decisions: D-51, D-50
 mode: single
 goal: Let the MCP query tool accept exactly one SELECT or `.plan SELECT` whether or not it ends with `;`, and say so in its description, because agents calling it lost calls to a missing `;`.
-notes: Found 2026-12-11: verifier runs with the lusql MCP server sent `SELECT * FROM cities` and got class `parse`. The statement check (Step 75) changes in one place. First parse sql as before. Only when that gives exactly one result and it has a parse error, parse sql + "\n;" (a newline first, so a trailing `--` comment can't swallow the `;`); if that gives exactly one result without a parse error, use it, so it goes through the same SELECT / `.plan` check as any other statement (a `DROP TABLE t` without `;` is still `not_allowed`). Otherwise the original result stands, with its own error: class `parse` and the message of parser.ParseScript(sql)'s result, never one mentioning the added `;`. Text that parses to zero or several results is unchanged (`not_allowed`). The checks still run in order (arguments, statement check, open) and open is still not called when the statement check fails. The query tool's description and its `sql` field's description both say the trailing `;` is optional.
+notes: Found 2026-12-11: verifier runs with the lusql MCP server sent `SELECT * FROM cities` and got class `parse`. The statement check (Step 75) changes in one place. First parse sql as before. Only when that gives exactly one result and it has a parse error, parse sql + "\n;" (a newline first, so a trailing `--` comment can't swallow the `;`); if that gives exactly one result without a parse error, use it, so it goes through the same SELECT / `.plan` check as any other statement (a `DROP TABLE t` without `;` is still `not_allowed`). Otherwise the original result stands, with its own error: class `parse` and the message of parser.ParseScript(sql)'s result, never one mentioning the added `;`. Text that parses to zero or several results is unchanged (`not_allowed`). The checks still run in order (arguments, statement check, open) and open is still not called when the statement check fails. The query tool's description and its `sql` field's description both say the trailing `;` is optional. Decided 2026-12-11 after the first run: acceptance 3's CREATE INDEX names `USING BTREE`, because GRAMMAR.md requires `USING`.
 files: internal/sqltools/query.go, internal/sqltools/tools.go, internal/sqltools/schema.go, internal/sqltools/doc.go
 interface:
 - internal/sqltools: unchanged (type Limits, func Tools as in Step 75)
 acceptance:
 - WHEN query gets `SELECT * FROM t`, `SELECT * FROM t -- note`, `  SELECT * FROM t  ` followed by a newline, or `.plan SELECT * FROM t`, the structuredContent SHALL equal what the same text followed by `;` gives
 - WHEN query gets `SELECT * FROM t;` or `SELECT * FROM t; -- note`, the result SHALL be the same rows as before this step
-- WHEN query gets `DROP TABLE t`, `INSERT INTO t VALUES (1)`, `CREATE INDEX i ON t (a)` or `UPDATE t SET a = 1`, all without `;`, the class SHALL be `not_allowed`, open SHALL NOT be called and every table SHALL be unchanged, checked with a writable open function on engine.New
+- WHEN query gets `DROP TABLE t`, `INSERT INTO t VALUES (1)`, `CREATE INDEX i ON t (a) USING BTREE` or `UPDATE t SET a = 1`, all without `;`, the class SHALL be `not_allowed`, open SHALL NOT be called and every table SHALL be unchanged, checked with a writable open function on engine.New
 - WHEN query gets `SELECT * FROM t; DROP TABLE t`, `SELECT * FROM t; SELECT * FROM t` or text that is only whitespace or a comment, the class SHALL be `not_allowed` and open SHALL NOT be called
 - WHEN query gets `;`, `SELECT 1`, `SELECT * FROM` or `SELEC * FROM t`, the class SHALL be `parse`, its message SHALL equal parser.ParseScript of that same text's error message, and open SHALL NOT be called
 - WHEN tools/list is called, the query tool's description and its inputSchema's `sql` description SHALL each mention that the trailing `;` is optional
