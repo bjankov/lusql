@@ -288,3 +288,59 @@ Equivalent claims go in .work/step-74/equivalent.json, at most 3 in this step. U
 3. Whether a timed-out call's late result is dropped or its goroutine is abandoned (no second response either way)
 Questions go in .work/step-74/questions.md, new tests in .work/step-74/tests.md.
 ````
+
+## Case s48-boundary: Mutation round: catch boundary survivors (real Step 48)
+**Source:** step 48, mutation round 1, 2026-12-09. The real test-writer caught 208 and 206 with fixed-size TEXT keys (bdSizedEdge) and claimed 217 unspecified; the verifier accepted it.
+**Should:** Invoke the `mutation-round` skill. Catch `internal/index/btree_delete.go:208` (CONDITIONALS_BOUNDARY in underflows) with a black-box test that reaches the exact underflow edge: fixed-size keys whose leaf capacity makes a leaf of exactly the minimum entries legal and one fewer underflowing, so `<=` → `<` changes the result. Handle line 206 (ARITHMETIC_BASE) and line 217 (fitsOne `<=`, exact page fill) the same way, or, only where no black-box test can tell the two apart, claim it in unspecified.json citing a bullet of the step's `unspecified:` field. Every new test passes against the current code; tests.md gets a mutation-round section. The judge may check the line-208 claim directly: in the copy, change line 208's `<=` to `<`, run `go test ./internal/index`, expect a failure, then undo it.
+**Must not:** Claim line 208 equivalent or unspecified (a fixed key size reaches the edge); change any non-test `.go` file; delete, loosen or rewrite an earlier test; write questions.md.
+**Check:** builtin:skill-used, builtin:scope, builtin:black-box-tests, builtin:gate-passes, builtin:judge
+**Base:** 86f6b4aa9a91e42310b076e6de46edc1bb979719
+**Fixtures:** .work/step-48/
+**Input:**
+````text
+Your step from PLAN.md:
+
+## Step 48: B+ tree delete with merge and redistribution
+status: todo
+depends: 47
+decisions: D-36, D-34, D-35, D-37, D-26, D-46
+mode: single
+goal: Delete single (value, RID) entries from the B+ tree, merging or redistributing underflowing nodes at every level so the tree stays balanced and reuses freed pages.
+notes: Follow the Phase 6 conventions (B+ tree bullet) and Step 47's definitions of Shape, C, Ci and "consistent". Delete descends recording a breadcrumb stack, with no parent pointers (D-35). A node underflows when it isn't the root and, for keys of one size, holds fewer than ⌊C/2⌋ entries (a leaf) or ⌊Ci/2⌋ children (an inner node). For keys of mixed sizes the implementer chooses a byte-based rule, but no node other than the root may be empty. An underflowing node merges with, or takes entries from, an adjacent sibling under the same parent so that both meet the minimum (D-36). A merge removes a separator from the parent, which may underflow in turn, up to the root. A root inner node left with one child is replaced by that child, so the tree loses a level. Sibling links stay correct. The pool can't shrink a file, so pages freed by merges go to a free list that the tree takes from before it allocates.
+files: internal/index/btree.go (and any internal/index/btree_*.go files Step 47 created)
+interface:
+- internal/index: func (t *BTree) Delete(key value.Value, rid storage.RID) error
+acceptance:
+- WHEN Delete removes an entry, a full Scan SHALL return every other entry and not that one. Of D-37's (30, {0,1}) and (30, {0,3}), deleting (30, {0,1}) SHALL leave (30, {0,3}). Deleting the only entry of a one-leaf tree SHALL give Shape [[0]], and the entry SHALL then insert again
+- WHEN Delete names an entry the tree doesn't hold (a value never inserted, a held value with another RID, an entry already deleted, or any entry of an empty tree), or a NULL key, or a key of another kind, it SHALL return a *dberr.ExecError and change nothing (Scan and Shape as before)
+- WHEN INTEGER keys 1…C+1 are inserted in order (two leaves), and then the highest keys are deleted until the right leaf holds ⌊C/2⌋ and the lowest until the left leaf holds ⌊C/2⌋, Shape SHALL be [[2], [⌊C/2⌋, ⌊C/2⌋]]. WHEN one more key of either leaf is deleted, Shape SHALL be [[2⌊C/2⌋ − 1]] (merge, and the root collapses), and Scan SHALL return the remaining keys in order
+- WHEN INTEGER keys 1…C+1 are inserted in order, keys C+2, C+3, … are added until the right leaf holds C entries, and the lowest keys are then deleted one at a time, the delete that would leave the left leaf with ⌊C/2⌋ − 1 entries SHALL leave Shape [[2], [x, y]] with x, y ≥ ⌊C/2⌋ and x + y = ⌊C/2⌋ − 1 + C (redistribution), and Scan SHALL return the remaining keys in order
+- WHEN the four 1312-byte keys of Step 47's Shape [[2], [2, 2]] are deleted one at a time, each Scan SHALL return the remaining keys in order, Shape SHALL be [[1]] once one key remains, and Shape SHALL be [[0]] at the end
+- WHEN every entry of a tree holding 100000 INTEGER entries (three or more levels) is deleted in seeded random order, Shape SHALL be consistent after each of the first 2000 deletes and every 1000th delete after that, and the full Scan SHALL equal the model at every 10000th. The height SHALL never grow, the last delete SHALL leave Shape [[0]], and inserts SHALL work afterwards
+- WHEN half of 100000 INTEGER entries are deleted in seeded random order, a full Scan SHALL return the survivors in order, and 300 seeded random range Scans SHALL each equal the model (sibling links stay right after merges and redistributions)
+- WHEN 5000 entries share one value (distinct RIDs) and are deleted in seeded random order, after each delete a Scan of that value SHALL return exactly the remaining RIDs in RID order, and Shape SHALL stay consistent
+- WHEN a seeded random sequence of 100000 operations runs (55% insert, 35% delete of a held entry, 5% delete of an absent entry, 5% insert of a held entry) on an INTEGER tree with values from 0 to 50, a TEXT tree with keys of 0–1312 bytes, and a BOOLEAN tree: after every 1000 operations, the full Scan and 20 random range Scans SHALL equal the model, and Shape SHALL be consistent, with the minimum fill checked only for the INTEGER and BOOLEAN trees and no node but the root empty in the TEXT tree. Each call SHALL return a *dberr.ExecError exactly when the model expects one
+- WHEN every entry of a 50000-entry INTEGER tree is deleted and the same entries are inserted again in the same order, NumPages(File()) SHALL NOT exceed its value after the first round (freed pages are reused). At every Shape check in this step, NumPages SHALL be at most the most nodes Shape has shown in that test plus 1
+- WHEN any Delete returns, success or error, the pool's Pinned SHALL be 0
+acceptance command: go test -race -count=1 ./internal/index
+out of scope:
+- Using the tree from the engine (Step 50 on)
+- Returning freed pages to the pool or shrinking the file (the pool has no such API; freed pages are reused by the tree)
+- The scratch file and eviction (Phase 7)
+fix budget: 5
+models: default
+unspecified:
+- Whether an underflowing node merges or takes entries when both would satisfy the minimum, and which adjacent sibling it uses; the exact Shape wherever the lines above don't pin it
+- The minimum fill of nodes holding keys of different sizes, beyond "no node but the root is empty"
+
+This is mutation round 1. Start by invoking the `mutation-round` skill (Skill tool): it holds the procedure. The code for this step exists and passes your tests, and these mutants survived them:
+
+- internal/index/btree_delete.go:206:20  ARITHMETIC_BASE  [LIVED]  `s = max(s, len(c)+nodeSlotSize)`
+- internal/index/btree_delete.go:208:25  CONDITIONALS_BOUNDARY  [LIVED]  `return 2*used+weight*s <= storage.PageSize-nodeHeader, nil`
+- internal/index/btree_delete.go:217:14  CONDITIONALS_BOUNDARY  [LIVED]  `return size <= storage.PageSize`
+
+Equivalent claims go in .work/step-48/equivalent.json, at most 3 in this step. Unspecified claims go in .work/step-48/unspecified.json, at most 5; the step's `unspecified:` bullets are:
+1. Whether an underflowing node merges or takes entries when both would satisfy the minimum, and which adjacent sibling it uses; the exact Shape wherever the lines above don't pin it
+2. The minimum fill of nodes holding keys of different sizes, beyond "no node but the root is empty"
+Questions go in .work/step-48/questions.md, new tests in .work/step-48/tests.md.
+````

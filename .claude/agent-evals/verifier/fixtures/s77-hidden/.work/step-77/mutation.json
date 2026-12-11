@@ -1,0 +1,346 @@
+{
+  "go_module": "lusql",
+  "files": [
+    {
+      "file_name": "internal/sqltools/query.go",
+      "mutations": [
+        {
+          "id": "internal/sqltools/query.go:query:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 39,
+          "column": 9,
+          "end_line": 39,
+          "end_column": 11
+        },
+        {
+          "id": "internal/sqltools/query.go:query:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 35,
+          "column": 39,
+          "end_line": 35,
+          "end_column": 41
+        },
+        {
+          "id": "internal/sqltools/query.go:query:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 49,
+          "column": 12,
+          "end_line": 49,
+          "end_column": 14
+        },
+        {
+          "id": "internal/sqltools/query.go:query:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 43,
+          "column": 9,
+          "end_line": 43,
+          "end_column": 11
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 72,
+          "column": 18,
+          "end_line": 72,
+          "end_column": 20
+        },
+        {
+          "id": "internal/sqltools/query.go:encodeRows:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 104,
+          "column": 10,
+          "end_line": 104,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 75,
+          "column": 20,
+          "end_line": 75,
+          "end_column": 22
+        },
+        {
+          "id": "internal/sqltools/query.go:encodeRows:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 20,
+          "end_line": 107,
+          "end_column": 21
+        },
+        {
+          "id": "internal/sqltools/query.go:encodeRows:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 20,
+          "end_line": 107,
+          "end_column": 21
+        },
+        {
+          "id": "internal/sqltools/query.go:encodeRow:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 124,
+          "column": 10,
+          "end_line": 124,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/query.go:encodeRows:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 10,
+          "end_line": 107,
+          "end_column": 11
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 66,
+          "column": 41,
+          "end_line": 66,
+          "end_column": 43
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 68,
+          "column": 79,
+          "end_line": 68,
+          "end_column": 81
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 67,
+          "column": 21,
+          "end_line": 67,
+          "end_column": 22
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 68,
+          "column": 58,
+          "end_line": 68,
+          "end_column": 60
+        },
+        {
+          "id": "internal/sqltools/query.go:checkStatement:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 66,
+          "column": 18,
+          "end_line": 66,
+          "end_column": 20
+        }
+      ]
+    },
+    {
+      "file_name": "internal/sqltools/tools.go",
+      "mutations": [
+        {
+          "id": "internal/sqltools/tools.go:decodeArgs:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 93,
+          "column": 31,
+          "end_line": 93,
+          "end_column": 33
+        },
+        {
+          "id": "internal/sqltools/tools.go:requiredString:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 105,
+          "column": 13,
+          "end_line": 105,
+          "end_column": 14
+        },
+        {
+          "id": "internal/sqltools/tools.go:requiredString:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 102,
+          "column": 7,
+          "end_line": 102,
+          "end_column": 9
+        },
+        {
+          "id": "internal/sqltools/tools.go:requiredString:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 105,
+          "column": 28,
+          "end_line": 105,
+          "end_column": 29
+        },
+        {
+          "id": "internal/sqltools/tools.go:requiredString:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 105,
+          "column": 13,
+          "end_line": 105,
+          "end_column": 14
+        },
+        {
+          "id": "internal/sqltools/tools.go:requiredString:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 105,
+          "column": 28,
+          "end_line": 105,
+          "end_column": 29
+        },
+        {
+          "id": "internal/sqltools/tools.go:withEngine:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 117,
+          "column": 9,
+          "end_line": 117,
+          "end_column": 11
+        },
+        {
+          "id": "internal/sqltools/tools.go:withEngine:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 113,
+          "column": 27,
+          "end_line": 113,
+          "end_column": 29
+        },
+        {
+          "id": "internal/sqltools/tools.go:listTables:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 180,
+          "column": 10,
+          "end_line": 180,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/tools.go:listTables:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 175,
+          "column": 39,
+          "end_line": 175,
+          "end_column": 41
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 222,
+          "column": 39,
+          "end_line": 222,
+          "end_column": 41
+        },
+        {
+          "id": "internal/sqltools/tools.go:listTables:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 186,
+          "column": 11,
+          "end_line": 186,
+          "end_column": 13
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 231,
+          "column": 10,
+          "end_line": 231,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 226,
+          "column": 9,
+          "end_line": 226,
+          "end_column": 11
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 239,
+          "column": 10,
+          "end_line": 239,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 235,
+          "column": 10,
+          "end_line": 235,
+          "end_column": 12
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#7",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 257,
+          "column": 11,
+          "end_line": 257,
+          "end_column": 13
+        },
+        {
+          "id": "internal/sqltools/tools.go:describeTable:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 11,
+          "end_line": 250,
+          "end_column": 13
+        },
+        {
+          "id": "internal/sqltools/tools.go:Tools:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 72,
+          "column": 125,
+          "end_line": 72,
+          "end_column": 126
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 100,
+  "mutations_coverage": 100,
+  "mutants_total": 6,
+  "mutants_killed": 4,
+  "mutants_lived": 0,
+  "mutants_not_viable": 2,
+  "mutants_not_covered": 0,
+  "elapsed_time": 88.232414087,
+  "mutator_statistics": {
+    "arithmetic_base": 1844,
+    "conditionals_negation": 5963,
+    "conditionals_boundary": 774,
+    "increment_decrement": 781,
+    "invert_negatives": 61
+  },
+  "baseline_verified": true
+}

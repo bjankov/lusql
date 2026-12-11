@@ -1,0 +1,2588 @@
+{
+  "go_module": "lusql",
+  "files": [
+    {
+      "file_name": "internal/index/btree.go",
+      "mutations": [
+        {
+          "id": "internal/index/btree.go:NewBTree:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 83,
+          "column": 9,
+          "end_line": 83,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Insert:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 101,
+          "column": 14,
+          "end_line": 101,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree.go:NewBTree:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 86,
+          "column": 33,
+          "end_line": 86,
+          "end_column": 35
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Insert:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 26,
+          "end_line": 107,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Insert:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 104,
+          "column": 14,
+          "end_line": 104,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Insert:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 110,
+          "column": 36,
+          "end_line": 110,
+          "end_column": 38
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Insert:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 26,
+          "end_line": 107,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/btree.go:BTree.insert:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 132,
+          "column": 9,
+          "end_line": 132,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.insert:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 127,
+          "column": 9,
+          "end_line": 127,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.insert:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 159,
+          "column": 7,
+          "end_line": 159,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree.go:BTree.insert:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 143,
+          "column": 11,
+          "end_line": 143,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 188,
+          "column": 10,
+          "end_line": 188,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.insert:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 167,
+          "column": 10,
+          "end_line": 167,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 206,
+          "column": 41,
+          "end_line": 206,
+          "end_column": 42
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 193,
+          "column": 10,
+          "end_line": 193,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 212,
+          "column": 102,
+          "end_line": 212,
+          "end_column": 104
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 208,
+          "column": 70,
+          "end_line": 208,
+          "end_column": 71
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 219,
+          "column": 16,
+          "end_line": 219,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 215,
+          "column": 97,
+          "end_line": 215,
+          "end_column": 99
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 223,
+          "column": 25,
+          "end_line": 223,
+          "end_column": 26
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 222,
+          "column": 27,
+          "end_line": 222,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree.go:BTree.newRoot:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 244,
+          "column": 9,
+          "end_line": 244,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.split:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 233,
+          "column": 10,
+          "end_line": 233,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 9,
+          "end_line": 254,
+          "end_column": 10
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 9,
+          "end_line": 254,
+          "end_column": 10
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 257,
+          "column": 10,
+          "end_line": 257,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 255,
+          "column": 19,
+          "end_line": 255,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 260,
+          "column": 8,
+          "end_line": 260,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 260,
+          "column": 8,
+          "end_line": 260,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 266,
+          "column": 8,
+          "end_line": 266,
+          "end_column": 10
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 261,
+          "column": 11,
+          "end_line": 261,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.compare:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 277,
+          "column": 9,
+          "end_line": 277,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.find:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 270,
+          "column": 15,
+          "end_line": 270,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/btree.go:BTree.compare:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 281,
+          "column": 21,
+          "end_line": 281,
+          "end_column": 23
+        },
+        {
+          "id": "internal/index/btree.go:BTree.compare:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 281,
+          "column": 9,
+          "end_line": 281,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:cmpOrdered:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 291,
+          "column": 7,
+          "end_line": 291,
+          "end_column": 8
+        },
+        {
+          "id": "internal/index/btree.go:BTree.compare:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 284,
+          "column": 12,
+          "end_line": 284,
+          "end_column": 14
+        },
+        {
+          "id": "internal/index/btree.go:cmpOrdered:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 291,
+          "column": 7,
+          "end_line": 291,
+          "end_column": 8
+        },
+        {
+          "id": "internal/index/btree.go:cmpOrdered:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "SKIPPED",
+          "line": 292,
+          "column": 10,
+          "end_line": 292,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:cmpOrdered:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 294,
+          "column": 7,
+          "end_line": 294,
+          "end_column": 8
+        },
+        {
+          "id": "internal/index/btree.go:cmpOrdered:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 294,
+          "column": 7,
+          "end_line": 294,
+          "end_column": 8
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Scan:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 305,
+          "column": 53,
+          "end_line": 305,
+          "end_column": 55
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Scan:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 305,
+          "column": 19,
+          "end_line": 305,
+          "end_column": 21
+        },
+        {
+          "id": "internal/index/btree.go:BTree.seek:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 322,
+          "column": 9,
+          "end_line": 322,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Scan:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 310,
+          "column": 31,
+          "end_line": 310,
+          "end_column": 33
+        },
+        {
+          "id": "internal/index/btree.go:BTree.seek:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 329,
+          "column": 11,
+          "end_line": 329,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 353,
+          "column": 8,
+          "end_line": 353,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree.go:BTree.seek:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 343,
+          "column": 10,
+          "end_line": 343,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 354,
+          "column": 18,
+          "end_line": 354,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 353,
+          "column": 8,
+          "end_line": 353,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 356,
+          "column": 10,
+          "end_line": 356,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 364,
+          "column": 10,
+          "end_line": 364,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.start:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 360,
+          "column": 10,
+          "end_line": 360,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Bound.below:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 378,
+          "column": 11,
+          "end_line": 378,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Bound.below:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 374,
+          "column": 18,
+          "end_line": 374,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree.go:Bound.below:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 378,
+          "column": 11,
+          "end_line": 378,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Bound.above:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 383,
+          "column": 18,
+          "end_line": 383,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree.go:Bound.below:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 378,
+          "column": 20,
+          "end_line": 378,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree.go:Bound.above:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 387,
+          "column": 11,
+          "end_line": 387,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Bound.above:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 387,
+          "column": 11,
+          "end_line": 387,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 395,
+          "column": 9,
+          "end_line": 395,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:Bound.above:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 387,
+          "column": 20,
+          "end_line": 387,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 399,
+          "column": 50,
+          "end_line": 399,
+          "end_column": 51
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 399,
+          "column": 50,
+          "end_line": 399,
+          "end_column": 51
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 410,
+          "column": 20,
+          "end_line": 410,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 410,
+          "column": 20,
+          "end_line": 410,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 410,
+          "column": 35,
+          "end_line": 410,
+          "end_column": 37
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 419,
+          "column": 11,
+          "end_line": 419,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree.go:BTree.Shape:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 413,
+          "column": 39,
+          "end_line": 413,
+          "end_column": 40
+        },
+        {
+          "id": "internal/index/btree.go:BTree.page:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 450,
+          "column": 9,
+          "end_line": 450,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.alloc:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 475,
+          "column": 9,
+          "end_line": 475,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.load:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 503,
+          "column": 19,
+          "end_line": 503,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.load:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 503,
+          "column": 19,
+          "end_line": 503,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.load:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 503,
+          "column": 33,
+          "end_line": 503,
+          "end_column": 35
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.load:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 509,
+          "column": 10,
+          "end_line": 509,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.load:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 505,
+          "column": 10,
+          "end_line": 505,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.Next:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 525,
+          "column": 12,
+          "end_line": 525,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.Next:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 525,
+          "column": 12,
+          "end_line": 525,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.Next:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 530,
+          "column": 13,
+          "end_line": 530,
+          "end_column": 15
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.Next:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 527,
+          "column": 9,
+          "end_line": 527,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:Cursor.Next:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 533,
+          "column": 90,
+          "end_line": 533,
+          "end_column": 92
+        },
+        {
+          "id": "internal/index/btree.go:BTree.alloc:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 467,
+          "column": 31,
+          "end_line": 467,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/btree.go:BTree.alloc:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 471,
+          "column": 22,
+          "end_line": 471,
+          "end_column": 24
+        },
+        {
+          "id": "internal/index/btree.go:BTree.alloc:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 463,
+          "column": 9,
+          "end_line": 463,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:NewBTree:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 78,
+          "column": 9,
+          "end_line": 78,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree.go:BTree.alloc:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 471,
+          "column": 9,
+          "end_line": 471,
+          "end_column": 11
+        }
+      ]
+    },
+    {
+      "file_name": "internal/index/hash.go",
+      "mutations": [
+        {
+          "id": "internal/index/hash.go:dirPerPage:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 32,
+          "column": 33,
+          "end_line": 32,
+          "end_column": 34
+        },
+        {
+          "id": "internal/index/hash.go:bucketCap:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 40,
+          "column": 48,
+          "end_line": 40,
+          "end_column": 49
+        },
+        {
+          "id": "internal/index/hash.go:bucketCap:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 40,
+          "column": 32,
+          "end_line": 40,
+          "end_column": 33
+        },
+        {
+          "id": "internal/index/hash.go:NewHash:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 67,
+          "column": 30,
+          "end_line": 67,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/hash.go:NewHash:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 71,
+          "column": 9,
+          "end_line": 71,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:NewHash:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 74,
+          "column": 52,
+          "end_line": 74,
+          "end_column": 54
+        },
+        {
+          "id": "internal/index/hash.go:Hash.Insert:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 88,
+          "column": 43,
+          "end_line": 88,
+          "end_column": 45
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 99,
+          "column": 10,
+          "end_line": 99,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 103,
+          "column": 10,
+          "end_line": 103,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 107,
+          "column": 9,
+          "end_line": 107,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 111,
+          "column": 19,
+          "end_line": 111,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 111,
+          "column": 19,
+          "end_line": 111,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 111,
+          "column": 31,
+          "end_line": 111,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 111,
+          "column": 51,
+          "end_line": 111,
+          "end_column": 53
+        },
+        {
+          "id": "internal/index/hash.go:Hash.insert:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 114,
+          "column": 45,
+          "end_line": 114,
+          "end_column": 47
+        },
+        {
+          "id": "internal/index/hash.go:Hash.Delete:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 123,
+          "column": 43,
+          "end_line": 123,
+          "end_column": 45
+        },
+        {
+          "id": "internal/index/hash.go:Hash.delete:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 131,
+          "column": 9,
+          "end_line": 131,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.delete:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 135,
+          "column": 9,
+          "end_line": 135,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.delete:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 8,
+          "end_line": 139,
+          "end_column": 10
+        },
+        {
+          "id": "internal/index/hash.go:Hash.delete:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 140,
+          "column": 60,
+          "end_line": 140,
+          "end_column": 61
+        },
+        {
+          "id": "internal/index/hash.go:Hash.Lookup:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 9,
+          "end_line": 150,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.Lookup:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 154,
+          "column": 9,
+          "end_line": 154,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.Lookup:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 159,
+          "column": 12,
+          "end_line": 159,
+          "end_column": 14
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 179,
+          "column": 9,
+          "end_line": 179,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 182,
+          "column": 11,
+          "end_line": 182,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 184,
+          "column": 9,
+          "end_line": 184,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 187,
+          "column": 9,
+          "end_line": 187,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 193,
+          "column": 25,
+          "end_line": 193,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 199,
+          "column": 57,
+          "end_line": 199,
+          "end_column": 58
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 199,
+          "column": 66,
+          "end_line": 199,
+          "end_column": 68
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 202,
+          "column": 57,
+          "end_line": 202,
+          "end_column": 58
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 202,
+          "column": 66,
+          "end_line": 202,
+          "end_column": 68
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#7",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 206,
+          "column": 9,
+          "end_line": 206,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.split:CONDITIONALS_NEGATION#8",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 206,
+          "column": 31,
+          "end_line": 206,
+          "end_column": 33
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 219,
+          "column": 35,
+          "end_line": 219,
+          "end_column": 36
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 220,
+          "column": 69,
+          "end_line": 220,
+          "end_column": 70
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 220,
+          "column": 85,
+          "end_line": 220,
+          "end_column": 86
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 220,
+          "column": 74,
+          "end_line": 220,
+          "end_column": 75
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 222,
+          "column": 9,
+          "end_line": 222,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 227,
+          "column": 66,
+          "end_line": 227,
+          "end_column": 67
+        },
+        {
+          "id": "internal/index/hash.go:Hash.bucketFor:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 227,
+          "column": 55,
+          "end_line": 227,
+          "end_column": 56
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 239,
+          "column": 17,
+          "end_line": 239,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 239,
+          "column": 17,
+          "end_line": 239,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 239,
+          "column": 23,
+          "end_line": 239,
+          "end_column": 25
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 240,
+          "column": 88,
+          "end_line": 240,
+          "end_column": 89
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 240,
+          "column": 90,
+          "end_line": 240,
+          "end_column": 91
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 243,
+          "column": 9,
+          "end_line": 243,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 248,
+          "column": 19,
+          "end_line": 248,
+          "end_column": 21
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 248,
+          "column": 7,
+          "end_line": 248,
+          "end_column": 8
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 249,
+          "column": 28,
+          "end_line": 249,
+          "end_column": 29
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 19,
+          "end_line": 250,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 19,
+          "end_line": 250,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_BOUNDARY#3",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 35,
+          "end_line": 250,
+          "end_column": 36
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 35,
+          "end_line": 250,
+          "end_column": 36
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 38,
+          "end_line": 250,
+          "end_column": 39
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:INCREMENT_DECREMENT#2",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 52,
+          "end_line": 250,
+          "end_column": 54
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 251,
+          "column": 64,
+          "end_line": 251,
+          "end_column": 65
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:ARITHMETIC_BASE#7",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 251,
+          "column": 61,
+          "end_line": 251,
+          "end_column": 62
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readDir:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 11,
+          "end_line": 254,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 268,
+          "column": 17,
+          "end_line": 268,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 268,
+          "column": 17,
+          "end_line": 268,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 268,
+          "column": 23,
+          "end_line": 268,
+          "end_column": 25
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 269,
+          "column": 88,
+          "end_line": 269,
+          "end_column": 89
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 269,
+          "column": 90,
+          "end_line": 269,
+          "end_column": 91
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 272,
+          "column": 9,
+          "end_line": 272,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 275,
+          "column": 31,
+          "end_line": 275,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 275,
+          "column": 31,
+          "end_line": 275,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 275,
+          "column": 19,
+          "end_line": 275,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 277,
+          "column": 10,
+          "end_line": 277,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 283,
+          "column": 17,
+          "end_line": 283,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 283,
+          "column": 50,
+          "end_line": 283,
+          "end_column": 51
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 283,
+          "column": 47,
+          "end_line": 283,
+          "end_column": 48
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#7",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 286,
+          "column": 38,
+          "end_line": 286,
+          "end_column": 39
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 289,
+          "column": 10,
+          "end_line": 289,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#8",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 297,
+          "column": 48,
+          "end_line": 297,
+          "end_column": 49
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeDir:ARITHMETIC_BASE#9",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 297,
+          "column": 50,
+          "end_line": 297,
+          "end_column": 51
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 315,
+          "column": 18,
+          "end_line": 315,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 315,
+          "column": 18,
+          "end_line": 315,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 315,
+          "column": 24,
+          "end_line": 315,
+          "end_column": 26
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 316,
+          "column": 24,
+          "end_line": 316,
+          "end_column": 25
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 316,
+          "column": 26,
+          "end_line": 316,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 326,
+          "column": 10,
+          "end_line": 326,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.readChain:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 329,
+          "column": 11,
+          "end_line": 329,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 339,
+          "column": 16,
+          "end_line": 339,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 339,
+          "column": 16,
+          "end_line": 339,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 339,
+          "column": 45,
+          "end_line": 339,
+          "end_column": 46
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 339,
+          "column": 45,
+          "end_line": 339,
+          "end_column": 46
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 339,
+          "column": 51,
+          "end_line": 339,
+          "end_column": 53
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 340,
+          "column": 8,
+          "end_line": 340,
+          "end_column": 10
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 342,
+          "column": 11,
+          "end_line": 342,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 345,
+          "column": 24,
+          "end_line": 345,
+          "end_column": 25
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 348,
+          "column": 11,
+          "end_line": 348,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 358,
+          "column": 24,
+          "end_line": 358,
+          "end_column": 25
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 358,
+          "column": 26,
+          "end_line": 358,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/hash.go:Hash.writeChain:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 364,
+          "column": 10,
+          "end_line": 364,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/hash.go:Hash.page:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 375,
+          "column": 9,
+          "end_line": 375,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/hash.go:Hash.alloc:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 386,
+          "column": 9,
+          "end_line": 386,
+          "end_column": 11
+        }
+      ]
+    },
+    {
+      "file_name": "internal/index/btree_delete.go",
+      "mutations": [
+        {
+          "id": "internal/index/btree_delete.go:BTree.delete:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 34,
+          "column": 9,
+          "end_line": 34,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.Delete:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 21,
+          "column": 14,
+          "end_line": 21,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.Delete:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 24,
+          "column": 36,
+          "end_line": 24,
+          "end_column": 38
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.delete:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "KILLED",
+          "line": 54,
+          "column": 7,
+          "end_line": 54,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.Delete:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 18,
+          "column": 14,
+          "end_line": 18,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.delete:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 51,
+          "column": 74,
+          "end_line": 51,
+          "end_column": 75
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.delete:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 63,
+          "column": 10,
+          "end_line": 63,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 76,
+          "column": 16,
+          "end_line": 76,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 76,
+          "column": 16,
+          "end_line": 76,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 82,
+          "column": 10,
+          "end_line": 82,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 78,
+          "column": 10,
+          "end_line": 78,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 85,
+          "column": 27,
+          "end_line": 85,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 86,
+          "column": 25,
+          "end_line": 86,
+          "end_column": 26
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.delete:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "TIMED OUT",
+          "line": 42,
+          "column": 11,
+          "end_line": 42,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 88,
+          "column": 21,
+          "end_line": 88,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 93,
+          "column": 79,
+          "end_line": 93,
+          "end_column": 80
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 96,
+          "column": 10,
+          "end_line": 96,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 100,
+          "column": 10,
+          "end_line": 100,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 104,
+          "column": 10,
+          "end_line": 104,
+          "end_column": 12
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 128,
+          "column": 38,
+          "end_line": 128,
+          "end_column": 39
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#7",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 122,
+          "column": 103,
+          "end_line": 122,
+          "end_column": 105
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#8",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 125,
+          "column": 34,
+          "end_line": 125,
+          "end_column": 36
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#10",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 135,
+          "column": 9,
+          "end_line": 135,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#11",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 142,
+          "column": 17,
+          "end_line": 142,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#9",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 129,
+          "column": 108,
+          "end_line": 129,
+          "end_column": 110
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_NEGATION#12",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 145,
+          "column": 34,
+          "end_line": 145,
+          "end_column": 36
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.rebalance:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 142,
+          "column": 17,
+          "end_line": 142,
+          "end_column": 18
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 162,
+          "column": 77,
+          "end_line": 162,
+          "end_column": 78
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 169,
+          "column": 94,
+          "end_line": 169,
+          "end_column": 95
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 166,
+          "column": 104,
+          "end_line": 166,
+          "end_column": 106
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 182,
+          "column": 107,
+          "end_line": 182,
+          "end_column": 109
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 177,
+          "column": 37,
+          "end_line": 177,
+          "end_column": 38
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 174,
+          "column": 9,
+          "end_line": 174,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 205,
+          "column": 18,
+          "end_line": 205,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.redistribute:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 169,
+          "column": 111,
+          "end_line": 169,
+          "end_column": 113
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 208,
+          "column": 25,
+          "end_line": 208,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 208,
+          "column": 10,
+          "end_line": 208,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 208,
+          "column": 15,
+          "end_line": 208,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 208,
+          "column": 44,
+          "end_line": 208,
+          "end_column": 45
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 208,
+          "column": 22,
+          "end_line": 208,
+          "end_column": 23
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "LIVED",
+          "line": 206,
+          "column": 20,
+          "end_line": 206,
+          "end_column": 21
+        },
+        {
+          "id": "internal/index/btree_delete.go:underflows:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "LIVED",
+          "line": 208,
+          "column": 25,
+          "end_line": 208,
+          "end_column": 27
+        },
+        {
+          "id": "internal/index/btree_delete.go:fitsOne:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 215,
+          "column": 18,
+          "end_line": 215,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree_delete.go:BTree.free:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT VIABLE",
+          "line": 238,
+          "column": 38,
+          "end_line": 238,
+          "end_column": 39
+        },
+        {
+          "id": "internal/index/btree_delete.go:fitsOne:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 217,
+          "column": 14,
+          "end_line": 217,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_delete.go:fitsOne:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "LIVED",
+          "line": 217,
+          "column": 14,
+          "end_line": 217,
+          "end_column": 16
+        }
+      ]
+    },
+    {
+      "file_name": "internal/index/btree_node.go",
+      "mutations": [
+        {
+          "id": "internal/index/btree_node.go:nodeLeaf:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 49,
+          "column": 27,
+          "end_line": 49,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_node.go:initNode:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 73,
+          "column": 9,
+          "end_line": 73,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 113,
+          "column": 54,
+          "end_line": 113,
+          "end_column": 55
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 113,
+          "column": 56,
+          "end_line": 113,
+          "end_column": 57
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 114,
+          "column": 76,
+          "end_line": 114,
+          "end_column": 77
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 114,
+          "column": 66,
+          "end_line": 114,
+          "end_column": 67
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 114,
+          "column": 21,
+          "end_line": 114,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree_node.go:node.cell:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 115,
+          "column": 22,
+          "end_line": 115,
+          "end_column": 23
+        },
+        {
+          "id": "internal/index/btree_node.go:node.child:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 129,
+          "column": 7,
+          "end_line": 129,
+          "end_column": 9
+        },
+        {
+          "id": "internal/index/btree_node.go:node.child:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 132,
+          "column": 16,
+          "end_line": 132,
+          "end_column": 17
+        },
+        {
+          "id": "internal/index/btree_node.go:node.child:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 133,
+          "column": 59,
+          "end_line": 133,
+          "end_column": 60
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 52,
+          "end_line": 139,
+          "end_column": 54
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 52,
+          "end_line": 139,
+          "end_column": 54
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 46,
+          "end_line": 139,
+          "end_column": 47
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 19,
+          "end_line": 139,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 33,
+          "end_line": 139,
+          "end_column": 34
+        },
+        {
+          "id": "internal/index/btree_node.go:node.fits:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 139,
+          "column": 30,
+          "end_line": 139,
+          "end_column": 31
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 146,
+          "column": 23,
+          "end_line": 146,
+          "end_column": 24
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 18,
+          "end_line": 150,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 15,
+          "end_line": 150,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 37,
+          "end_line": 150,
+          "end_column": 38
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 34,
+          "end_line": 150,
+          "end_column": 35
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 60,
+          "end_line": 150,
+          "end_column": 61
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#7",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 150,
+          "column": 75,
+          "end_line": 150,
+          "end_column": 76
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#8",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 151,
+          "column": 39,
+          "end_line": 151,
+          "end_column": 40
+        },
+        {
+          "id": "internal/index/btree_node.go:node.insertCell:ARITHMETIC_BASE#9",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 152,
+          "column": 15,
+          "end_line": 152,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_node.go:writeNode:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 158,
+          "column": 9,
+          "end_line": 158,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_node.go:encodeCell:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 169,
+          "column": 59,
+          "end_line": 169,
+          "end_column": 60
+        },
+        {
+          "id": "internal/index/btree_node.go:encodeCell:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 169,
+          "column": 51,
+          "end_line": 169,
+          "end_column": 52
+        },
+        {
+          "id": "internal/index/btree_node.go:encodeCell:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 169,
+          "column": 42,
+          "end_line": 169,
+          "end_column": 43
+        },
+        {
+          "id": "internal/index/btree_node.go:separator:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 179,
+          "column": 58,
+          "end_line": 179,
+          "end_column": 59
+        },
+        {
+          "id": "internal/index/btree_node.go:separator:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 179,
+          "column": 18,
+          "end_line": 179,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree_node.go:separator:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 180,
+          "column": 31,
+          "end_line": 180,
+          "end_column": 32
+        },
+        {
+          "id": "internal/index/btree_node.go:decodeCell:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 187,
+          "column": 54,
+          "end_line": 187,
+          "end_column": 55
+        },
+        {
+          "id": "internal/index/btree_node.go:decodeCell:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 188,
+          "column": 9,
+          "end_line": 188,
+          "end_column": 11
+        },
+        {
+          "id": "internal/index/btree_node.go:decodeCell:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 191,
+          "column": 22,
+          "end_line": 191,
+          "end_column": 23
+        },
+        {
+          "id": "internal/index/btree_node.go:decodeKey:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 226,
+          "column": 26,
+          "end_line": 226,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 243,
+          "column": 19,
+          "end_line": 243,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:INVERT_NEGATIVES#1",
+          "type": "INVERT_NEGATIVES",
+          "status": "SKIPPED",
+          "line": 245,
+          "column": 23,
+          "end_line": 245,
+          "end_column": 24
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 247,
+          "column": 21,
+          "end_line": 247,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 247,
+          "column": 21,
+          "end_line": 247,
+          "end_column": 22
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#2",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 247,
+          "column": 15,
+          "end_line": 247,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:INCREMENT_DECREMENT#1",
+          "type": "INCREMENT_DECREMENT",
+          "status": "SKIPPED",
+          "line": 247,
+          "column": 36,
+          "end_line": 247,
+          "end_column": 38
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#3",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 248,
+          "column": 27,
+          "end_line": 248,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#4",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 248,
+          "column": 22,
+          "end_line": 248,
+          "end_column": 23
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#5",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 249,
+          "column": 18,
+          "end_line": 249,
+          "end_column": 19
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 250,
+          "column": 11,
+          "end_line": 250,
+          "end_column": 13
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#6",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 251,
+          "column": 27,
+          "end_line": 251,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#7",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 253,
+          "column": 19,
+          "end_line": 253,
+          "end_column": 20
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:ARITHMETIC_BASE#8",
+          "type": "ARITHMETIC_BASE",
+          "status": "SKIPPED",
+          "line": 253,
+          "column": 32,
+          "end_line": 253,
+          "end_column": 33
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 15,
+          "end_line": 254,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 15,
+          "end_line": 254,
+          "end_column": 16
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_BOUNDARY#3",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 27,
+          "end_line": 254,
+          "end_column": 28
+        },
+        {
+          "id": "internal/index/btree_node.go:splitAt:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "SKIPPED",
+          "line": 254,
+          "column": 27,
+          "end_line": 254,
+          "end_column": 28
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 93.75,
+  "mutations_coverage": 100,
+  "mutants_total": 50,
+  "mutants_killed": 45,
+  "mutants_lived": 3,
+  "mutants_not_viable": 2,
+  "mutants_not_covered": 0,
+  "elapsed_time": 215.134584232,
+  "mutator_statistics": {
+    "arithmetic_base": 244,
+    "conditionals_negation": 649,
+    "conditionals_boundary": 104,
+    "increment_decrement": 115,
+    "invert_negatives": 7
+  },
+  "baseline_verified": true
+}
