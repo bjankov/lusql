@@ -3119,7 +3119,7 @@ unspecified:
 - Field order inside JSON objects
 
 ## Step 76: cmd/lusql-mcp: the binary, its flags, and end-to-end misuse tests
-status: todo
+status: done
 depends: 75
 decisions: D-50, D-51, D-47, D-48
 mode: single
