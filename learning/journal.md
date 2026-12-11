@@ -210,3 +210,6 @@ Retrospective after step 73: lessons updated to da6ec879: added ['L14', 'L15'], 
 
 ## 2026-12-11 00:45
 - **For you:** step 74 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-74/questions.md).
+
+## 2026-12-11 01:18
+- **For you:** step 74 stopped on questions.md (test-writer-mutants-r1). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-74/questions.md).
