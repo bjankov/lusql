@@ -138,7 +138,7 @@ Each waits until no orchestrator run is going. Rubric area and points in bracket
      (setting_sources=["project"], the Skill tool in their tools lists).
    - Cost: CLAUDE.md and agent tool lists change, so the test-writer and
      implementer eval cases re-run. Add cases for each skill.
-2. **A scheduled gate-and-evals workflow** [Skills and automation, 8] (agreed 2026-12-10)
+2. **A scheduled gate-and-evals workflow** [Skills and automation, 8] (agreed 2026-12-10; built 2026-12-11, see docs/HARNESS.md "Nightly check")
    - A systemd timer or CI job that runs ./scripts/run_tests.sh and the
      eval cases, and writes a dated report. Versioned, tested, safe to repeat.
 3. **MCP in the harness** after Step 76 [Tools and MCP, 12] (agreed 2026-12-10; done 2026-12-11, see docs/HARNESS.md "MCP")

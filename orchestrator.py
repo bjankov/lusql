@@ -140,6 +140,7 @@ PROMOTE_AFTER = 3             # kept evaluations before a lesson is suggested fo
 # Evals: each agent's test cases live in .claude/agent-evals/<role>/cases.md.
 # They run in a throwaway git worktree, so they never touch your files.
 EVALS_DIR = ROOT / ".claude" / "agent-evals"
+NIGHTLY = LEARNING / "nightly"         # one report per day from --nightly
 EVAL_STATE = LEARNING / "evals.json"   # last result per case, plus what it ran with
 EVAL_ATTEMPTS = 2             # agents aren't deterministic: a case passes if any attempt does
 MAX_AUTO_CASES = 15           # per role; past this, cases drafted from failures go to pending.md
@@ -2281,6 +2282,72 @@ def summary(steps):
     return "  ".join(f"{k}: {v}" for k, v in groups.items() if v)
 
 
+def run_lock():
+    """One orchestrator at a time: a scheduled --nightly must never start while a
+    step run (or another nightly) is using the repo. Held until the process exits."""
+    import fcntl
+    WORK.mkdir(exist_ok=True)
+    f = open(WORK / "orchestrator.lock", "w")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("Another orchestrator.py is running (.work/orchestrator.lock); not starting.")
+    return f
+
+
+def nightly():
+    """The scheduled check (scripts/systemd/lusql-nightly.*): the gate, then only the
+    eval cases that are out of date, then a dated report in learning/nightly/. Safe
+    to repeat: a second run the same day finds nothing stale, costs no agent time
+    and rewrites that day's report. Returns the exit code (1 if anything failed)."""
+    started = datetime.now()
+    home, problems = preflight(run_baseline=False)
+    if problems:  # e.g. someone is mid-edit: skip, don't touch their tree
+        print("Nightly check skipped:\n  " + "\n  ".join(problems))
+        return 0
+    head = git("log", "-1", "--format=%h %s")
+    t0 = datetime.now()
+    gate_ok, gate_out = run_tests()
+    gate_s = (datetime.now() - t0).seconds
+    state = load_eval_state()
+    stale = {r: stale_cases(r, state) for r in eval_roles()}
+    prune_eval_leftovers()
+    regressions = asyncio.run(check_agent_evals())
+    after = load_eval_state()
+    lines = [f"# Nightly check {started:%Y-%m-%d %H:%M}", "",
+             f"- **Commit:** {head} (branch {home})",
+             f"- **Gate** (`{' '.join(TEST_CMD)}`): " + ("PASS" if gate_ok else "FAIL") + f" in {gate_s} s"]
+    ran = {r: (todo, why) for r, (todo, why) in stale.items() if todo}
+    if not ran:
+        lines.append("- **Evals:** nothing out of date, none run")
+    for role, (todo, why) in ran.items():
+        res = after.get(role, {}).get("cases", {})
+        passed = sum(1 for c in todo if res.get(c.id, {}).get("pass"))
+        lines.append(f"- **Evals {role}:** {passed}/{len(todo)} pass ({why})")
+    for p in regressions:
+        lines.append(f"- **REGRESSION:** {p}")
+    failing = [f"{r} {i}" for r in eval_roles() for i, v in after.get(r, {}).get("cases", {}).items()
+               if not v.get("pass")]
+    lines.append("- **Failing eval cases on record:** " + (", ".join(failing) or "none"))
+    steps, _ = parse_plan(PLAN.read_text(encoding="utf-8")) if PLAN.exists() else ({}, [])
+    counts = {k: sum(s.status == k for s in steps.values()) for k in ("done", "todo", "blocked")}
+    lines.append(f"- **Plan:** {counts['done']} done, {counts['todo']} todo, {counts['blocked']} blocked")
+    pending = {r: len(parse_cases(r, "pending.md")) for r in ROLES}
+    if any(pending.values()):
+        lines.append("- **Drafted eval cases waiting for you:** "
+                     + ", ".join(f"{r} {n}" for r, n in pending.items() if n))
+    if not gate_ok:
+        lines += ["", "## Gate output (end)", "", "```", gate_out[-3000:], "```"]
+    NIGHTLY.mkdir(exist_ok=True)
+    report = NIGHTLY / f"{started:%Y-%m-%d}.md"
+    report.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    git("add", str(report.relative_to(ROOT)))
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-q", "-m", f"learning: nightly check {started:%Y-%m-%d}")
+    print("\n".join(lines))
+    return 0 if gate_ok and not regressions else 1
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--step", type=int, help="run only this step")
@@ -2288,9 +2355,16 @@ def main():
     ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--eval", nargs="*", metavar="ROLE",
                     help="run all eval cases for these roles (all roles if none given), then stop")
+    ap.add_argument("--nightly", action="store_true",
+                    help="the scheduled check: gate, out-of-date evals, report in learning/nightly/")
     ap.add_argument("--skip-evals", action="store_true",
                     help="don't run out-of-date eval cases before starting steps")
     args = ap.parse_args()
+    if not args.dry_run:
+        _lock = run_lock()  # noqa: F841 (held until exit)
+
+    if args.nightly:
+        sys.exit(nightly())
 
     if args.eval is not None:
         home, problems = preflight(run_baseline=False)

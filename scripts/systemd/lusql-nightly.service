@@ -1,0 +1,14 @@
+# Installed by scripts/install_nightly.sh, which fills in @REPO@ and @UV@.
+[Unit]
+Description=lusql nightly check: gate, out-of-date evals, report in learning/nightly/
+
+[Service]
+Type=oneshot
+WorkingDirectory=@REPO@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@UV@ run python orchestrator.py --nightly
+# The same memory cap as every manual run (an unbounded run once OOM-killed the desktop).
+MemoryMax=12G
+MemorySwapMax=0
+Nice=10
+TimeoutStartSec=3h

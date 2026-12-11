@@ -40,6 +40,8 @@ Corollaries used throughout:
 | `.claude/agent-evals/<role>/` | user + orchestrator | `cases.md`, `pending.md`, `fixtures/` |
 | `.claude/skills/new-agent/` | user | Skill + template + linter for creating/revising agents |
 | `.claude/skills/mutation-round/`, `test-fix-round/` | test-writer | The round procedures; the orchestrator's task names the one to use |
+| `scripts/systemd/`, `scripts/install_nightly.sh` | user | The nightly check's timer and its installer |
+| `learning/nightly/` | orchestrator | One report per nightly check |
 | `.claude/settings.json` | user | Permissions for interactive sessions and pipeline agents |
 | `learning/` | orchestrator only | `history.jsonl`, `lessons.md`, `evals.json`, `journal.md` |
 | `.work/` (gitignored) | orchestrator + agents | Per-step notes, logs, transcripts |
@@ -128,6 +130,27 @@ verdict: replayed over Steps 20–55 it fired on 6 steps, one of them the real
 Step 53 block. It can't see a value crossing a new threshold (Step 13's
 block), only shared battery lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
+
+## Nightly check (since 2026-12-11)
+
+`orchestrator.py --nightly` is the scheduled workflow: the gate, then only
+the eval cases that are out of date (the same trigger a run's start uses, so
+it costs nothing when no prompt, lesson, case or harness file changed), then
+a dated report in `learning/nightly/YYYY-MM-DD.md`, committed. Exit code 1
+if the gate fails or an eval regressed, so systemd marks the run failed.
+It skips, without touching anything, when the tree isn't clean or you're on
+an `agent/` branch, and every orchestrator mode except `--dry-run` takes
+`.work/orchestrator.lock`, so it can never start during a step run. Safe to
+repeat: a second run the same day finds nothing stale and rewrites that
+day's report.
+
+Schedule: `scripts/systemd/lusql-nightly.{service,timer}`, daily at 03:30
+(run at the next boot if the machine was off), with the same 12 GB memory
+cap as manual runs. `./scripts/install_nightly.sh` installs it as a systemd
+user timer (`--remove` uninstalls); `systemctl --user start
+lusql-nightly.service` runs it now; logs in `journalctl --user -u
+lusql-nightly`. A user timer runs only while you're logged in unless
+lingering is on (`loginctl enable-linger`).
 
 ## Skills (since 2026-12-11)
 

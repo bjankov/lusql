@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the lusql nightly check every day at 03:30
+
+[Timer]
+OnCalendar=*-*-* 03:30
+# Machine off at 03:30: run once at the next boot instead of skipping the day.
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target
