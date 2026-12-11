@@ -231,3 +231,6 @@ Evals: test-writer: 7/7 pass (requested); verifier: 1/1 pass (new or edited case
 
 ## 2026-12-11 13:58
 - Phase 9: approved by bjankov at 54e0d05: reviewed Step 77.
+
+## 2026-12-11 14:01
+- **For you:** step 77 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-77/questions.md).

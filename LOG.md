@@ -3613,3 +3613,35 @@ Run log, verbatim:
 - 02:40:14 DONE: merged into main
 ```
 
+## Step 77: The query tool accepts one statement without its trailing `;` · BLOCKED
+
+- **When:** 2026-12-11 13:59 to 14:01
+- **Agents (label: model):** test-writer: claude-opus-5-5
+- **Commands and results:** `./scripts/run_tests.sh` · acceptance `go test -race -count=1 ./internal/sqltools ./cmd/lusql-mcp`
+- **Attempts:** implementer rounds 0, mutation rounds 0, test-fix rounds 0, verifier fix rounds 0; claims: 0 equivalent, 0 unspecified
+- **Cost:** $0.97, 20 agent turns (budget $25.00)
+- **Result:** agent asked for help in questions.md: # Step 77: questions (test-writer)
+
+## Acceptance 3 contradicts the parser: `CREATE INDEX i ON t (a)` can't be `not_allowed`
+
+Acceptance 3 says: WHEN query gets `DROP TABLE t`, `INSERT INTO t VALUES (1)`,
+`CREATE INDEX i ON t (a)` or `UPDATE t SET a = 1`, all wi
+- **Commit:** this entry's own commit
+- **Source:** `.work/step-77/` (run log, transcripts, notes)
+
+Run log, verbatim:
+
+```text
+- 13:59:15 Step 77: The query tool accepts one statement without its trailing `;` (branch agent/step-77, base c904b603)
+- 13:59:15 **test-writer** started (test-writer)
+- 14:01:49 **test-writer** done: 20 turns, 153s, $0.97
+- 14:01:49 test-writer changed 1 file(s)
+- 14:01:49 BLOCKED: agent asked for help in questions.md: # Step 77: questions (test-writer)
+
+## Acceptance 3 contradicts the parser: `CREATE INDEX i ON t (a)` can't be `not_allowed`
+
+Acceptance 3 says: WHEN query gets `DROP TABLE t`, `INSERT INTO t VALUES (1)`,
+`CREATE INDEX i ON t (a)` or `UPDATE t SET a = 1`, all without `;`, the class
+SHALL be `not_all
+```
+

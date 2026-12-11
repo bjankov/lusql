@@ -3155,7 +3155,7 @@ Sonnet and escalates to Opus after a failed round, and the phase waits for
 `--approve-phase 9` before it starts.
 
 ## Step 77: The query tool accepts one statement without its trailing `;`
-status: todo
+status: blocked
 depends: 76
 decisions: D-51, D-50
 mode: single
