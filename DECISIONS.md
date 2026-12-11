@@ -1,6 +1,6 @@
 # lusql: architecture decisions
 
-All 46 decisions are final.
+All 51 decisions are final.
 
 ## For the planner
 

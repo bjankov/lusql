@@ -2,8 +2,8 @@
 
 Deliberate limits of lusql: what it doesn't do, why, and what doing it
 would take. Each one was decided, so none of these is a bug. Items marked
-*(Phase 7)* describe disk mode (`lusql -data DIR`), which Phase 7 builds
-(PLAN.md, Steps 56–69). Until Step 68 merges, the CLI runs in memory only.
+*(Phase 7)* describe disk mode (`lusql -data DIR`, built in Steps 56–69);
+without `-data` the CLI runs in memory.
 
 ## Memory
 
@@ -22,14 +22,16 @@ would take. Each one was decided, so none of these is a bug. Items marked
 - **The memory-limit demo is run by hand** *(Phase 7)*.
   - `GOMEMLIMIT` is a target, not a hard limit (D-32). The hard limit
     comes from a cgroup, which the pipeline's Go tests can't set up.
-  - Once the `-data` and `-pool` flags exist (Step 68), the demo runs
-    under systemd like this, with `demo.sql` standing for a script that
-    loads and queries a large table:
+  - Step 69's tests show the bound in-process (8 pool frames, 50 MiB of
+    rows, Go heap under 32 MiB). The hard-limit version runs under
+    systemd like this, with `demo.sql` standing for a script that loads
+    and queries a large table:
 
         systemd-run --user --scope -p MemoryMax=64M -p MemorySwapMax=0 -- \
             go run ./cmd/lusql -data /tmp/lusql-demo -pool 64 demo.sql
 
-  - The exact script and limit are fixed when Step 69 merges.
+  - It is documented, not part of any gate: run it by hand when you want
+    to show it.
 
 ## Durability
 
@@ -51,13 +53,15 @@ would take. Each one was decided, so none of these is a bug. Items marked
 
 ## Concurrency
 
-- **One process per data directory** *(Phase 7; decided 2026-12-09)*.
-  - Nothing stops a second `lusql` process from opening a directory that
-    another one is using. Both would replay and write the same WAL and heap
-    files, and the data would be corrupted.
+- **One writer per data directory, enforced** *(D-47, Step 70)*.
+  - `engine.Open` takes an exclusive `flock` on the data directory, so a
+    second `lusql -data DIR` fails with `database is locked` instead of
+    corrupting the files. `OpenReadOnly` (used by `lusql-mcp` for each
+    call) takes a shared lock, so readers can share a directory. No open
+    waits: one that meets a conflicting lock fails at once.
   - Within one process, D-41's engine-wide read/write lock makes
     concurrent goroutines safe.
-  - Lifting it means taking a lock file in the data directory at startup
-    (`flock` on Unix) and refusing to start when it is held.
+  - The lock is advisory and Unix-only (`flock`); a process that ignores
+    it, or a network filesystem without working `flock`, isn't stopped.
 - **No transactions** *(D-42)*. Each statement commits on its own
   (autocommit). There is no BEGIN, COMMIT or ROLLBACK.

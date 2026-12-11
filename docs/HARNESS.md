@@ -30,7 +30,7 @@ Corollaries used throughout:
 
 | Path | Owner | Purpose |
 |---|---|---|
-| `DECISIONS.md` | user | Fixed architecture decisions D-01–D-46 and project constraints |
+| `DECISIONS.md` | user | Fixed architecture decisions D-01–D-51 and project constraints |
 | `PLAN.md` | planner + user | Steps in a fixed format; the orchestrator runs them |
 | `CLAUDE.md` | user | Rules every agent loads: layout, file contract, Go conventions |
 | `orchestrator.py` | user | The pipeline, gates, learning loop and evals |
@@ -40,10 +40,10 @@ Corollaries used throughout:
 | `.claude/agent-evals/<role>/` | user + orchestrator | `cases.md`, `pending.md`, `fixtures/` |
 | `.claude/skills/new-agent/` | user | Skill + template + linter for creating/revising agents |
 | `.claude/skills/mutation-round/`, `test-fix-round/` | test-writer | The round procedures; the orchestrator's task names the one to use |
-| `scripts/systemd/`, `scripts/install_nightly.sh` | user | The nightly check's timer and its installer |
+| `scripts/systemd/`, `scripts/install_nightly.sh` | user | The optional timer for `--nightly`, and its installer (not installed) |
 | `LOG.md` | orchestrator | Append-only build log, one entry per step attempt |
 | `scripts/build_log.py` | user (once) | Compiled LOG.md's entries for Steps 0–76 from the build's records |
-| `learning/nightly/` | orchestrator | One report per nightly check |
+| `learning/nightly/` | orchestrator | One report per `--nightly` health check |
 | `learning/approvals.jsonl` | orchestrator (`--approve-phase`/`--deny-phase`) | Your phase decisions |
 | `learning/eval-report.md` | orchestrator (nightly) | Eval pass rates, cost, latency, failure classes |
 | `scripts/eval_report.py` | user | Builds the eval report from the recorded runs |
@@ -155,26 +155,33 @@ Steps 1–40 ran on a laptop and 41–76 on this PC; the two `.work/` folders
 were merged on 2026-12-11, checked by SHA-256. The records are committed as
 `evidence/work-20261211.tar.zst` (16 MB; its SHA-256 is in LOG.md).
 
-## Nightly check (since 2026-12-11)
+## Health check, `--nightly` (since 2026-12-11)
 
-`orchestrator.py --nightly` is the scheduled workflow: the gate, then only
-the eval cases that are out of date (the same trigger a run's start uses, so
-it costs nothing when no prompt, lesson, case or harness file changed), then
-a dated report in `learning/nightly/YYYY-MM-DD.md`, committed. Exit code 1
-if the gate fails or an eval regressed, so systemd marks the run failed.
+`orchestrator.py --nightly` is the packaged gate-and-evals workflow: the Go
+gate, the harness tests (`tests/test_harness.py`), then only the eval cases
+that are out of date (the same trigger a run's start uses, so it costs
+nothing when no prompt, lesson, case or harness file changed), then the eval
+report (`learning/eval-report.md`) and a dated report in
+`learning/nightly/YYYY-MM-DD.md`, both committed. Exit code 1 if the gate or
+harness tests fail or an eval regressed.
+
+**Trigger:** the user runs it (an explicit trigger), under the usual memory
+cap:
+
+    systemd-run --user --scope -p MemoryMax=12G -p MemorySwapMax=0 -- \
+        uv run python orchestrator.py --nightly
+
 It skips, without touching anything, when the tree isn't clean or you're on
 an `agent/` branch, and every orchestrator mode except `--dry-run` takes
 `.work/orchestrator.lock`, so it can never start during a step run. Safe to
 repeat: a second run the same day finds nothing stale and rewrites that
-day's report.
+day's report. Failures show as the exit code, a FAIL line in the dated
+report, and the stale cases' run logs under `.work/evals/`.
 
-Schedule: `scripts/systemd/lusql-nightly.{service,timer}`, daily at 03:30
-(run at the next boot if the machine was off), with the same 12 GB memory
-cap as manual runs. `./scripts/install_nightly.sh` installs it as a systemd
-user timer (`--remove` uninstalls); `systemctl --user start
-lusql-nightly.service` runs it now; logs in `journalctl --user -u
-lusql-nightly`. A user timer runs only while you're logged in unless
-lingering is on (`loginctl enable-linger`).
+Optional schedule: `scripts/systemd/lusql-nightly.{service,timer}` run it
+daily at 03:30; `./scripts/install_nightly.sh` installs them as a systemd
+user timer and `--remove` uninstalls. It was installed and tested on
+2026-12-11 (exit 0 under systemd), then removed: the user triggers it.
 
 ## Skills (since 2026-12-11)
 
@@ -430,82 +437,31 @@ uv run python orchestrator.py --skip-evals    # start without the eval check
   case, not the agent. Check cases against PLAN.md and DECISIONS.md.
 - The judge caught a case that contradicted the grammar
   (`acceptance/GRAMMAR.md` §5): read judge reasons, they often point at the case.
+- Most blocked steps (Phases 7–9) were gaps in the plan, not agent errors:
+  a rule two neighbouring steps disagreed on, SQL outside the grammar, a
+  timing-dependent acceptance line. The planner lessons (L5, L8, L16) and
+  the pre-phase `-race` check came from these.
 
-## Open items (as of 2026-12-06, after the Phase 2 harness pass)
+## Open items (as of 2026-12-11, after Step 78)
 
-- **Blocks caused by the plan count against lessons.** Rechecked on
-  2026-12-06: leaving step 17's usage-limit block out would not have saved
-  L6–L7 (3.25 vs 2.2); step 18's two spec-gap blocks decided it. A
-  `questions.md` stop on a plan gap isn't the lessons' fault either, but
-  telling those apart needs a judgement.
-- **Hand-written pending cases** (3–5 per role in `pending.md`) need a
-  `Base:` and a full Input; write them once Phase 3 code exists.
-- **Prompts are at the linter's limit** (test-writer and planner ~698/700
-  words): the next addition needs a cut.
-- Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
-  parallel steps.
+All 79 steps (0–78) are done; nothing in PLAN.md is left to run.
 
-Done 2026-12-09: planner lesson L5 promoted into `planner.md`; `--dry-run`
-warns when a step's `supersedes:` may miss an earlier battery test.
+- **Escalation has never fired in a real step.** It is tested through the
+  real implementer loop (`EscalationThroughTheLoop`), but Steps 77
+  (Sonnet) and 78 (Haiku) each passed their first round, so no step
+  needed it.
+- **Steps that produce 0 mutants** (76, 78) only get a journal line; the
+  verifier judges test strength itself. The retro suggested a gate flag.
+- **Lesson scores compare windows, not causes.** Steps planned before a
+  lesson existed can't show its effect (the L14/L15 revert after Step 74).
+- **No active failure notification:** the health check reports through
+  its exit code and dated report only.
+- Not built (on purpose): `mode: council`, a gofmt-on-edit hook, parallel
+  steps.
 
-Done 2026-12-07: the verifier checks that no test sorts query results
-(D-45; a5dc388).
-
-Done 2026-12-06 (harness pass): usage-limit blocks left out of the learning
-scores; agents can't keep auto memory; retro flags no longer cut at 300
-characters; mutation-round fixes use `test-bugs.md`; `supersedes:` is an
-official, checked field; planner rules for detectable misuse, limits and
-step size (warning past 15 acceptance lines); L1–L4 and scratch validation
-moved into the prompts and out of `lessons.md` (interactive Claude can't
-edit `learning/`: the deny rule covers it too, so the user runs that edit); questions.md stops no longer drafted as cases, 8 noisy pending
-cases removed. Earlier (2026-12-05/06): test-writer no longer sorts query
-results; case 4 re-pinned; 0-mutant and NOT COVERED gaps closed; test-fix
-round (7ca5695).
-
-## Lessons from setup (don't repeat these)
-
-- Downloads named `file (1).py` silently left old versions in place; check
-  versions with `grep` before trusting a copy.
-- Eval cases written as one-line descriptions can't run: an eval agent sees
-  only its Input and the repo at Base. Inputs must be full task messages.
-- An eval case that invents an API the plan defines elsewhere tests the
-  case, not the agent. Check cases against PLAN.md and DECISIONS.md.
-- The judge caught a case that contradicted the grammar
-  (`acceptance/GRAMMAR.md` §5): read judge reasons, they often point at the case.
-
-## Open items (as of 2026-12-06, end of Phase 2)
-
-Phase 2 (steps 7-19, the heap on pages) is done. It covers slotted pages, the
-buffer pool, heap insert/delete/update with forwarding, overflow pages and
-their reuse, OpenHeap, and the D-09 reserve/apply split (Batch, Change,
-Commit/Apply, Change encoding). It also added the test-fix round, NOT
-COVERED mutant runs and the 0-mutant flag.
-
-- **Unreachable defensive checks.** Steps 7-10 and 18 blocked because a
-  mutant on a check that no defined input reaches can't be killed or
-  claimed equivalent. Done 2026-12-08: the planner rule exists, and the
-  `unspecified:` field with `unspecified.json` covers what's left open on purpose.
-- **Usage-limit blocks count as failures.** They add penalty in
-  history.jsonl, which helped revert lessons after step 15 (along with a
-  flaky eval, since fixed in a0c40c1). Leave orchestrator or limit blocks
-  out of the penalty.
-- **Lessons ready to graduate.** Retros say L1-L4 have held through 3
-  evaluations. Move them into the agent prompts by hand; L6-L7 were
-  reverted and may come back.
-- **Journal "For you" flags are cut off** mid-sentence (fixed length).
-- **Pipeline agents can write to Claude's memory folder** (outside the
-  repo), and the scope check can't see it.
-- **The mutation-round implementer fix** still says questions.md for a
-  wrong test; it should use test-bugs.md like the main loop.
-- **`supersedes:`** (step 13) is used in PLAN.md but isn't an official,
-  checked field.
-- **Large steps are expensive** (step 12 cost about $13). Splitting 16-17
-  into four worked: each passed in round 1.
-- **D-45 is only asked, not enforced.** No gate checks for sorted results.
-- **Pending cases** wait in `.claude/agent-evals/*/pending.md` (several
-  auto-drafted, with placeholder Should lines).
-- Not built (on purpose, so far): `mode: council`, a gofmt-on-edit hook,
-  parallel steps.
-
-Done 2026-12-05/06: test-writer no longer sorts query results; case 4
-re-pinned; 0-mutant and NOT COVERED gaps closed; test-fix round (7ca5695).
+Done in earlier passes (2026-12-05 to 2026-12-11): see git history and
+`learning/journal.md`; the main ones are the test-fix round, NOT COVERED
+mutant runs, the `unspecified:` field, usage-limit blocks left out of the
+scores, `supersedes:` as a checked field, the D-45 sort check, lessons
+promoted into prompts (planner L5, L8; test-writer L1–L4, L9), skills,
+MCP, LOG.md, approvals, budget, escalation and the eval report.
