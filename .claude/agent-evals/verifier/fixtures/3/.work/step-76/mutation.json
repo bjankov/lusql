@@ -1,0 +1,226 @@
+{
+  "go_module": "lusql",
+  "files": [
+    {
+      "file_name": "cmd/lusql-mcp/main.go",
+      "mutations": [
+        {
+          "id": "cmd/lusql-mcp/main.go:minTimeout:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 30,
+          "column": 24,
+          "end_line": 30,
+          "end_column": 25,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:defaultTimeout:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 29,
+          "column": 22,
+          "end_line": 29,
+          "end_column": 23,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:maxTimeout:ARITHMETIC_BASE#1",
+          "type": "ARITHMETIC_BASE",
+          "status": "KILLED",
+          "line": 31,
+          "column": 23,
+          "end_line": 31,
+          "end_column": 24,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#2",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 53,
+          "column": 13,
+          "end_line": 53,
+          "end_column": 15,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 52,
+          "column": 32,
+          "end_line": 52,
+          "end_column": 34,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#1",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 54,
+          "column": 12,
+          "end_line": 54,
+          "end_column": 13,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#3",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 53,
+          "column": 27,
+          "end_line": 53,
+          "end_column": 29,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#2",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 54,
+          "column": 37,
+          "end_line": 54,
+          "end_column": 38,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#4",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 54,
+          "column": 12,
+          "end_line": 54,
+          "end_column": 13,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#3",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 55,
+          "column": 12,
+          "end_line": 55,
+          "end_column": 13,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#5",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 54,
+          "column": 37,
+          "end_line": 54,
+          "end_column": 38,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#4",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 55,
+          "column": 37,
+          "end_line": 55,
+          "end_column": 38,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#6",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 55,
+          "column": 12,
+          "end_line": 55,
+          "end_column": 13,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#5",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 56,
+          "column": 13,
+          "end_line": 56,
+          "end_column": 14,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#7",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 55,
+          "column": 37,
+          "end_line": 55,
+          "end_column": 38,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_BOUNDARY#6",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "KILLED",
+          "line": 56,
+          "column": 40,
+          "end_line": 56,
+          "end_column": 41,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#8",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 56,
+          "column": 13,
+          "end_line": 56,
+          "end_column": 14,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#10",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 78,
+          "column": 9,
+          "end_line": 78,
+          "end_column": 11,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:run:CONDITIONALS_NEGATION#9",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 56,
+          "column": 40,
+          "end_line": 56,
+          "end_column": 41,
+          "checked_by": "orchestrator"
+        },
+        {
+          "id": "cmd/lusql-mcp/main.go:outcome:CONDITIONALS_NEGATION#1",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 118,
+          "column": 11,
+          "end_line": 118,
+          "end_column": 13,
+          "checked_by": "orchestrator"
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 0,
+  "mutations_coverage": 0,
+  "mutants_total": 0,
+  "mutants_killed": 20,
+  "mutants_lived": 0,
+  "mutants_not_viable": 0,
+  "mutants_not_covered": 0,
+  "elapsed_time": 0.25954304,
+  "mutator_statistics": {
+    "arithmetic_base": 1840,
+    "conditionals_negation": 5948,
+    "conditionals_boundary": 768,
+    "increment_decrement": 781,
+    "invert_negatives": 61
+  },
+  "baseline_verified": true
+}

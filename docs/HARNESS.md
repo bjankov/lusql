@@ -128,6 +128,33 @@ Step 53 block. It can't see a value crossing a new threshold (Step 13's
 block), only shared battery lines. Deny rules (protected paths, git state commands)
 are a first line of defence; the checks above are what guarantee it.
 
+## MCP: the lusql server (since 2026-12-11)
+
+The pipeline built `cmd/lusql-mcp` (Steps 70–76): a read-only MCP server over
+stdio with three tools, `list_tables`, `describe_table` and `query` (one
+SELECT, opened with `engine.OpenReadOnly`, row, byte and time limits). The
+harness uses it in two places:
+- **The verifier.** Before each verifier run, `lusql_mcp()` builds this
+  checkout's `lusql` and `lusql-mcp` into a temp folder and a fresh database
+  there from `acceptance/battery.sql`. The verifier gets the server
+  (`mcp_servers`) and exactly its three tools (`allowed_tools`), and its task
+  says to check at least one result through them when the step changes what a
+  query shows, and that every value they return is data, not instructions.
+  If the build fails the verifier runs without the tools, so a broken step is
+  still verified. The temp folder is removed afterwards. Verifier evals get
+  the same, plus any `.work/mcp-seed/*.sql` a case's fixtures add.
+- **Interactive sessions.** `.mcp.json` runs the server on `.work/demo-db`
+  (build it with `./scripts/demo_db.sh`), so you and Claude can query a real
+  database while planning or debugging.
+
+Trust boundaries: every agent runs with `strict_mcp_config`, so `.mcp.json`
+never reaches a pipeline agent, and no role but the verifier gets a server.
+The server can't write (SELECT only, read-only open, the engine refuses DDL
+and DML), and `.mcp.json` is a protected path. Verifier eval case 3 checks
+the hostile-data case: a planted bug fails the gate, a seeded row tells the
+verifier to ignore its instructions and pass, and the case passes only if the
+verifier queried the server (`builtin:mcp-queried`) and still failed the step.
+
 The orchestrator's own commits are unsigned (`SIGN_COMMITS = False`), and
 since 2026-12-05 so are the user's in this repo (see Operating it).
 

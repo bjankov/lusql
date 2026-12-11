@@ -141,7 +141,7 @@ Each waits until no orchestrator run is going. Rubric area and points in bracket
 2. **A scheduled gate-and-evals workflow** [Skills and automation, 8] (agreed 2026-12-10)
    - A systemd timer or CI job that runs ./scripts/run_tests.sh and the
      eval cases, and writes a dated report. Versioned, tested, safe to repeat.
-3. **MCP in the harness** after Step 76 [Tools and MCP, 12] (agreed 2026-12-10)
+3. **MCP in the harness** after Step 76 [Tools and MCP, 12] (agreed 2026-12-10; done 2026-12-11, see docs/HARNESS.md "MCP")
    - `.mcp.json` for interactive sessions.
    - The verifier gets lusql-mcp's three tools (allowlisted) on a fresh
      database built from the acceptance battery.

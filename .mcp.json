@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "lusql": {
+      "command": "go",
+      "args": ["run", "./cmd/lusql-mcp", "-data", ".work/demo-db"]
+    }
+  }
+}
