@@ -3676,3 +3676,34 @@ Run log, verbatim:
 - 14:12:43 DONE: merged into main
 ```
 
+## Step 78: WAL wrong-state errors name the state instead of a number · DONE
+
+- **When:** 2026-12-11 14:15 to 14:20
+- **Agents (label: model):** test-writer: claude-opus-5-5, implementer-r1: claude-haiku-5-5, verifier: claude-opus-5-5
+- **Commands and results:** `./scripts/run_tests.sh`: gate after round 1/3: PASS · acceptance `go test -race -count=1 ./internal/wal` · mutation gate: mutation run 1: 0 mutants, so the gate measured nothing; the verifier checks test strength itself
+- **Attempts:** implementer rounds 1 of 3, mutation rounds 0, test-fix rounds 0, verifier fix rounds 0; claims: 0 equivalent, 0 unspecified
+- **Cost:** $0.55, 25 agent turns (budget $25.00)
+- **Result:** merged into main
+- **Files changed:** `internal/wal/log.go`, `internal/wal/state_names_test.go`
+- **Commit:** this entry's own commit
+- **Source:** `.work/step-78/` (run log, transcripts, notes)
+
+Run log, verbatim:
+
+```text
+- 14:15:15 Step 78: WAL wrong-state errors name the state instead of a number (branch agent/step-78, base b3328d6d)
+- 14:15:15 **test-writer** started (test-writer)
+- 14:16:44 **test-writer** done: 11 turns, 88s, $0.34
+- 14:16:44 test-writer changed 1 file(s)
+- 14:17:12 **implementer** started (implementer-r1)
+- 14:17:59 **implementer** done: 7 turns, 46s, $0.01
+- 14:17:59 implementer changed 1 file(s)
+- 14:18:29 gate after round 1/3: PASS
+- 14:18:58 mutation run 1: 0 mutants, so the gate measured nothing; the verifier checks test strength itself
+- 14:18:58 lusql MCP server attached (fresh battery database)
+- 14:18:58 **verifier** started (verifier)
+- 14:20:22 **verifier** done: 7 turns, 83s, $0.20
+- 14:20:22 verifier changed 0 file(s)
+- 14:20:22 DONE: merged into main
+```
+

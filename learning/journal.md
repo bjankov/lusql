@@ -234,3 +234,6 @@ Evals: test-writer: 7/7 pass (requested); verifier: 1/1 pass (new or edited case
 
 ## 2026-12-11 14:01
 - **For you:** step 77 stopped on questions.md (test-writer). If the plan had answered it, fix the plan; if the agent didn't need to ask, add an eval case by hand (see .work/step-77/questions.md).
+
+## 2026-12-11 14:20
+- **For you:** step 78 had 0 mutants: the mutation gate measured nothing, so only the verifier vouches for its tests.

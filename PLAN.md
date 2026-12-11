@@ -3181,7 +3181,7 @@ unspecified:
 - The wording of the two descriptions, beyond mentioning that the `;` is optional
 
 ## Step 78: WAL wrong-state errors name the state instead of a number
-status: todo
+status: done
 depends: 77
 decisions: D-46, D-28
 mode: single

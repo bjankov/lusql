@@ -33,6 +33,21 @@ const (
 	stateCommitted
 )
 
+// String names the state for error messages. A value outside the three
+// states is named by its number.
+func (s state) String() string {
+	switch s {
+	case stateIdle:
+		return "idle"
+	case stateOpen:
+		return "open"
+	case stateCommitted:
+		return "committed"
+	default:
+		return fmt.Sprintf("unknown state %d", int(s))
+	}
+}
+
 // Log is the statement log. It holds only the statement in flight (D-28).
 // It isn't safe for concurrent use; the engine's write lock serialises it
 // (D-41).
@@ -122,7 +137,7 @@ func closedErr(call string) error {
 }
 
 func refuse(call string, s state) error {
-	return &dberr.ExecError{Msg: fmt.Sprintf("wal: %s not allowed in state %d", call, s)}
+	return &dberr.ExecError{Msg: fmt.Sprintf("wal: %s not allowed in state %v", call, s)}
 }
 
 // Append adds a copy of r to the uncommitted records and makes the log open.
