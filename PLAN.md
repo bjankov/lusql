@@ -3089,7 +3089,7 @@ unspecified:
 - What else Config.Log receives, and its wording, beyond a line for a failed write to out (decided 2026-12-11, the first run's mutation round)
 
 ## Step 75: The lusql tools: list_tables, describe_table and query
-status: todo
+status: done
 depends: 74
 decisions: D-51, D-49, D-46
 mode: single
