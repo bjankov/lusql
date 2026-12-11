@@ -12,4 +12,4 @@
 
 ## planner
 - [L10] When a step changes output or files an earlier step pinned (plan lines, page counts, golden rows, the file set of a data dir), grep existing *_test.go and testdata for it and list every matching file:line in supersedes:. _(evidence: steps 13, 53, 57, 65)_
-- [L11] For each new write/sync/rename/apply a step adds, state in an acceptance line what its failure does (fails only the statement, stops the engine, or fails Open); if a Phase rule says otherwise, say which wins. _(evidence: steps 65, 66)_
+- [L11] For each new write/sync/rename/apply or output-stream write a step adds, state in an acceptance line what its failure does (fails the statement, is logged, stops the engine, fails Open); if a Phase rule differs, say which wins. _(evidence: steps 65, 66, 74)_
