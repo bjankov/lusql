@@ -216,3 +216,9 @@ Retrospective after step 73: lessons updated to da6ec879: added ['L14', 'L15'], 
 
 ## 2026-12-11 01:58
 Lessons update da6ec879 was REVERTED: penalty 3.10 per step over steps 73–74 with it, vs 2.00 over steps 70–73 before (lower is better).
+
+## 2026-12-11 01:59
+Retrospective after step 74: lessons updated to 723dbdc4: added none, removed none, revised ['L11'].
+- **For you:** The revert of da6ec879 is probably confounded. L14/L15 were planner lessons, but steps 73 and 74 were planned before them, so they couldn't have changed those steps. All 4 blocks came from plan gaps written earlier (LIMIT outside the grammar, where the protocol version goes, what a failed write does), plus a usage-limit crash. Consider skipping planner-only lesson changes when scoring a revert, or measuring them only on steps planned after the change.
+- **For you:** Before the next steps run, check every step that has two or more refusal paths (Closed, read-only, cancelled, row cap, too-large) and make sure an acceptance line says which refusal wins, and whether dot-commands (.plan, .exit;) are refused too. Steps 72 and 73 each lost a blocked attempt or verifier round to this. I didn't add it as a lesson because it's close to the reverted L14/L15.
+- **For you:** L10 was recorded as promoted on 2026-12-10, but it's still in lessons.md. If .claude/agents/planner.md now has its 'grep *_test.go and testdata, list file:line' detail, delete L10 from lessons.md.
